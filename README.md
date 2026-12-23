@@ -35,3 +35,14 @@ and run the `.msi`.
 A layout-driven desktop publishing editor — text frames, linked stories, master
 pages, tables, templates, mail merge, and one layout engine shared by the
 on-screen canvas and the PDF exporter.
+
+## License
+
+**MIT** — see [LICENSE](LICENSE). You may use, modify, redistribute and sell
+this software, provided the copyright notice and permission notice are included.
+
+The installers here wrap a build of that MIT-licensed source. Bundled fonts keep
+their own licences: the shipping font pack is composed of OFL-licensed faces,
+which remain under the OFL (including its attribution requirement) rather than
+MIT.
+
