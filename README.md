@@ -1,0 +1,37 @@
+# Open Publisher — releases
+
+Windows installers for **Open Publisher**, an open-source desktop publishing app.
+
+The source lives in a private repository; this one exists only to host the
+downloadable installers.
+
+## v0.1.0 (Windows x64)
+
+**Download:** [open-publisher_0.1.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.1.0/open-publisher_0.1.0_x64_en-US.msi) (4.27 MB)
+
+v0.1 is **Windows-first**: the `.msi` installer is the supported package.
+macOS (`.dmg`) and Linux (`.deb`/AppImage) bundles are deferred to a later release.
+
+### Install (PowerShell)
+
+```powershell
+curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.1.0/open-publisher_0.1.0_x64_en-US.msi
+Start-Process msiexec.exe -ArgumentList '/i',"$env:TEMP\opub.msi" -Wait
+```
+
+Or open the [v0.1.0 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.1.0)
+and run the `.msi`.
+
+### Notes
+
+- Windows 10/11 x64.
+- The installer is **not code-signed yet**, so SmartScreen may warn: choose
+  *More info → Run anyway*.
+- Installing registers the `.opub` document association; double-clicking a
+  `.opub` file opens it in the editor.
+
+## What is Open Publisher?
+
+A layout-driven desktop publishing editor — text frames, linked stories, master
+pages, tables, templates, mail merge, and one layout engine shared by the
+on-screen canvas and the PDF exporter.
