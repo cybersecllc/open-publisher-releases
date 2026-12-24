@@ -46,3 +46,19 @@ their own licences: the shipping font pack is composed of OFL-licensed faces,
 which remain under the OFL (including its attribution requirement) rather than
 MIT.
 
+
+## Forks and re-distribution
+
+This build is MIT, so you may fork it, rebrand it and ship it. Two things a fork must change to avoid
+fighting the original:
+
+- **Update endpoint.** `apps/desktop/src-tauri/tauri.conf.json` points the updater at this
+  repository's releases (`releases/latest/download/latest.json`). Point yours at your own releases,
+  or your users will be offered this project's builds.
+- **Update signing key.** The shipped binary pins the minisign **public** key of this project, and
+  it only installs updates signed by the matching private key. Generate your own keypair
+  (`pnpm dlx @tauri-apps/cli@2 signer generate`), put your public key in the config, and sign your
+  releases with your private key. Without that, auto-update stays disabled for your users.
+
+The MSI published here is not Authenticode-signed, so Windows SmartScreen shows "unknown publisher"
+once — the *update* signature above is separate and is what protects update integrity.
