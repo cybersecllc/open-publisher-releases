@@ -6,9 +6,9 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 
 ---
 
-## Download (Windows x64 — v0.3.0)
+## Download (Windows x64 — v0.3.1)
 
-**[Download Open Publisher v0.3.0 for Windows (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.0/open-publisher_0.3.0_x64_en-US.msi)** · [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
+**[Download Open Publisher v0.3.1 for Windows (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi)** · [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
 
 > **Windows SmartScreen notice (not code-signed yet):**
 > The Windows `.msi` installer is **not Authenticode code-signed yet**. When you run it, Windows SmartScreen will show an *"Unknown publisher"* warning once—click **More info → Run anyway** to install.
