@@ -2,36 +2,39 @@
 
 Windows installers for **Open Publisher**, an open-source desktop publishing app.
 The source is in this repository under `apps/`, `packages/` and `tests/`; the
-[Releases](../../releases) page carries the built installers.
+[Releases](https://github.com/cybersecllc/open-publisher-releases/releases) page carries the built installers.
 
-## v0.3.0 (Windows x64) — latest
+## v0.3.1 (Windows x64) — latest
 
-**Download:** [open-publisher_0.3.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.0/open-publisher_0.3.0_x64_en-US.msi) (6.6 MB)
+- **Setup Installer (`.exe`, recommended for most users):** [open-publisher_0.3.1_x64-setup.exe](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64-setup.exe) (6.0 MB, per-user NSIS installer — no admin rights required)
+- **MSI Installer (`.msi`, IT / per-machine):** [open-publisher_0.3.1_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi) (6.6 MB, WiX installer)
 
-Open Publisher targets **Windows 10/11 (64-bit) only** — the `.msi` installer is
-the supported package. macOS and Linux desktop bundles are not planned.
+Open Publisher targets **Windows 10/11 (64-bit) only**. macOS and Linux desktop
+bundles are not planned.
 
 ### Install (PowerShell)
 
 ```powershell
-curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.0/open-publisher_0.3.0_x64_en-US.msi
+# Per-machine MSI install:
+curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi
 Start-Process msiexec.exe -ArgumentList '/i',"$env:TEMP\opub.msi" -Wait
 ```
 
-Or open the [v0.3.0 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.3.0)
-and run the `.msi`.
+Or open the [v0.3.1 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.3.1)
+and run either the `setup.exe` or `.msi` installer.
 
 ### Updating
 
-Each release attaches a signed `latest.json`. A build installed from v0.1.0 or
-later checks it at launch and offers the newer version; the signature is
-verified against the key pinned in the binary, so a corrupted or tampered
-installer is refused rather than installed.
+Each release attaches a signed `latest.json`. Starting with **v0.3.1**, installed
+builds check `latest.json` at launch and display a dismissible in-app notice when
+a newer version is available (with release notes and an opt-out toggle); the
+signature is verified against the minisign public key pinned in the binary.
+Anyone currently on `v0.1.0` or `v0.3.0` should install `v0.3.1` manually once.
 
 ### Notes
 
 - Windows 10/11 x64.
-- The installer is **not Authenticode-signed yet**, so SmartScreen may warn:
+- The installers are **not Authenticode-signed yet**, so SmartScreen may warn:
   choose *More info → Run anyway*. The *update* signature (above) is separate
   and already in place.
 - Installing registers the `.opub` document association; double-clicking a

@@ -8,13 +8,17 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 
 ## Download (Windows x64 — v0.3.1)
 
-**[Download Open Publisher v0.3.1 for Windows (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi)** · [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
+- **[Download Open Publisher v0.3.1 — Setup Installer (`.exe`, 6.0 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64-setup.exe)** *(Recommended — installs for your user, no admin prompt required)*
+- **[Download Open Publisher v0.3.1 — MSI Installer (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi)** *(Standard Windows Installer package for machine-wide / IT deployment)*
+
+[All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
 
 > **Windows SmartScreen notice (not code-signed yet):**
-> The Windows `.msi` installer is **not Authenticode code-signed yet**. When you run it, Windows SmartScreen will show an *"Unknown publisher"* warning once—click **More info → Run anyway** to install.
-> Full Authenticode signing is on the roadmap; in-app updates already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
+> The Windows installers (`.exe` and `.msi`) are **not Authenticode code-signed yet**. When you run one, Windows SmartScreen will show an *"Unknown publisher"* warning once—click **More info → Run anyway** to install.
+> Full Authenticode signing is on the roadmap; in-app update checks already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
 
 - **Platform:** Windows 10 / 11 (64-bit) only.
+- **Updates:** Starting with `v0.3.1`, Open Publisher checks for newer releases automatically at startup and shows a dismissible notice when an update is available. *(If you installed `v0.1.0` or `v0.3.0`, install `v0.3.1` manually once.)*
 - **File association:** Installing registers `.opub` files so double-clicking a document opens it directly in Open Publisher.
 
 ---
@@ -32,7 +36,7 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 ## FAQ & Feedback
 
 - **Can it open existing Microsoft Publisher (`.pub`) files?**
-  Not yet. `v0.3.0` uses the open `.opub` document format ([docs/DOCUMENT_SCHEMA.md](docs/DOCUMENT_SCHEMA.md)). Legacy `.pub` binary import is deferred to v2 ([docs/SPEC.md](docs/SPEC.md)).
+  Not yet. Open Publisher currently uses the open `.opub` document format ([docs/DOCUMENT_SCHEMA.md](docs/DOCUMENT_SCHEMA.md)). Legacy `.pub` binary import is planned for v2 ([docs/SPEC.md](docs/SPEC.md)).
 - **Is the source code open?**
   Yes—the full MIT-licensed source snapshot lives right here in `apps/`, `packages/`, and `tests/`.
 - **Found a bug or missing a workflow you relied on in Publisher?**
