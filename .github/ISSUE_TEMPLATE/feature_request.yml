@@ -1,0 +1,46 @@
+name: Feature or Template Request
+description: Suggest a missing Microsoft Publisher workflow, layout feature, or built-in template
+title: "[Request]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us what you are trying to lay out or print — real-world workflows from small businesses, nonprofits, churches, schools, and creators directly guide the roadmap.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Type of request
+      options:
+        - Missing feature / Publisher workflow
+        - New built-in template (brochure, newsletter, card, label, etc.)
+        - Printing / PDF / image export
+        - Mail merge / CSV workflow
+        - Ease of use / UI polish
+    validations:
+      required: true
+
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to create?
+      description: Describe the document or task (e.g., church bulletin, 10-up address labels, tri-fold event brochure).
+      placeholder: "e.g. I publish a monthly 8-page nonprofit newsletter and need..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What would make this work well for you?
+      description: Describe the feature, template layout, or behavior you'd like to see.
+    validations:
+      required: true
+
+  - type: input
+    id: workaround
+    attributes:
+      label: Current workaround (optional)
+      description: How are you handling this today (if at all)?
+      placeholder: "e.g. Manually duplicating frames on each page"

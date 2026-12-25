@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Download & Install Guide (SmartScreen, Updates, Forks)
+    url: https://github.com/cybersecllc/open-publisher-releases/blob/main/INSTALLERS.md
+    about: Step-by-step Windows install instructions and answers to common setup questions.
+  - name: Latest Releases
+    url: https://github.com/cybersecllc/open-publisher-releases/releases
+    about: Download the latest Windows installer (.msi) and read release notes.

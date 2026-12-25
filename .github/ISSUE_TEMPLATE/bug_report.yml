@@ -1,0 +1,58 @@
+name: Bug Report
+description: Report a crash, layout/PDF mismatch, or unexpected behavior in Open Publisher
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Open Publisher! Please fill out the details below so we can reproduce the issue.
+        *(Reminder: please do not attach `.opub` files or screenshots containing private/sensitive customer data.)*
+
+  - type: input
+    id: version
+    attributes:
+      label: Open Publisher version
+      description: Which release are you using?
+      placeholder: "e.g. v0.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11 (64-bit)
+        - Windows 10 (64-bit)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected to see instead.
+      placeholder: "e.g. When I exported my 4-page newsletter to PDF, the footer shifted down..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we trigger this?
+      placeholder: |
+        1. Open template '...'
+        2. Edit frame '...'
+        3. Export to PDF / print
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots or sample file (optional)
+      description: Drag and drop screenshots or a non-sensitive `.opub` sample here if helpful.
