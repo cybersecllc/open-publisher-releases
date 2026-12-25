@@ -1,119 +1,91 @@
 # Open Publisher
 
-An open-source, approachable desktop publishing (DTP) application designed as a modern replacement for **Microsoft Publisher**.
+A free, open-source (**MIT**) desktop publishing application built as a modern, local-first replacement for **Microsoft Publisher**.
 
-Built for everyday print and digital layouts—newsletters, tri-fold brochures, flyers, greeting cards, postcards, certificates, and booklets—sitting in the sweet spot between a word processor and pro-grade print software.
+Designed for **small businesses, non-profits, churches, schools, and everyday creators** who need to lay out newsletters, tri-fold brochures, flyers, postcards, greeting cards, certificates, and booklets—without wrestling a word processor, paying for pro prepress suites, or locking files behind a cloud subscription.
+
+---
+
+## Download (Windows x64 — v0.3.0)
+
+**[Download Open Publisher v0.3.0 for Windows (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.0/open-publisher_0.3.0_x64_en-US.msi)** · [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
+
+> **Windows SmartScreen notice (not code-signed yet):**
+> The Windows `.msi` installer is **not Authenticode code-signed yet**. When you run it, Windows SmartScreen will show an *"Unknown publisher"* warning once—click **More info → Run anyway** to install.
+> Full Authenticode signing is on the roadmap; in-app updates already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
+
+- **Platform:** Windows 10 / 11 (64-bit). macOS (`.dmg`) and Linux (`.deb` / AppImage) packages are planned for a later release.
+- **File association:** Installing registers `.opub` files so double-clicking a document opens it directly in Open Publisher.
+
+---
+
+## What You Can Build
+
+- **Everyday print & digital layouts:** Start from **12 built-in templates** (newsletters, brochures, flyers, postcards, cards, certificates, booklets) or custom page sizes and facing-page spreads.
+- **Layout-first editing:** Text frames, linked story chains across columns and pages, master pages, automatic page numbers, tables, image cropping, smart alignment guides, and layers.
+- **Mail merge & brand profiles:** Merge CSV data into letters, postcards, and certificates, and reuse business/organization info across templates.
+- **Screen-to-PDF accuracy:** A single deterministic layout engine drives both the interactive canvas and the PDF exporter—what you see on screen is what prints, with **bleed, crop/registration marks, booklet imposition, N-up sheets**, and **72 / 150 / 300 DPI PNG/JPEG export**.
+- **Local-first, zero subscription:** Your `.opub` documents stay on your machine with autosave and crash recovery. No account, no internet connection required, no monthly fee.
+
+---
+
+## FAQ & Feedback
+
+- **Can it open existing Microsoft Publisher (`.pub`) files?**
+  Not yet. `v0.3.0` uses the open `.opub` document format ([docs/DOCUMENT_SCHEMA.md](docs/DOCUMENT_SCHEMA.md)). Legacy `.pub` binary import is deferred to v2 ([docs/SPEC.md](docs/SPEC.md)).
+- **Is the source code open?**
+  Yes—the full MIT-licensed source snapshot lives right here in `apps/`, `packages/`, and `tests/`.
+- **Found a bug or missing a workflow you relied on in Publisher?**
+  [Open an issue](https://github.com/cybersecllc/open-publisher-releases/issues) and describe what you're trying to lay out or print. Real-world feedback from small businesses and non-profits directly guides the roadmap.
+- **Want to fork or redistribute?**
+  You're welcome to under the MIT License—see [INSTALLERS.md](INSTALLERS.md#forks-and-re-distribution) for how to swap the update endpoint and signing key.
+
+---
+
+## Development (Building From Source)
+
+New here? [CONTRIBUTING.md](CONTRIBUTING.md) covers contributor setup and conventions.
+
+**Prerequisites:** **Node 22+** (`engines.node`), **pnpm 12.15.0** (`corepack enable`), and **Rust** (only needed for `cargo tauri` desktop builds).
+
+```bash
+pnpm install --frozen-lockfile
+pnpm fonts:verify                # verifies bundled font binaries against their manifest
+pnpm typecheck                   # tsc --noEmit across every workspace
+pnpm lint
+pnpm format:check
+pnpm test                        # Vitest unit, layout, PDF & documentation contract suites
+pnpm build                       # production web build
+```
+
+Optional commands:
+
+```bash
+pnpm dev                         # run the web editor locally
+pnpm test:e2e                    # Playwright end-to-end tests (Chromium)
+```
+
+---
 
 ## Documentation
 
 | Document | Purpose |
 | --- | --- |
+| [INSTALLERS.md](INSTALLERS.md) | Windows installer instructions, auto-update verification, and fork guidance |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributor setup, conventions, and verification workflow |
 | [docs/SPEC.md](docs/SPEC.md) | Product requirements, v1 feature scope, explicit non-goals, and UX behavior |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, tech stack, screen-to-PDF parity design, and verification harness |
 | [docs/DOCUMENT_SCHEMA.md](docs/DOCUMENT_SCHEMA.md) | `.opub` file format, TypeScript/Zod schema, and state invariants |
 | [docs/LAYOUT_CONTRACT.md](docs/LAYOUT_CONTRACT.md) | The `LayoutResult` contract the canvas and the PDF exporter both consume |
-| [docs/MILESTONES.md](docs/MILESTONES.md) | Phased, software-factory-ready implementation plan with automated verification gates |
-| [docs/SHORTCUTS.md](docs/SHORTCUTS.md) | Keyboard and pointer map, with each binding's status marked against the code that implements it |
-| [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) | Accessibility audit of the editor as it is — keyboard reachability, focus, ARIA, contrast, with open items |
-| [docs/MSI-INSTALL-VERIFICATION.md](docs/MSI-INSTALL-VERIFICATION.md) | What the CI install/launch/uninstall check proves, its exit codes, and the one command that repeats it on a real machine |
+| [docs/MILESTONES.md](docs/MILESTONES.md) | Phased implementation plan and verification gates |
+| [docs/SHORTCUTS.md](docs/SHORTCUTS.md) | Keyboard and pointer map |
+| [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) | Accessibility audit and open items |
+| [docs/MSI-INSTALL-VERIFICATION.md](docs/MSI-INSTALL-VERIFICATION.md) | Windows MSI clean install, launch, file-association, and uninstall verification |
 
-## Design Principles
-
-1. **Print-accurate by default:** Every measurement is stored in typographic points (`1 in = 72 pt`). What you see on the canvas is what exports to PDF.
-2. **Approachable over encyclopedic:** Clean ribbons/inspectors, smart alignment guides, and ready-to-use templates instead of 400 buried prepress dialogs.
-3. **Single layout engine for screen and PDF:** Both the interactive canvas and the PDF exporter consume the exact same deterministic layout output so text wrapping never shifts on export.
-4. **Factory-friendly modularity:** Pure TypeScript core packages (`@opub/core`, `@opub/layout`, `@opub/pdf`) decoupled from UI and desktop shells, backed by unit tests and visual regression diffs.
-
-## Status
-
-`M0` (workspace, tooling, bundled fonts), `M1` (document model, command engine, `.opub` I/O),
-`M2` (the deterministic layout engine: measurement, line breaking, styles, columns, linked chains,
-text wrap, tokens, snapping, guides, layout contract) and `M3` (`@opub/pdf`: LayoutResult renderer,
-objects and master pages in z-order, bleed/crop/registration marks, booklet imposition, N-up sheets,
-SVG images, structural + raster parity gate) are complete and merged to `main`.
-
-`M4` is complete: the web editor renders the SVG canvas from `LayoutResult`, with selection and smart
-guides, undo/redo and clipboard through one command engine, `.opub` open/save with autosave and crash
-recovery, PDF export, pages/spreads/ruler guides, image crop with a Layers panel, object lifecycle,
-the text-editing overlay and the linked-frame UI (#27, #28, #29); **Gate #33 is closed**.
-
-`M5` is complete: `@opub/templates` ships twelve built-in template documents with a picker (#35),
-master pages and page-number tokens (#34), and the mail-merge engine and preview/export UI (#36);
-**Gate #37 is closed**.
-
-Still open:
-
-- **M6** — #53 (real Windows install/upgrade/uninstall smoke), #40 (accessibility pass) and #146
-  (scope desktop IPC file access and capabilities).
-
-Gate definitions live in [docs/MILESTONES.md](docs/MILESTONES.md).
-
-## Development
-
-New here? [CONTRIBUTING.md](CONTRIBUTING.md) covers the full setup, the gate chain, and the
-worktree/PR workflow.
-
-Prerequisites: **Node 22** or newer (`engines.node` in `package.json`) and **pnpm 12.15.0**
-(`packageManager`). Enable Corepack (`corepack enable`) instead of installing a global pnpm, so your
-pnpm version matches the lockfile. `tests/quickstart.test.ts` fails when this paragraph and those two
-fields disagree.
-
-The quickstart — the exact commands a clean clone runs, in CI order:
-
-```bash
-pnpm install --frozen-lockfile   # the same install CI runs: refuses to drift from pnpm-lock.yaml
-pnpm fonts:verify                # hashes the 28 vendored faces against their manifest
-pnpm typecheck                   # tsc --noEmit across every workspace
-pnpm lint
-pnpm format:check
-pnpm test                        # Vitest (unit + font golden values + the documentation contract)
-pnpm build                       # apps/web production build
-```
-
-`tests/quickstart.test.ts` pins that block to `scripts/pre-push-check.mjs --list --full` and to CI's
-install line: a step added to one and forgotten in the other is a red build, not a README that
-quietly stops working. Every command above was run end to end from a bare `git archive` checkout
-before this block was written.
-
-Before a push, and for the optional lanes:
-
-```bash
-pnpm pre-push        # format:check -> typecheck -> test: the fast lane, mirroring CI order
-pnpm pre-push --full # the quickstart's six gates, with preflight warnings
-pnpm fonts:fetch     # vendored fonts are committed; only needed to restore/upgrade them
-pnpm test:e2e        # Playwright (Chromium); needs `pnpm exec playwright install chromium`
-```
-
-`pnpm pre-push` (#159) is the same three checks that caused every Linux CI failure in the
-2026-12-22 audit window, run in CI order, and it warns first when the tree is dirty or the branch
-has no upstream.
-
-Both workflows run, in order: format check → font-hash verification → typecheck → lint → unit tests
-→ the two calibrated perf guards (layout shaping and a real `exportToPdf`) → web build. The format
-check is first so a formatting miss fails in seconds instead of after the tests (#228). The Linux
-workflow then has a **separate Playwright job** and, on a pull request, the supply-chain lanes below;
-the Linux lane is the one that runs the **full** suite — every package's tests, every Playwright
-spec, both perf guards — so "the suite passes" means it passed there.
-
-The Linux workflow also carries two supply-chain lanes, each its own required context:
-
-- `SAST (gitleaks + semgrep)` — a sha256-pinned gitleaks binary scanning only the ref under test,
-  then semgrep over `p/javascript`, `p/typescript`, `p/owasp-top-ten` and `p/secrets`.
-- `Dependency audit (pnpm audit, blocking on high/critical)` — any severity blocks on production
-  deps, high/critical blocks on the full tree.
+---
 
 ## License
 
 Open Publisher is released under the [MIT License](LICENSE) — Copyright (c) 2026 Scott (cybersecllc).
-The same identifier is declared in the root `package.json`, every workspace manifest and the desktop
-crate's `apps/desktop/src-tauri/Cargo.toml`, and `tests/license.test.ts` fails when any of them drifts.
 
-The bundled fonts and any other vendored assets carry their own licenses: the four families in
-`packages/templates/fonts/` ship under the SIL Open Font License, and each family's license text is
-the `OFL-*.txt` file beside it, catalogued in
-[`packages/templates/fonts/README.md`](packages/templates/fonts/README.md). Those terms govern the
-font binaries, not the application code.
-
-## Downloads
-
-Windows installers and the signed update manifest are attached to the [releases page](https://github.com/cybersecllc/open-publisher-releases/releases). Install, update and SmartScreen details are in [INSTALLERS.md](INSTALLERS.md).
+The bundled fonts in `packages/templates/fonts/` ship under the **SIL Open Font License** (each family's `OFL-*.txt` license file sits alongside its font binaries). Those terms govern the font binaries, not the application code.
