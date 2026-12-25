@@ -110,3 +110,30 @@ Keeping these out of v1 prevents architectural bloat and maximizes delivery reli
 - **Keyboard shortcuts:** Standard desktop conventions (`Ctrl/Cmd+Z/Y`, `Ctrl/Cmd+C/V/D`, `Ctrl/Cmd+G`, `Delete`, arrow-key nudge `1 pt` / `Shift+Arrow` `10 pt`, `Space+Drag` pan, `Ctrl+Scroll` zoom), plus an in-app shortcut cheat sheet.
 - **Light / Dark workspace theme:** A status-bar toggle switches the editor chrome and pasteboard between the default dark theme and a neutral light one, persisted across reloads (`localStorage`). Document paper stays white in both themes so print layouts are not judged through dark-mode contrast illusions; theme tokens and contrast floors are in `docs/ACCESSIBILITY.md` §6.
 - **Zero-latency feel:** Dragging, resizing, and typing in a 16-page newsletter must stay ≥ 60 FPS on a standard laptop.
+
+---
+
+## 6. Post-v1.1 Roadmap Extensions (v1.2 – v2.0)
+
+Extensions planned after v1.0/v1.1 parity (`M7`) that preserve the single-layout-engine, local-first, approachable-DTP design while closing the highest-value real-world Microsoft Publisher workflows. Each item is tracked as vertical factory slices in [`docs/MILESTONES.md`](MILESTONES.md).
+
+### 6.1 Everyday Authoring Power-Ups (v1.2 — M8)
+- **Custom local font import:** Import `.ttf`/`.otf` faces through the UI, validate with `fontkit`, embed in `.opub` (`document.assets`), and register in `FontRegistry` so canvas and PDF render identically.
+- **Recent documents:** Persist recently opened/saved `.opub` paths (within the desktop shell's `AuthorizedPaths` boundary) in **File → Open Recent** and the startup Template Picker.
+- **Clean Preview Mode:** One toggle / `W` shortcut that hides margins, guides, grid, frame borders, fold labels, and flow arrows while clipping pages to trim bounds.
+- **Find & Replace:** Document-wide search and atomic undoable replace (`Ctrl/Cmd+F`, `Ctrl/Cmd+H`) across all stories and pages, preserving character formatting.
+- **Tracking & text case:** Non-destructive `letterSpacingPt` and `textTransform` (`uppercase`, `lowercase`, `capitalize`) computed in `@opub/layout` and painted identically on canvas and in PDF.
+- **Object productivity:** Horizontal/vertical flip for shapes and images, color eyedropper, and one-click Format Painter.
+
+### 6.2 Digital, Print & Content Import Workflows (v1.3 — M9)
+- **Interactive PDF hyperlinks:** External (`https:`, `http:`, `mailto:`) and internal page links on objects and text runs, exported as standard PDF `/Link` annotations.
+- **Email-optimized PDF compression:** Optional export-time image downsampling/JPEG re-encoding (`150 DPI` compact vs. `300 DPI` print) that leaves source `.opub` assets untouched.
+- **Word (`.docx`) and Markdown article import:** Pure, browser-safe import directly into text frames (preserving headings, bold/italic/underline, and lists) with automatic linked-frame reflow.
+- **Dynamic calendar & spreadsheet table paste:** Month/Year/week-start calendar generator in Page Parts and TSV/CSV paste or import directly into tables.
+- **Offline spell check:** Non-blocking, offline dictionary scan over document stories with click-to-jump and single-undo replacement.
+- **PDF asset placement:** Place an external `.pdf` page as vector artwork inside `.opub`, previewed via `pdfjs-dist` and embedded losslessly via `pdf-lib`'s `embedPdf`.
+
+### 6.3 Accessibility, Migration & Print Packaging (v2.0 — M10)
+- **Accessible / Tagged PDF export:** Document metadata (`author`, `subject`, `language`), image `altText`, and PDF structure tree tags (`Document`, `P`, `Figure` with `/Alt`, `Table`) following layout reading order.
+- **Pack-and-Go Print Package:** One-click `.zip` export bundling print-ready PDF (with bleed/crop marks), `.opub` source, embedded fonts + OFL licenses, and `PRINT-INSTRUCTIONS.txt`.
+- **Best-effort legacy `.pub` importer:** Sandboxed `.pub` → `.opub` conversion extracting pages, text frames, basic formatting, and images into a schema-valid document with a structured import-warnings report.

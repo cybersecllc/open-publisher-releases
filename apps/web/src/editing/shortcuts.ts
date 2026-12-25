@@ -10,12 +10,15 @@
  *     editor (it clears the selection), and Ctrl/Cmd+Y still redoes (no text field claims it).
  *   - Anything with Alt is not an editing shortcut (menu accelerators own those).
  *
+ * `Mod+A` selects the page's unlocked objects (#470) and still yields to a text field, which owns
+ * it — as do the zoom chords `Mod+=`/`Mod++`, `Mod+-` and `Mod+0`, which never reach the document.
+ *
  * `apps/web/src/editing/editor.ts` executes the action; `EditingLayer` installs the listener.
  */
 
 /** Every action `apps/web/src/editing/editor.ts` can run. */
 export type EditingAction =
-  "undo" | "redo" | "copy" | "cut" | "paste" | "duplicate" | "delete" | "escape";
+  "undo" | "redo" | "copy" | "cut" | "paste" | "duplicate" | "delete" | "escape" | "selectAll";
 
 /**
  * Actions that change the object tree's grouping rather than the edit history or the clipboard
@@ -24,8 +27,14 @@ export type EditingAction =
  */
 export type GroupingAction = "group" | "ungroup";
 
-/** Every action the keyboard layer can trigger: the editor's, plus grouping. */
-export type ShortcutAction = EditingAction | GroupingAction;
+/**
+ * View actions (#470): zoom, which is session state rather than a document edit. `EditingLayer`
+ * runs them against `useDocumentStore`'s zoom actions, the same ones the status bar's buttons call.
+ */
+export type ViewAction = "zoomIn" | "zoomOut" | "zoomReset";
+
+/** Every action the keyboard layer can trigger: the editor's, plus grouping and view. */
+export type ShortcutAction = EditingAction | GroupingAction | ViewAction;
 
 /** The key fields of a `KeyboardEvent` the matcher needs — plain data, so tests need no DOM. */
 export interface ShortcutEventLike {
@@ -53,6 +62,7 @@ export const SHORTCUT_TABLE: readonly ShortcutDefinition[] = [
   { keys: "Ctrl/Cmd+X", action: "cut", description: "Cut selection" },
   { keys: "Ctrl/Cmd+V", action: "paste", description: "Paste" },
   { keys: "Ctrl/Cmd+D", action: "duplicate", description: "Duplicate selection" },
+  { keys: "Ctrl/Cmd+A", action: "selectAll", description: "Select all objects on the page" },
   { keys: "Ctrl/Cmd+G", action: "group", description: "Group selection" },
   { keys: "Ctrl/Cmd+Shift+G", action: "ungroup", description: "Ungroup selection" },
   { keys: "Delete, Backspace", action: "delete", description: "Delete selection" },
@@ -66,7 +76,7 @@ export const SHORTCUT_TABLE: readonly ShortcutDefinition[] = [
  * to verify against; `matchDocumentShortcut` below is what the window listener actually calls, so a
  * binding cannot appear here without also being executable (and vice versa).
  */
-export type DocumentShortcutAction = "open" | "save" | "print";
+export type DocumentShortcutAction = "open" | "save" | "saveAs" | "print";
 
 /** One row of the document-level shortcut table. */
 export interface DocumentShortcutDefinition {
@@ -81,16 +91,39 @@ export const DOCUMENT_SHORTCUT_TABLE: readonly DocumentShortcutDefinition[] = [
   {
     keys: "Ctrl/Cmd+S",
     action: "save",
-    description: "Save the document (Shift is accepted, there is no Save As chord)",
+    description: "Save the document (in place when the session already owns a file)",
+  },
+  {
+    keys: "Ctrl/Cmd+Shift+S",
+    action: "saveAs",
+    description: "Save the document as a new file",
   },
   { keys: "Ctrl/Cmd+P", action: "print", description: "Print the document" },
+];
+
+/**
+ * The view shortcuts (#470): the zoom chords, next to the status bar's buttons. Kept apart from
+ * `SHORTCUT_TABLE` because they change the view, not the document — nothing here reaches the
+ * command engine or the undo stack.
+ */
+export interface ViewShortcutDefinition {
+  keys: string;
+  action: ViewAction;
+  description: string;
+}
+
+/** The view shortcuts, in the order the cheat sheet shows them. */
+export const VIEW_SHORTCUT_TABLE: readonly ViewShortcutDefinition[] = [
+  { keys: "Ctrl/Cmd+=, Ctrl/Cmd++", action: "zoomIn", description: "Zoom in" },
+  { keys: "Ctrl/Cmd+-", action: "zoomOut", description: "Zoom out" },
+  { keys: "Ctrl/Cmd+0", action: "zoomReset", description: "Reset zoom to 100%" },
 ];
 
 /**
  * Maps a keydown event to a document action, or `null` when `OpubIo` should ignore it.
  *
  * `Ctrl` and `Cmd` are interchangeable and never combine; `Alt` is left to the menu accelerators.
- * Shift does not change the action, so `Ctrl/Cmd+Shift+S` still saves (there is no Save As chord).
+ * Shift picks the Save As variant of `s` (#470) and is otherwise ignored.
  */
 export function matchDocumentShortcut(event: ShortcutEventLike): DocumentShortcutAction | null {
   if (typeof event.key !== "string" || event.key.length === 0) return null;
@@ -99,7 +132,8 @@ export function matchDocumentShortcut(event: ShortcutEventLike): DocumentShortcu
     case "o":
       return "open";
     case "s":
-      return "save";
+      // The one Shift-sensitive document chord: `Mod+Shift+S` is Save As (#470), not an alias.
+      return event.shiftKey === true ? "saveAs" : "save";
     case "p":
       return "print";
     default:
@@ -217,6 +251,15 @@ export function shortcutGroups(): ShortcutGroup[] {
       })),
     },
     {
+      id: "view",
+      title: "View",
+      rows: VIEW_SHORTCUT_TABLE.map((row) => ({
+        id: row.action,
+        keys: row.keys,
+        description: row.description,
+      })),
+    },
+    {
       id: "canvas",
       title: "Canvas",
       rows: CANVAS_SHORTCUT_TABLE.map((row) => ({
@@ -326,6 +369,20 @@ export function matchEditingShortcut(event: ShortcutEventLike): ShortcutAction |
   if (TEXT_ENTRY_OWNED_KEYS.includes(key) && isTextEntryTarget(event.target)) return null;
 
   if (mod) {
+    // View chords (#470), matched before the Shift branches because `+` *is* `Shift+=` on a US
+    // layout and `_` is `Shift+-`: the chord is the same gesture either way.
+    switch (key) {
+      case "=":
+      case "+":
+        return "zoomIn";
+      case "-":
+      case "_":
+        return "zoomOut";
+      case "0":
+        return "zoomReset";
+      default:
+        break;
+    }
     if (shift) {
       switch (key) {
         case "z":
@@ -350,6 +407,8 @@ export function matchEditingShortcut(event: ShortcutEventLike): ShortcutAction |
         return "paste";
       case "d":
         return "duplicate";
+      case "a":
+        return "selectAll";
       case "g":
         return "group";
       default:

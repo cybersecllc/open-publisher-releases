@@ -175,6 +175,11 @@ const CODE_COPY = {
     explain: (file) =>
       `The page design inside ${file} doesn’t match the document format — for example an object outside its page or a reference to something that doesn’t exist.`,
   },
+  "unsafe-template-asset": {
+    title: "An image in this template was rejected for safety",
+    explain: (file) =>
+      `${file} carries an SVG image with active content (a script, an embedded document or an event handler), so the template was refused instead of being loaded into the editor.`,
+  },
   "invalid-template-name": {
     title: "This template needs a name",
     explain: (file) =>

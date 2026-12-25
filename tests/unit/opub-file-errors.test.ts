@@ -27,6 +27,7 @@ const ALL_CODES: OpubErrorCode[] = [
   "unknown-asset-extension",
   "asset-sha256-mismatch",
   "unsafe-entry-path",
+  "unsafe-template-asset",
 ];
 
 describe("describeOpubError", () => {

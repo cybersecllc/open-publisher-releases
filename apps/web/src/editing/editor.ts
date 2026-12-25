@@ -18,6 +18,7 @@
  */
 import type { Command, Document } from "@opub/core";
 import { useAssetStore } from "../io/assetStore.js";
+import { selectAllIds } from "../selection/selectAll.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import { showToast } from "../state/toastStore.js";
 import {
@@ -211,6 +212,24 @@ export function clearSelection(): boolean {
   return true;
 }
 
+/**
+ * `Ctrl/Cmd+A` (#470): selects every unlocked, visible object on the active page.
+ *
+ * Selection is session state, not a document edit, so this writes no command and adds no undo
+ * step — the same as `clearSelection` and the canvas's own click-to-select. The rule about what is
+ * selectable lives in `selectAllIds`; locked objects (and the children of locked groups) stay out
+ * of the run, so a following move or delete cannot come back as `object-locked`.
+ */
+export function selectAll(): boolean {
+  const state = useDocumentStore.getState();
+  const page = state.document.pages[state.activePageIndex];
+  if (page === undefined) return false;
+  const ids = selectAllIds(page);
+  if (ids.length === 0) return false;
+  state.setSelection(ids);
+  return true;
+}
+
 /** Runs one matched shortcut action; async only for the clipboard actions. */
 export async function runEditingAction(action: EditingAction): Promise<boolean> {
   switch (action) {
@@ -230,6 +249,8 @@ export async function runEditingAction(action: EditingAction): Promise<boolean> 
       return deleteSelection();
     case "escape":
       return clearSelection();
+    case "selectAll":
+      return selectAll();
   }
 }
 

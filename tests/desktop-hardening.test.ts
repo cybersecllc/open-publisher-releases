@@ -40,6 +40,38 @@ function codeOnly(source: string): string {
     .join("\n");
 }
 
+/**
+ * The `Connect-Src` tokens a single CSP directive lists.
+ *
+ * Splitting on `;` and then on whitespace keeps the comparison token-wise: a policy that says
+ * `blob:` has to be compared with one that says `blob:`, not with a substring of a longer list.
+ */
+function cspSources(csp: string, directive: string): string[] {
+  for (const entry of csp.split(";")) {
+    const [name = "", ...sources] = entry.trim().split(/\s+/);
+    if (name.toLowerCase() === directive.toLowerCase()) return sources;
+  }
+  return [];
+}
+
+/**
+ * The `<meta http-equiv="Content-Security-Policy">` policy shipped by the web bundle.
+ *
+ * This is the policy the desktop build inherits through Vite; `tauri.conf.json`'s CSP is an HTTP
+ * header on top of it, so anything the shell drops from `connect-src` is dropped for the app.
+ */
+async function webMetaCsp(): Promise<string> {
+  const html = await readText(root, "apps", "web", "index.html");
+  for (const match of html.matchAll(/<meta[^>]*>/g)) {
+    const tag = match[0];
+    if (!/http-equiv="Content-Security-Policy"/.test(tag)) continue;
+    const content = /content="([^"]*)"/.exec(tag);
+    const policy = content?.[1];
+    if (policy !== undefined) return policy;
+  }
+  throw new Error("apps/web/index.html has no Content-Security-Policy meta tag");
+}
+
 describe("capabilities grant least privilege (#146)", () => {
   it("drops the blanket core:default and dialog:default grants", async () => {
     const capabilities = JSON.parse(await readText(tauriDir, "capabilities", "default.json")) as {
@@ -101,6 +133,41 @@ describe("tauri.conf.json ships a tightened security posture (#146)", () => {
     expect(csp, "asset: is not used by the app and must not be allowed").not.toContain("asset:");
     expect(csp, "http://asset.localhost is the asset protocol's origin").not.toContain(
       "asset.localhost",
+    );
+  });
+
+  it("carries every connect-src the web policy needs, so a blob: undo survives the desktop build", async () => {
+    // The shell's CSP is an HTTP header and replaces nothing in the web bundle: the desktop build
+    // loads the same `index.html`, so a source the web policy allows but the shell's does not is
+    // simply blocked once the app is packaged. That is exactly how `blob:` went missing: the web
+    // policy admits it for the asset side-car (undo/redo of an inserted image re-fetches the bytes
+    // through its Blob URL) while the shell's connect-src listed only `'self'` and the two IPC
+    // origins, so undo of an inserted image failed only in the desktop build (#503).
+    const conf = JSON.parse(await readText(tauriDir, "tauri.conf.json")) as {
+      app?: { security?: { csp?: string } };
+    };
+    const shellCsp = conf.app?.security?.csp ?? "";
+    const webCsp = await webMetaCsp();
+
+    const shellSources = cspSources(shellCsp, "connect-src");
+    const webSources = cspSources(webCsp, "connect-src");
+    expect(webSources.length, "index.html must declare connect-src").toBeGreaterThan(0);
+
+    // Superset, not equality: the shell adds the IPC origins the webview needs and must keep them.
+    for (const source of webSources) {
+      expect(
+        shellSources,
+        `tauri.conf.json connect-src is missing ${source} from index.html`,
+      ).toContain(source);
+    }
+    expect(shellSources, "the IPC bridge origin must stay reachable").toContain("ipc:");
+    expect(shellSources, "the IPC bridge origin must stay reachable").toContain(
+      "http://ipc.localhost",
+    );
+    // Named separately because it is the source this regression is about.
+    expect(shellSources, "blob: is what undo/redo of an inserted image fetches").toContain("blob:");
+    expect(webSources, "index.html is the policy the shell has to be a superset of").toContain(
+      "blob:",
     );
   });
 
@@ -171,18 +238,29 @@ describe("read_document / write_document are scoped to authorized paths (#146)",
     const lib = await readText(tauriDir, "src", "lib.rs");
 
     // One chokepoint: `authorize` refuses a disallowed extension, then an ungranted path, and
-    // both commands route through it before any `std::fs` call.
-    expect(lib, "the allowlist must be the check, not a comment").toMatch(
-      /fn authorize\([\s\S]{0,900}?is_authorized/,
+    // both commands route through it before any `std::fs` call. Since #503 it also *returns* the
+    // canonical path it compared, so the bytes move through the path that was checked rather than
+    // through the caller's spelling of it.
+    expect(lib, "the allowlist lookup must be the grant lookup").toMatch(
+      /fn authorize\([\s\S]{0,2000}?canonical_grant\(path\)/,
+    );
+    expect(lib, "authorize must return the verified path, not the caller's").toMatch(
+      /fn authorize\([\s\S]{0,2400}?Ok\(canonical\)/,
     );
     expect(lib, "the extension rule must run before the allowlist lookup").toMatch(
-      /extension_allowed\(path, allowed\)[\s\S]{0,300}?is_authorized/,
+      /extension_allowed\(path, allowed\)[\s\S]{0,400}?canonical_grant\(path\)/,
     );
     expect(lib, "read_document must authorize before it reads").toMatch(
-      /fn read_document[\s\S]{0,300}?authorize_read\(/,
+      /fn read_document\([\s\S]{0,300}?authorize_read\(/,
+    );
+    expect(lib, "read_document must read the path authorize returned").toMatch(
+      /fn read_document\([\s\S]{0,600}?read_capped\(&target\)/,
     );
     expect(lib, "write_document must authorize before it writes").toMatch(
-      /fn write_document[\s\S]{0,300}?authorize_write\(/,
+      /fn write_document\([\s\S]{0,300}?authorize_write\(/,
+    );
+    expect(lib, "write_document must write the path authorize returned").toMatch(
+      /fn write_document\([\s\S]{0,900}?write_atomically\(&target/,
     );
     // `.opub` for read; `.opub`, `.pdf`, `.zip` and the raster exports `.png`/`.jpg`/`.jpeg` for
     // write — the association, the export, the archive the web layer serializes, and the images

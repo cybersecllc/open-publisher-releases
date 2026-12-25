@@ -44,6 +44,7 @@ import {
 } from "../templates/portableTemplates.js";
 import { executeTemplateCommand } from "../templates/commands.js";
 import { cloneDocument, layoutTemplatePreview } from "../templates/preview.js";
+import { previewAssetUrls } from "../templates/previewAssets.js";
 import {
   readShowTemplatesOnStartup,
   writeShowTemplatesOnStartup,
@@ -105,7 +106,13 @@ function mimeByIdFromDocument(document: Document): Record<string, string | undef
   return mime;
 }
 
-/** Object URLs for one preview's image assets, revoked when the card unmounts. */
+/**
+ * Object URLs for one preview's image assets, revoked when the card unmounts.
+ *
+ * Every asset goes through {@link previewAssetUrls}, which runs the shared SVG sanitiser: an
+ * `.opub-template` from another machine is untrusted input, and a card must not be the one place
+ * that mints a `blob:` URL for bytes the editor's own asset path would refuse (#502).
+ */
 function usePreviewAssetUrls(
   document: Document,
   assets: Readonly<Record<string, Uint8Array>>,
@@ -113,14 +120,7 @@ function usePreviewAssetUrls(
   const [urls, setUrls] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
-    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
-    const mime = mimeByIdFromDocument(document);
-    const next: Record<string, string> = {};
-    for (const [assetId, bytes] of Object.entries(assets)) {
-      next[assetId] = URL.createObjectURL(
-        new Blob([bytes as BlobPart], { type: mime[assetId] ?? "application/octet-stream" }),
-      );
-    }
+    const next = previewAssetUrls(mimeByIdFromDocument(document), assets);
     setUrls(next);
     return () => {
       for (const url of Object.values(next)) URL.revokeObjectURL(url);

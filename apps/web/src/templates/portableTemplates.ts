@@ -1,10 +1,13 @@
 import {
+  OpubError,
   OPUB_TEMPLATE_EXTENSION,
   deserializeOpubTemplate,
   serializeOpubTemplate,
   templateDocument,
   templatePayloadFromDocument,
+  type Document,
 } from "@opub/core";
+import { sanitizeSvg } from "@opub/pdf";
 
 import { assetsForDocument } from "../io/assetStore.js";
 import { opubFileName } from "../io/files.js";
@@ -89,12 +92,46 @@ export interface ImportTemplateFileOptions {
 }
 
 /**
+ * Refuses a template whose declared SVG assets are unsafe (issue #502).
+ *
+ * The container validates ZIP limits, schema, invariants and every asset's sha256, but it says
+ * nothing about what an `image/svg+xml` asset *contains* — the sanitizer lives in `@opub/pdf`, which
+ * `@opub/core` may not depend on. Import is nevertheless the right place to run it: an
+ * `.opub-template` arrives from another machine, and `readImageAsset` already refuses an uploaded
+ * unsafe SVG at the same boundary, so a template must not be the softer way in. Preview-time
+ * `safeAssetBytes` stays as the second gate (a template stored by an older build, or one whose bytes
+ * changed, never mints a URL either); rejecting here is what keeps the bytes out of storage.
+ */
+function assertSafeTemplateAssets(
+  document: Document,
+  assets: Readonly<Record<string, Uint8Array>>,
+  name: string,
+): void {
+  for (const [assetId, entry] of Object.entries(document.assets)) {
+    if (entry.mimeType !== "image/svg+xml") continue;
+    const bytes = assets[assetId];
+    if (bytes === undefined) continue;
+    try {
+      sanitizeSvg(bytes);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "invalid SVG";
+      throw new OpubError(
+        "unsafe-template-asset",
+        `Template "${name}" carries an unsafe SVG image "${entry.filename}" (${assetId}): ${detail}.`,
+      );
+    }
+  }
+}
+
+/**
  * Reads an `.opub-template` and turns it into a storable custom template.
  *
  * Validation order is `deserializeOpubTemplate`'s: a corrupt, unsafe or document-shaped file throws
- * an `OpubError` before this function touches a document or a store. The result is built through
- * `templateDocument` (fresh document id, template name as title) and then `createCustomTemplateRecord`,
- * so an import cannot store anything "Save as template" would have refused.
+ * an `OpubError` before this function touches a document or a store, and {@link
+ * assertSafeTemplateAssets} then applies the exporter's own SVG rules to every declared asset. The
+ * result is built through `templateDocument` (fresh document id, template name as title) and then
+ * `createCustomTemplateRecord`, so an import cannot store anything "Save as template" would have
+ * refused.
  */
 export function importTemplateFile(
   bytes: Uint8Array,
@@ -103,6 +140,7 @@ export function importTemplateFile(
   const { manifest, payload, assets } = deserializeOpubTemplate(bytes);
   const id = options.id ?? newCustomTemplateId();
   const document = templateDocument(payload, manifest, { id });
+  assertSafeTemplateAssets(document, assets, manifest.name);
   return createCustomTemplateRecord(document, assets, {
     id,
     name: options.name ?? manifest.name,

@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { collectConsoleErrors, openEditor, pageCanvas } from "./editor-harness.js";
+import { inspectDownload, openExportDialog } from "./helpers.js";
 
 /**
  * Typing into a table cell, end to end (#168, slice 3 acceptance).
@@ -33,7 +35,7 @@ async function insertTable(page: Page, xIn: string, yIn: string): Promise<string
   return objectId as string;
 }
 
-test("double-clicking an interior table cell opens the cell session and commits its text", async ({
+test("a cell's typed text reaches the canvas and the exported PDF, and one undo removes it", async ({
   page,
 }) => {
   const errors = collectConsoleErrors(page);
@@ -64,7 +66,23 @@ test("double-clicking an interior table cell opens the cell session and commits 
   const painted = pageCanvas(page, 0).locator(`g[data-object-id="${tableId}"]`);
   await expect(painted).toContainText("Hello");
 
-  // One Escape commits one command, so a single undo puts the cell back and keeps the table.
+  // Export the edited document and read the saved file's text back with pdf.js: the word the user
+  // typed is in the PDF, in the file itself, not merely in the canvas.
+  await openExportDialog(page);
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("export-submit").click();
+  const result = await inspectDownload(await downloadPromise);
+  expect(result.pageCount).toBe(1);
+  const reader = await getDocument({ data: result.bytes }).promise;
+  const content = await (await reader.getPage(1)).getTextContent();
+  const text = content.items.map((item) => ("str" in item ? item.str : "")).join("");
+  await reader.cleanup();
+  expect(text).toContain("Hello");
+
+  // Close the dialog, then one Ctrl+Z puts the cell back and keeps the table (the commit was one
+  // command, so the undo is symmetric).
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("export-dialog")).toBeHidden();
   await page.keyboard.press("Control+z");
   await expect(painted).not.toContainText("Hello");
   await expect(painted).toBeVisible();

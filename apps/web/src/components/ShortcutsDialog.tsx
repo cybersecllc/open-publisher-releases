@@ -71,7 +71,8 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         <p className="mb-4 text-xs text-neutral-400">
           <kbd className="rounded bg-neutral-900 px-1">Mod</kbd> is <kbd>Cmd</kbd> on macOS and{" "}
           <kbd>Ctrl</kbd> on Windows and Linux. While the caret is in a text frame, its own typing,
-          selection and undo keys win over these.
+          selection and undo keys win over these — <kbd>Mod</kbd>+<kbd>A</kbd> selects the frame's
+          text there, and the page's objects everywhere else.
         </p>
 
         {shortcutGroups().map((group) => (

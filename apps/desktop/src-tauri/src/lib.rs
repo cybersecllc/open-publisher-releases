@@ -179,15 +179,17 @@ impl AuthorizedPaths {
         Ok(canonical)
     }
 
-    /// True when `path` resolves to a path granted earlier this session.
-    fn is_authorized(&self, path: &Path) -> bool {
-        match canonical_for_auth(path) {
-            Ok(canonical) => self
-                .paths
-                .lock()
-                .map(|set| set.contains(&canonical))
-                .unwrap_or(false),
-            Err(_) => false,
+    /// The canonical form of `path` when it resolves to a path granted earlier this session.
+    ///
+    /// The caller gets back the *canonical* path — the one the allowlist was compared against —
+    /// and must open that, never the caller's own spelling. Handing the raw spelling to
+    /// `read_limited`/`write_atomically` would re-resolve the name a second time, and that second
+    /// resolution is a second chance to follow a symlink that was swapped in after the check.
+    fn canonical_grant(&self, path: &Path) -> Option<PathBuf> {
+        let canonical = canonical_for_auth(path).ok()?;
+        match self.paths.lock() {
+            Ok(set) if set.contains(&canonical) => Some(canonical),
+            _ => None,
         }
     }
 }
@@ -645,6 +647,14 @@ async fn pick_image_save_path(
 
 /// Rejects a path that is not an authorized `.opub`/`.pdf`/`.zip`/`.png`/`.jpg` target.
 ///
+/// Returns the canonical path that was actually checked, and the file commands open *that*:
+/// the allowlist compares canonical forms, so the bytes must come from the canonical form too.
+/// Returning `path` unchanged would leave the caller's spelling in play, and the read or write
+/// would resolve it a second time — after the check, on a filesystem another process can still
+/// change. A save target that does not exist yet has its parent canonicalized and the file name
+/// re-joined (see [`canonical_for_auth`]), so a new document lands in the directory that was
+/// authorized rather than through a `..` or a symlinked parent.
+///
 /// `verb` only shapes the message ("read"/"write"), so an error explains which side refused.
 fn authorize(
     paths: &AuthorizedPaths,
@@ -662,23 +672,37 @@ fn authorize(
             allowed.join(", ")
         ));
     }
-    if !paths.is_authorized(path) {
+    let Some(canonical) = paths.canonical_grant(path) else {
         return Err(format!(
             "refusing to {verb} {}: that path was not chosen in this session. \
              Open or save it through the native dialog first",
             path.display()
         ));
+    };
+    // Checked again on the resolved target: the first check only saw the name the caller used,
+    // and a symlink is free to call itself `flyer.opub` while pointing at a file of another type.
+    if !extension_allowed(&canonical, allowed) {
+        return Err(format!(
+            "refusing to {verb} {}: it resolves to {}, and only {} files are handled",
+            path.display(),
+            canonical.display(),
+            allowed.join(", ")
+        ));
     }
-    Ok(path.to_path_buf())
+    Ok(canonical)
 }
 
 /// Resolves a caller-supplied path against the session allowlist for reading.
+///
+/// The answer is the canonical path, and `read_document` reads that one — see [`authorize`].
 fn authorize_read(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
     let paths = app.state::<AuthorizedPaths>();
     authorize(&paths, Path::new(path.trim()), READ_EXTENSIONS, "read")
 }
 
 /// Resolves a caller-supplied path against the session allowlist for writing.
+///
+/// The answer is the canonical path, and `write_document` writes that one — see [`authorize`].
 fn authorize_write(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
     let paths = app.state::<AuthorizedPaths>();
     authorize(&paths, Path::new(path.trim()), WRITE_EXTENSIONS, "write")
@@ -1283,12 +1307,12 @@ mod tests {
 
         let paths = AuthorizedPaths::default();
         assert!(
-            !paths.is_authorized(&document),
+            paths.canonical_grant(&document).is_none(),
             "a path the shell never chose must not be readable"
         );
 
         paths.grant(&document).expect("grant the dialog answer");
-        assert!(paths.is_authorized(&document));
+        assert!(paths.canonical_grant(&document).is_some());
 
         // Not even a granted path escapes the extension rule.
         let text = dir.join("notes.txt");
@@ -1298,7 +1322,7 @@ mod tests {
 
         // A relative and an absolute spelling of the same file are the same entry.
         let relative = Path::new(".");
-        assert!(!paths.is_authorized(relative));
+        assert!(paths.canonical_grant(relative).is_none());
     }
 
     #[cfg(unix)]
@@ -1315,10 +1339,10 @@ mod tests {
 
         // Both names canonicalize to the same file, so the link *is* the granted document —
         // the point is that a link elsewhere cannot reach an ungranted file.
-        assert!(paths.is_authorized(&link));
+        assert!(paths.canonical_grant(&link).is_some());
         let unleashed = dir.join("secrets.opub");
         std::fs::write(&unleashed, b"pk").expect("write the fixture");
-        assert!(!paths.is_authorized(&unleashed));
+        assert!(paths.canonical_grant(&unleashed).is_none());
     }
 
     #[test]
@@ -1371,6 +1395,145 @@ mod tests {
         assert!(
             authorize(&paths, &stranger, READ_EXTENSIONS, "read").is_err(),
             "a path outside the granted directories must stay unauthorized"
+        );
+    }
+
+    /// The allowlist compares canonical forms, so `authorize` has to *return* the canonical form.
+    /// Returning the caller's spelling would leave the read or write to resolve the name a second
+    /// time, after the check.
+    #[test]
+    fn authorize_returns_the_canonical_path_it_verified() {
+        let dir = TempDir::new("authorize-canonical");
+        std::fs::create_dir_all(dir.join("sub")).expect("create the directory");
+        let document = dir.join("flyer.opub");
+        std::fs::write(&document, b"pk").expect("write the fixture");
+        let canonical = std::fs::canonicalize(&document).expect("canonicalize the fixture");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&document).expect("grant the dialog answer");
+
+        // A granted file reached through a `..` is the same document: the answer is the canonical
+        // path, not the spelling the web layer sent.
+        let walked = dir.join("sub").join("..").join("flyer.opub");
+        let resolved = authorize(&paths, &walked, READ_EXTENSIONS, "read").expect("is granted");
+        assert_eq!(
+            resolved, canonical,
+            "authorize must return the verified path"
+        );
+        assert_ne!(
+            resolved, walked,
+            "the caller's spelling must not be passed on"
+        );
+
+        // The bytes come from the path that was checked, so this is the document, not a lookalike.
+        assert_eq!(
+            read_capped(&resolved).expect("read the canonical path"),
+            b"pk".to_vec()
+        );
+    }
+
+    #[test]
+    fn a_new_save_target_keeps_its_name_in_the_granted_directory() {
+        let dir = TempDir::new("authorize-new-target");
+        let target = dir.join("brand-new.opub");
+        assert!(!target.exists(), "the fixture must not exist yet");
+
+        let paths = AuthorizedPaths::default();
+        paths
+            .grant(&target)
+            .expect("the save dialog grants a path that does not exist yet");
+
+        // A missing file cannot be canonicalized, so the parent is and the name is re-joined —
+        // the write then lands beside the authorized directory, through no symlinked parent.
+        let resolved = authorize(&paths, &target, WRITE_EXTENSIONS, "write").expect("is granted");
+        let parent = std::fs::canonicalize(&dir.0).expect("canonicalize the directory");
+        assert_eq!(resolved, parent.join("brand-new.opub"));
+
+        write_atomically(&resolved, b"pk").expect("write the new document");
+        assert_eq!(std::fs::read(&target).expect("read back"), b"pk".to_vec());
+    }
+
+    #[test]
+    fn traversal_out_of_the_granted_directory_is_refused() {
+        let dir = TempDir::new("authorize-traversal");
+        let outside = TempDir::new("authorize-traversal-outside");
+        let granted = dir.join("flyer.opub");
+        std::fs::write(&granted, b"pk").expect("write the fixture");
+        let stranger = outside.join("flyer.opub");
+        std::fs::write(&stranger, b"pk").expect("write the fixture");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&granted).expect("grant the dialog answer");
+
+        // `..` out of the granted directory names a different file that happens to share the
+        // granted file's name: the check runs on the canonical path, so it stays unauthorized.
+        let escaped = dir
+            .join("..")
+            .join(
+                outside
+                    .0
+                    .file_name()
+                    .expect("a scratch directory has a name"),
+            )
+            .join("flyer.opub");
+        let refused = authorize(&paths, &escaped, READ_EXTENSIONS, "read").unwrap_err();
+        assert!(
+            refused.contains("was not chosen in this session"),
+            "unexpected refusal message: {refused}"
+        );
+
+        // Traversal to a path that does not exist is refused too, rather than resolved into a
+        // grant by its canonicalized parent alone.
+        let missing = dir.join("..").join("not-a-granted-document.opub");
+        assert!(authorize(&paths, &missing, READ_EXTENSIONS, "read").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_authorized_as_its_target_and_a_mismatched_one_is_refused() {
+        let dir = TempDir::new("authorize-symlink-target");
+        let document = dir.join("flyer.opub");
+        std::fs::write(&document, b"pk").expect("write the fixture");
+        let stranger = dir.join("secrets.opub");
+        std::fs::write(&stranger, b"pk").expect("write the fixture");
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, b"hi").expect("write the fixture");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&document).expect("grant the dialog answer");
+
+        // The link is the document it points at: the answer is the target's canonical path.
+        let alias = dir.join("alias.opub");
+        std::os::unix::fs::symlink(&document, &alias).expect("create the symlink");
+        assert_eq!(
+            authorize(&paths, &alias, READ_EXTENSIONS, "read").expect("is granted"),
+            std::fs::canonicalize(&document).expect("canonicalize the target")
+        );
+
+        // A link at an allowed name and extension that points at an ungranted file is refused.
+        let reach = dir.join("reach.opub");
+        std::os::unix::fs::symlink(&stranger, &reach).expect("create the symlink");
+        let refused = authorize(&paths, &reach, READ_EXTENSIONS, "read").unwrap_err();
+        assert!(
+            refused.contains("was not chosen in this session"),
+            "unexpected refusal message: {refused}"
+        );
+
+        // A link whose *name* promises a document but whose target is plain text is refused on the
+        // resolved extension, even though the name passed the first check and the link was granted.
+        let lying = dir.join("innocent.opub");
+        std::os::unix::fs::symlink(&text, &lying).expect("create the symlink");
+        paths
+            .grant(&lying)
+            .expect("grant the name the dialog returned");
+        let refused = authorize(&paths, &lying, READ_EXTENSIONS, "read").unwrap_err();
+        assert!(
+            refused.contains("it resolves to"),
+            "unexpected refusal message: {refused}"
+        );
+        assert!(
+            refused.contains("notes.txt"),
+            "the refusal must name the target it resolved: {refused}"
         );
     }
 

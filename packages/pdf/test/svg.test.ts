@@ -162,6 +162,76 @@ describe("SVG sanitiser", () => {
     expect(rejectionCode("")).toBe("svg-malformed");
   });
 
+  // XML keywords are case-insensitive, so `<!DoCtYpE` declares a DTD just as `<!DOCTYPE` does.
+  // The old check compared only the two spellings that had been typed by hand.
+  it("rejects a mixed-case DOCTYPE in any position", () => {
+    const mixed =
+      '<!DoCtYpE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg viewBox="0 0 1 1"/>';
+    expect(rejectionCode(mixed)).toBe("svg-doctype");
+    expect(rejectionCode('<!doCtYpe svg><svg viewBox="0 0 1 1"/>')).toBe("svg-doctype");
+    // Inside an element, between children: skipMisc runs there too.
+    expect(rejectionCode('<svg viewBox="0 0 1 1"><g><!DoCtYpE svg></g></svg>')).toBe("svg-doctype");
+  });
+
+  it("rejects SMIL animation elements rather than skipping them", () => {
+    const set =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5"><set attributeName="href" to="javascript:alert(1)"/></rect></svg>';
+    expect(rejectionCode(set)).toBe("svg-animation");
+
+    const animate =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5"><animate attributeName="fill" values="#ff0000;#00ff00"/></rect></svg>';
+    expect(rejectionCode(animate)).toBe("svg-animation");
+
+    expect(
+      rejectionCode('<svg viewBox="0 0 10 10"><animateTransform attributeName="transform"/></svg>'),
+    ).toBe("svg-animation");
+    expect(rejectionCode('<svg viewBox="0 0 10 10"><animateMotion path="M 0 0"/></svg>')).toBe(
+      "svg-animation",
+    );
+    // Mixed case and a namespace prefix are the same element to a browser.
+    expect(rejectionCode('<svg viewBox="0 0 10 10"><ANIMATE attributeName="fill"/></svg>')).toBe(
+      "svg-animation",
+    );
+    expect(rejectionCode('<svg viewBox="0 0 10 10"><svg:set attributeName="href"/></svg>')).toBe(
+      "svg-animation",
+    );
+  });
+
+  // A leading-only scheme check reads `0;javascript:…` as benign; every `;`-delimited segment has
+  // to be inspected, and the segment count has to be accounted for rather than assumed.
+  it("rejects a URL scheme in any segment of a values/to/from/by list", () => {
+    const values =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5" values="0; 1;javascript:alert(1)"/></svg>';
+    expect(rejectionCode(values)).toBe("svg-unsafe-url");
+
+    const to =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5" to="0;vbscript:msgbox(1)"/></svg>';
+    expect(rejectionCode(to)).toBe("svg-unsafe-url");
+
+    const from =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5" from="#a; data:text/html,alert(1)"/></svg>';
+    expect(rejectionCode(from)).toBe("svg-unsafe-url");
+
+    const by =
+      '<svg viewBox="0 0 10 10"><rect width="5" height="5" by="0; &#106;avascript:alert(1)"/></svg>';
+    expect(rejectionCode(by)).toBe("svg-unsafe-url");
+  });
+
+  it("still accepts ordinary multi-value lists", () => {
+    expect(
+      rejectionCode('<svg viewBox="0 0 10 10"><rect width="5" height="5" values="0;0.5;1"/></svg>'),
+    ).toBe("none");
+    expect(
+      rejectionCode('<svg viewBox="0 0 10 10"><rect width="5" height="5" by="1;2"/></svg>'),
+    ).toBe("none");
+    // A raster data: URL in href is still inert and allowed; only animation lists refuse data:.
+    expect(
+      rejectionCode(
+        '<svg viewBox="0 0 10 10"><image href="data:image/png;base64,iVBORw0KGgo="/></svg>',
+      ),
+    ).toBe("none");
+  });
+
   it("returns warnings for safe-but-unsupported content instead of throwing", () => {
     const result = sanitizeSvg(
       '<svg viewBox="0 0 10 10"><text x="1" y="1">hi</text><rect width="5" height="5" fill="#ff0000"/></svg>',

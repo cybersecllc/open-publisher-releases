@@ -48,7 +48,7 @@ removing it here (or the reverse) fails the suite.
 <!-- required-fields
 LayoutResult: frames, tables, warnings
 FrameLayout: frameId, pageIndex, lines, hasOverflow, endCursor
-LayoutLine: x, baselineY, widthPt, runs, decorations
+LayoutLine: x, baselineY, widthPt, runs, decorations, paragraphIndex
 LayoutRun: text, x, widthPt, fontSizePt, resolvedFace, style
 LayoutWarning: code, message
 DecorationSegment: kind, xStartPt, xEndPt, yPt, thicknessPt, color
@@ -146,6 +146,7 @@ one ends a chain).
 | `widthPt`   | Natural width of the line, excluding the alignment offset and any trailing space dropped at the break. |
 | `runs`      | Runs in visual (left-to-right) order; may be empty for an empty paragraph.                         |
 | `decorations` | Underlines and strikeouts for this line (see §6); empty when nothing on the line is decorated.   |
+| `paragraphIndex` | 0-based index into `story.paragraphs` of the paragraph this line belongs to. Identity, not geometry: every line of a paragraph carries it, including a continuation line placed in a later frame of a linked chain. The two engine-generated lines that are not story text — the drop cap and the continuation notice — carry the index of the paragraph they sit beside. Consumers that need paragraph boundaries (the screen-reader text in `apps/web/src/a11y/pageText.ts`) **read this field**; they must never re-derive a boundary from spacing, indents or `endCursor`, which is a second reading of what the engine already decided. |
 
 For `align: "justify"`, only full lines are stretched: the last line of a paragraph and any line
 ended by an explicit `\n` stay ragged. The stretch is carried in the `x` of the runs, so `widthPt`

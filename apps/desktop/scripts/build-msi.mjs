@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
- * Builds the WiX MSI, with an opt-in fallback for machines where `light.exe` cannot run
- * ICE validation.
+ * Builds the WiX MSI **and** the NSIS setup `.exe`, with an opt-in fallback for machines
+ * where `light.exe` cannot run ICE validation.
+ *
+ * Both installers come from one bundler invocation (`--bundles nsis,msi`), NSIS first: Tauri
+ * packages the requested targets in the order given and stops at the first failure, so the
+ * `.exe` is already on disk by the time WiX's linker runs and fails below (issue #437).
  *
  * `cargo tauri build --bundles msi` ends in WiX's linker, and that linker validates the
  * finished package with the ICE suite. The ICE custom actions open the MSI through the
@@ -36,6 +40,10 @@
  *   node scripts/build-msi.mjs             # full validation; fails if ICE cannot run
  *   node scripts/build-msi.mjs --skip-ice  # CI: relink with -sval if the ICE run fails
  *
+ * Either way both installers must exist afterwards: `bundle/msi/*.msi` (WiX) and
+ * `bundle/nsis/*-setup.exe` (NSIS). A run that produced only one of them fails here, before
+ * the workflow tries to upload it.
+ *
  * Windows only: the MSI and WiX are Windows-only (see README).
  */
 import { spawn } from "node:child_process";
@@ -49,6 +57,7 @@ const desktopDir = resolve(here, "..");
 const tauriDir = join(desktopDir, "src-tauri");
 const releaseDir = join(tauriDir, "target", "release");
 const bundleMsiDir = join(releaseDir, "bundle", "msi");
+const bundleNsisDir = join(releaseDir, "bundle", "nsis");
 const skipIce = process.argv.includes("--skip-ice");
 
 /**
@@ -374,18 +383,63 @@ export async function relinkWithoutIce(bundle) {
   return target;
 }
 
+/**
+ * Both installers the bundler was asked for must exist: the WiX `.msi` and the NSIS
+ * `*-setup.exe`.
+ *
+ * Tauri packages the requested targets in the order given and stops at the first failure, so a
+ * run that produced only one of them would otherwise reach the upload step, where
+ * `if-no-files-found: error` names the missing file but not the cause. The check is a pure
+ * function over file names so it can be exercised off Windows.
+ *
+ * @param {string[]} msiNames file names found under `bundle/msi`
+ * @param {string[]} setupNames file names found under `bundle/nsis`
+ */
+export function installerOutputProblems(msiNames, setupNames) {
+  const problems = [];
+  if (!msiNames.some((name) => name.endsWith(".msi")))
+    problems.push("no .msi in src-tauri/target/release/bundle/msi");
+  if (!setupNames.some((name) => name.endsWith("-setup.exe")))
+    problems.push("no *-setup.exe in src-tauri/target/release/bundle/nsis");
+  return problems;
+}
+
+/** File names in `dir` that satisfy `predicate`; an absent directory is an empty list. */
+async function fileNames(dir, predicate) {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries.filter((entry) => entry.isFile() && predicate(entry.name)).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+/** Fails when the bundler produced only one of the two installers it was asked for. */
+async function assertInstallers() {
+  const msi = await fileNames(bundleMsiDir, (name) => name.endsWith(".msi"));
+  const setup = await fileNames(bundleNsisDir, (name) => name.endsWith("-setup.exe"));
+  const problems = installerOutputProblems(msi, setup);
+  if (problems.length > 0) {
+    throw new Error(`${problems.join("; ")} - the bundler did not produce both installers`);
+  }
+  console.log(`build-msi: installers on disk: ${msi.join(", ")} and ${setup.join(", ")}`);
+}
+
 async function main() {
   if (process.platform !== "win32") {
     throw new Error("build-msi: the MSI bundle is Windows-only (see apps/desktop/README.md)");
   }
   const bundle = await readBundleConfig();
 
-  const bundling = await run("cargo", ["tauri", "build", "--bundles", "msi"], {
+  // NSIS first: the `.exe` has no ICE step to fail, and Tauri stops at the first failing target,
+  // so listing it first guarantees the setup executable survives the MSI relink below.
+  const bundling = await run("cargo", ["tauri", "build", "--bundles", "nsis,msi"], {
     cwd: desktopDir,
     shell: process.platform === "win32",
   });
   if (bundling.code === 0) {
     console.log("build-msi: the bundler produced the MSI with full ICE validation");
+    await assertInstallers();
     return;
   }
   if (!skipIce) {
@@ -406,6 +460,7 @@ async function main() {
   }
 
   await relinkWithoutIce(bundle);
+  await assertInstallers();
 }
 
 // Importable for tests (the ICE detection is the part worth checking off Windows).

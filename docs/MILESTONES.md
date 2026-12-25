@@ -121,3 +121,90 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 - `pnpm build` succeeds cleanly across all workspaces.
 - Tauri desktop build compiles and launches cleanly on host OS.
 - Full test suite (unit + PDF raster parity + Playwright E2E) passes 100% in CI.
+
+---
+
+## M7 — v1.0 Release Polish & v1.1 Spec Parity
+
+**Goal:** Resolve every bug found in the live `v0.3.0` Windows desktop review and close the remaining v1.0/v1.1 `docs/SPEC.md` gaps. Gate issue: [#476](https://github.com/cybersecllc/open-publisher/issues/476).
+
+### Deliverables
+- **Live `v0.3.0` desktop & UI fixes:**
+  - Auto-updater endpoint (`cybersecllc/open-publisher-releases`), update notice UI, and user-confirmed install command ([#458](https://github.com/cybersecllc/open-publisher/issues/458)).
+  - Native window title capability (`core:window:allow-set-title`) and async rejection handling ([#459](https://github.com/cybersecllc/open-publisher/issues/459)).
+  - Social pixel page presets vs. raster DPI export parity ([#460](https://github.com/cybersecllc/open-publisher/issues/460)).
+  - `@media print` hiding `QuickFormatBar`, `CanvasModeBanner`, `ToastHost`, and ruler corner ([#461](https://github.com/cybersecllc/open-publisher/issues/461)).
+  - Styles panel contrast fix, duplicate font-size cleanup, and template `characterStyleId` links ([#462](https://github.com/cybersecllc/open-publisher/issues/462)).
+  - Desktop native Save dialogs for PNG/JPEG, mail-merge ZIP, and `.opub-template` ([#463](https://github.com/cybersecllc/open-publisher/issues/463)).
+  - Left Studio Rail `Page parts…` wiring and removal of internal issue numbers from tooltips ([#475](https://github.com/cybersecllc/open-publisher/issues/475)).
+  - Desktop window close (`X`) unsaved-changes guard and post-save continuation ([#464](https://github.com/cybersecllc/open-publisher/issues/464)).
+  - Native Windows title bar Dark/Light theme sync and StatusBar duplicate zoom cleanup ([#465](https://github.com/cybersecllc/open-publisher/issues/465)).
+  - Refresh stale `INSTALLERS.md` and `docs/ARCHITECTURE.md` ([#466](https://github.com/cybersecllc/open-publisher/issues/466)).
+- **Remaining v1.0/v1.1 spec parity:**
+  - Mail merge N-up sheet packing — distinct CSV record per tile for Address Labels & Name Badges ([#467](https://github.com/cybersecllc/open-publisher/issues/467)).
+  - Preflight low-resolution image warning (`< 150 DPI` at placed size) ([#468](https://github.com/cybersecllc/open-publisher/issues/468)).
+  - Table appearance controls: cell padding, borders, and alternating row shading ([#469](https://github.com/cybersecllc/open-publisher/issues/469)).
+  - Standard keyboard shortcuts: `Mod+A`, `Mod+=/-/0`, `Mod+Shift+S` ([#470](https://github.com/cybersecllc/open-publisher/issues/470)).
+  - Email Header (`600×200 px`) preset and quarter-fold Greeting Card ([#471](https://github.com/cybersecllc/open-publisher/issues/471)).
+  - Generate `preview.png` thumbnail when saving `.opub` archives ([#472](https://github.com/cybersecllc/open-publisher/issues/472)).
+  - Build and publish macOS (`.dmg`) and Linux (`.deb` / AppImage) desktop bundles ([#473](https://github.com/cybersecllc/open-publisher/issues/473)).
+
+### Verification Gates
+- `pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, and `pnpm test:e2e` pass 100% in CI.
+- Windows CI green (`cargo check`, `cargo test`, MSI + NSIS install-verify).
+- Gate [#476](https://github.com/cybersecllc/open-publisher/issues/476) closed with evidence per row.
+
+---
+
+## M8 — v1.2 Everyday Authoring Power-Ups
+
+**Goal:** Deliver high-impact authoring tools built directly on the existing single-layout-engine architecture, split into 1–2 deliverable factory slices with non-overlapping file ownership. Gate issue: [#485](https://github.com/cybersecllc/open-publisher/issues/485).
+
+### Deliverables
+- **M8.1** — Custom local font import UI (`.ttf`/`.otf` embedded in `.opub` and registered in `FontRegistry`) ([#477](https://github.com/cybersecllc/open-publisher/issues/477)).
+- **M8.2** — Recent Documents list in File menu and startup Template Picker ([#478](https://github.com/cybersecllc/open-publisher/issues/478)).
+- **M8.3** — Clean Preview Mode toggle (`W` key + toolbar view control) ([#479](https://github.com/cybersecllc/open-publisher/issues/479)).
+- **M8.4** — Find & Replace across all pages (`Ctrl/Cmd+F`, `Ctrl/Cmd+H`) with atomic undo ([#480](https://github.com/cybersecllc/open-publisher/issues/480)).
+- **M8.5a / M8.5b** — Letter spacing (`letterSpacingPt`) and text case (`textTransform`): Core/Layout/PDF slice ([#481](https://github.com/cybersecllc/open-publisher/issues/481)), then Inspector/QuickFormat UI slice ([#482](https://github.com/cybersecllc/open-publisher/issues/482)).
+- **M8.6** — Flip Horizontal & Flip Vertical for shapes and images with PDF parity ([#483](https://github.com/cybersecllc/open-publisher/issues/483)).
+- **M8.7** — Color Eyedropper and one-click Format Painter ([#484](https://github.com/cybersecllc/open-publisher/issues/484)).
+
+### Verification Gates
+- Every new document field has Zod schema + invariant tests, undo symmetry tests, and PDF parity tests.
+- Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.
+- Gate [#485](https://github.com/cybersecllc/open-publisher/issues/485) closed.
+
+---
+
+## M9 — v1.3 Digital, Print & Content Import Workflows
+
+**Goal:** Expand real-world newsletter, digital flyer, and print-prep workflows while keeping every parser offline, deterministic, and security-hardened. Gate issue: [#493](https://github.com/cybersecllc/open-publisher/issues/493).
+
+### Deliverables
+- **M9.1a / M9.1b** — Interactive PDF hyperlinks (`https:`/`http:`/`mailto:` and internal page links): Core/PDF slice ([#486](https://github.com/cybersecllc/open-publisher/issues/486)), then Inspector/Character UI slice ([#487](https://github.com/cybersecllc/open-publisher/issues/487)).
+- **M9.2** — Email-optimized PDF image compression and downsampling on export ([#488](https://github.com/cybersecllc/open-publisher/issues/488)).
+- **M9.3** — Word (`.docx`) and Markdown article import into text frames ([#489](https://github.com/cybersecllc/open-publisher/issues/489)).
+- **M9.4** — Dynamic Month/Year Calendar generator and spreadsheet TSV/CSV paste into Tables ([#490](https://github.com/cybersecllc/open-publisher/issues/490)).
+- **M9.5** — Offline spell check panel for document stories ([#491](https://github.com/cybersecllc/open-publisher/issues/491)).
+- **M9.6** — Place external PDF page as vector artwork asset (`embedPdf`) ([#492](https://github.com/cybersecllc/open-publisher/issues/492)).
+
+### Verification Gates
+- Strict URL allowlisting, `.docx`/`.pdf` input size/integrity guards, and deterministic export tests pass.
+- Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.
+- Gate [#493](https://github.com/cybersecllc/open-publisher/issues/493) closed.
+
+---
+
+## M10 — v2.0 Accessibility, Migration & Print Packaging
+
+**Goal:** Deliver strategic v2.0 differentiators for schools, nonprofits, commercial print shops, and Microsoft Publisher migrations. Gate issue: [#498](https://github.com/cybersecllc/open-publisher/issues/498).
+
+### Deliverables
+- **M10.1** — Accessible / Tagged PDF export, document metadata, and image alt text ([#494](https://github.com/cybersecllc/open-publisher/issues/494)).
+- **M10.2** — Pack-and-Go Print Package (`.zip` Collect for Output) ([#495](https://github.com/cybersecllc/open-publisher/issues/495)).
+- **M10.3a / M10.3b** — Best-effort legacy Microsoft Publisher (`.pub`) importer: Core conversion pipeline ([#496](https://github.com/cybersecllc/open-publisher/issues/496)), then File Open UI & Import Report dialog ([#497](https://github.com/cybersecllc/open-publisher/issues/497)).
+
+### Verification Gates
+- Structural PDF tests verify metadata and `/StructTreeRoot` tagging; `.pub` importer rejects corrupt inputs safely and always outputs schema-valid `.opub` documents.
+- Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.
+- Gate [#498](https://github.com/cybersecllc/open-publisher/issues/498) closed.

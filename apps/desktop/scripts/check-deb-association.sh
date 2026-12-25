@@ -3,12 +3,18 @@
 # Fail-closed `.opub` association check for a Linux `.deb` (or an extracted `.AppImage` tree)
 # (issue #167).
 #
-# Linux registers a file association in two files inside the package, and Tauri's Linux
-# bundler generates both from `bundle.fileAssociations`:
+# Linux registers a file association in two files inside the package:
 #
 #   usr/share/applications/open-publisher.desktop  -> MimeType=...application/x-opub;
 #   usr/share/mime/packages/*.xml                  -> <mime-type type="application/x-opub">
 #                                                     <glob pattern="*.opub"/>
+#
+# Tauri's Linux bundler generates only the first one from `bundle.fileAssociations`; it writes no
+# shared-mime-info XML. The second is shipped explicitly by `bundle.linux.deb.files` and
+# `bundle.linux.appimage.files` in tauri.linux.conf.json, which map
+# src-tauri/mime/application-x-opub.xml to /usr/share/mime/packages/application-x-opub.xml.
+# A run of this check against the real package found that gap (PR #457), so both halves are
+# asserted, not assumed.
 #
 # A package that dropped the declaration still installs and still launches; it just never
 # offers open-publisher for a `.opub` file. Same shape as `check-msi-association.ps1`: read
@@ -21,9 +27,11 @@
 # Exit codes: 0 association present; 1 missing (no package, no desktop entry, no MIME
 # registration); 2 usage error.
 #
-# Unproven on this host: there is no Linux desktop builder in the fleet, because the Linux
-# runners have no GTK/WebKit development packages (see apps/desktop/README.md). Every branch
-# fails closed, so an unreadable package is a red step, never a silent pass.
+# This runs against a real package on the self-hosted rig lane (`.github/workflows/
+# desktop-platform-bundles.yml`, job "Bundle (Linux x64)"): that runner is a root Ubuntu 24.04
+# container that apt-installs the GTK/WebKit headers, so `cargo tauri build` produces a genuine
+# .deb and .AppImage and this script reads them back. Every branch still fails closed, so an
+# unreadable package is a red step, never a silent pass.
 
 set -euo pipefail
 

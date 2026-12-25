@@ -193,6 +193,9 @@ importers:
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
+      pdfjs-dist:
+        specifier: ^6.5.438
+        version: 6.5.438
       prettier:
         specifier: 3.10.3
         version: 3.10.3

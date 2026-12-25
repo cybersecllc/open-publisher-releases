@@ -34,6 +34,7 @@ import {
 import { findObjectById, frameTextEditSession, useDocumentStore } from "../state/documentStore.js";
 import { TextFlowOverlay } from "../selection/TextFlowOverlay.js";
 import { shouldRestoreCanvasFocus } from "../a11y/canvasFocus.js";
+import { pageTextBlocks } from "../a11y/pageText.js";
 
 /**
  * The instruction `aria-describedby` names for the canvas object list (#40, A8). It is sr-only:
@@ -396,6 +397,16 @@ function PageViewImpl({
   );
   const canvasHintId = `canvas-objects-hint-${page.id}`;
   const objectSelection = useMemo(() => ({ selectedObjectIds }), [selectedObjectIds]);
+  /**
+   * The page's readable text (#40, A13): the words the canvas painted, taken from the same
+   * `LayoutResult` the canvas painted them from and memoised on it, so a re-render of the pane —
+   * a selection change, a grid toggle — never recomputes or duplicates them.
+   */
+  const pageTextId = `canvas-page-text-${page.id}`;
+  const textBlocks = useMemo(
+    () => (layout === null ? [] : pageTextBlocks(layout, page, index)),
+    [layout, page, index],
+  );
 
   /**
    * Object selection (#40, A8): the page becomes a named group of `option` children, which is what
@@ -408,6 +419,32 @@ function PageViewImpl({
       <p id={canvasHintId} className="sr-only">
         {CANVAS_OBJECT_HINT}
       </p>
+      {/*
+        The page's text (#40, A13): one `sr-only` region, named by the pane's `aria-describedby`
+        alongside the key hint, so reaching the page announces the words on it. It is a sibling of
+        the pane rather than a child because a `listbox` may hold only `option`s — the region is
+        not focusable, has no `tabIndex`, and is never painted, so the pane's behaviour and the page
+        box are unchanged. Blocks come from the same memoised `LayoutResult` the canvas painted —
+        text-frame chains first, then each table's cell text — so a page with no text frames renders
+        the region empty instead of omitting it.
+      */}
+      <div id={pageTextId} className="sr-only" data-testid="page-text" data-page-id={page.id}>
+        {textBlocks.map((block) =>
+          block.kind === "table" ? (
+            <p key={`table-${block.tableId}`} data-table-id={block.tableId}>
+              {block.text}
+            </p>
+          ) : (
+            <p
+              key={block.key}
+              data-frame-id={block.frameId}
+              data-paragraph-index={block.paragraphIndex}
+            >
+              {block.text}
+            </p>
+          ),
+        )}
+      </div>
       <div
         data-testid="page"
         data-page-index={index}
@@ -428,7 +465,7 @@ function PageViewImpl({
             ? canvasObjectElementId(selectedOnPage)
             : undefined
         }
-        aria-describedby={objectListSemantics ? canvasHintId : undefined}
+        aria-describedby={objectListSemantics ? `${canvasHintId} ${pageTextId}` : pageTextId}
         onKeyDown={onCanvasKeyDown}
         onPointerDownCapture={onPointerDownCapture}
         style={{

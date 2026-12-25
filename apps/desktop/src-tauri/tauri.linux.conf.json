@@ -4,7 +4,15 @@
     "targets": ["deb", "appimage"],
     "linux": {
       "deb": {
-        "section": "graphics"
+        "section": "graphics",
+        "files": {
+          "/usr/share/mime/packages/application-x-opub.xml": "mime/application-x-opub.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/mime/packages/application-x-opub.xml": "mime/application-x-opub.xml"
+        }
       }
     }
   }

@@ -1,6 +1,6 @@
 {
   "name": "open-publisher",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -32,6 +32,7 @@
     "eslint": "10.17.0",
     "fflate": "0.8.4",
     "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
     "prettier": "3.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

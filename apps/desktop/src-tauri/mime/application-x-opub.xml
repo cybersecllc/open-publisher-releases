@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shared-mime-info definition for the .opub document type (issue #167).
+
+  Tauri's Linux bundler generates the .desktop entry's MimeType line from
+  `bundle.fileAssociations`, but it writes no shared-mime-info XML: nothing on a Linux desktop then
+  maps a *.opub file to application/x-opub, so "Open with open-publisher" never appears. This file
+  is shipped into the .deb and the AppImage by `bundle.linux.deb.files` /
+  `bundle.linux.appimage.files` in tauri.linux.conf.json, and
+  apps/desktop/scripts/check-deb-association.sh reads it back out of the built package.
+
+  A .opub file is a ZIP archive (it sub-classes application/zip) whose extension is the only
+  reliable discriminator, so the glob does the work; no magic rule is declared.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-opub">
+    <comment>open-publisher document</comment>
+    <comment xml:lang="en">open-publisher document</comment>
+    <glob pattern="*.opub"/>
+    <sub-class-of type="application/zip"/>
+  </mime-type>
+</mime-info>

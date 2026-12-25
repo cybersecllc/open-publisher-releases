@@ -36,11 +36,14 @@
  * A dangerous document is rejected with {@link SvgError}, never sanitised into something else:
  *
  *   - any `script` element (`svg-script`) or `foreignObject` (`svg-foreign-object`);
+ *   - any SMIL animation element — `animate`, `set`, `animateTransform`, `animateMotion`
+ *     (`svg-animation`) — because an animation can rewrite `href` after the safety walk;
  *   - any event-handler attribute `on*` (`svg-event-handler`);
  *   - `href` / `xlink:href` to an external resource, or a `url()` that is not a same-document
  *     `#fragment` (`svg-external-reference`);
  *   - `javascript:` / `vbscript:` URLs, and `data:` URLs whose media type is a script/document
- *     (`svg-unsafe-url`);
+ *     (`svg-unsafe-url`) — checked on every semicolon-delimited segment of a `values` / `to` /
+ *     `from` / `by` list, not only on the leading one;
  *   - a `DOCTYPE` declaration (entity-expansion attacks; `svg-doctype`);
  *   - malformed XML, an over-long document or over-deep nesting (`svg-malformed` / `svg-too-large`).
  *
@@ -70,6 +73,7 @@ export type SvgErrorCode =
   | "svg-malformed"
   | "svg-too-large"
   | "svg-doctype"
+  | "svg-animation"
   | "svg-script"
   | "svg-event-handler"
   | "svg-foreign-object"
@@ -235,10 +239,8 @@ class XmlParser {
         this.index = end + 2;
         continue;
       }
-      if (
-        this.source.startsWith("<!DOCTYPE", this.index) ||
-        this.source.startsWith("<!doctype", this.index)
-      ) {
+      // XML keyword matching is case-insensitive: `<!DoCtYpE` declares just as much as `<!DOCTYPE`.
+      if (this.source.slice(this.index, this.index + 9).toLowerCase() === "<!doctype") {
         throw new SvgError("svg-doctype", "DOCTYPE declarations are not allowed");
       }
       if (this.source.startsWith("<![CDATA[", this.index)) {
@@ -456,6 +458,21 @@ function localName(name: string): string {
   return (colon === -1 ? name : name.slice(colon + 1)).toLowerCase();
 }
 
+/**
+ * SMIL animation elements. Refused, not skipped: an `animate`/`set` element can retarget `href` or
+ * an event handler *after* this walk has approved the document, so a document that only drops the
+ * element from the PDF scene would still animate in a browser.
+ */
+const ANIMATION_ELEMENTS = new Set(["animate", "set", "animatetransform", "animatemotion"]);
+
+/**
+ * Attributes that carry a `;`-delimited list of values, one per animation keyframe.
+ *
+ * Their URL scheme matters per segment, not once at the start: `values="0;javascript:alert(1)"`
+ * begins innocently and only the second segment is executable.
+ */
+const ANIMATION_LIST_ATTRIBUTES = new Set(["values", "to", "from", "by"]);
+
 /** Rejects dangerous constructs anywhere in the tree, before anything is interpreted. */
 function assertSafe(element: XmlElement, path: string): void {
   // Namespace prefixes are not a security boundary: compare on the local name only.
@@ -467,6 +484,12 @@ function assertSafe(element: XmlElement, path: string): void {
   }
   if (name === "style") {
     throw new SvgError("svg-style", "<style> is not allowed; inline CSS is never interpreted");
+  }
+  if (ANIMATION_ELEMENTS.has(name)) {
+    throw new SvgError(
+      "svg-animation",
+      `<${name}> is not allowed; SMIL animation can rewrite a checked attribute`,
+    );
   }
 
   for (const attribute of element.attributes) {
@@ -494,6 +517,47 @@ function assertSafeAttribute(attribute: XmlAttribute, elementName: string): void
   if (/url\s*\(/i.test(probe)) assertSafeUrlFunctions(probe, elementName);
   if (/^(javascript|vbscript):/.test(probeLower)) {
     throw new SvgError("svg-unsafe-url", `"${attribute.name}" uses an executable URL scheme`);
+  }
+  // A list value hides its scheme behind a semicolon, and a leading-only check would pass
+  // `values="0; 1;javascript:alert(1)"`. Every segment is inspected; the count is asserted so a
+  // delimiter the splitter does not account for is a refusal, not a silent pass.
+  assertSafeSchemeSegments(attribute, elementName, ANIMATION_LIST_ATTRIBUTES.has(name));
+}
+
+/**
+ * Checks every `;`-delimited segment of an attribute for an executable URL scheme.
+ *
+ * `data:` is refused outright only for the animation list attributes (`values` / `to` / `from` /
+ * `by`), where a raster `data:` URL has no legitimate role; elsewhere a `data:` segment is left to
+ * {@link assertSafeReference}. The segment count is compared before returning, so a value that
+ * yields an unexpected split refuses instead of slipping through unaccounted for.
+ */
+function assertSafeSchemeSegments(
+  attribute: XmlAttribute,
+  elementName: string,
+  refuseDataScheme: boolean,
+): void {
+  const segments = attribute.value.split(";");
+  let inspected = 0;
+  for (const segment of segments) {
+    const probe = unescapeCss(segment).trim().toLowerCase();
+    const scheme = /^([a-z][a-z0-9+.-]*)\s*:/.exec(probe)?.[1];
+    if (scheme !== undefined) {
+      const executable = scheme === "javascript" || scheme === "vbscript";
+      if (executable || (refuseDataScheme && scheme === "data")) {
+        throw new SvgError(
+          "svg-unsafe-url",
+          `"${attribute.name}" on <${elementName}> has a segment using the "${scheme}:" scheme`,
+        );
+      }
+    }
+    inspected += 1;
+  }
+  if (inspected !== segments.length) {
+    throw new SvgError(
+      "svg-unsafe-url",
+      `"${attribute.name}" on <${elementName}> could not be fully accounted for`,
+    );
   }
 }
 
@@ -718,8 +782,6 @@ const UNSUPPORTED_ELEMENTS = new Set([
   "filter",
   "marker",
   "pathmeasure",
-  "animate",
-  "animatetransform",
 ]);
 
 /** Attributes that change geometry or paint in ways we cannot reproduce; presence skips the element. */

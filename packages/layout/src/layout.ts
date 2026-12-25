@@ -197,6 +197,17 @@ export interface LayoutRun {
 
 /** One laid-out line inside a frame. */
 export interface LayoutLine {
+  /**
+   * The 0-based index into `story.paragraphs` of the paragraph this line belongs to (#438, A13).
+   *
+   * Identity, not geometry: every line of a paragraph carries that paragraph's index, including a
+   * continuation line placed in a later frame of a linked chain, so a consumer that needs
+   * paragraph boundaries (the screen-reader text, `apps/web/src/a11y/pageText.ts`) reads them here
+   * instead of inferring them from spacing, indents or `endCursor`. The two engine-generated lines
+   * that are not story text at all — the drop cap (#265) and the continuation notice (#261) — carry
+   * the index of the paragraph they sit beside.
+   */
+  readonly paragraphIndex: number;
   /** Absolute page x of the line box's left edge (already includes alignment), points. */
   readonly x: number;
   /** Absolute page y of the baseline, points (y grows downward, as in the document model). */
@@ -695,9 +706,15 @@ function dropCapFor(
  * left edge with its baseline on the top of the first body line's box, so its ink hangs down into
  * the lines it spans.
  */
-function dropCapLine(cap: DropCap, leftPt: number, lineTopPt: number): LayoutLine {
+function dropCapLine(
+  cap: DropCap,
+  leftPt: number,
+  lineTopPt: number,
+  paragraphIndex: number,
+): LayoutLine {
   const x = stableRound(leftPt);
   return {
+    paragraphIndex,
     x,
     baselineY: stableRound(lineTopPt + cap.ascentPt),
     widthPt: cap.advancePt,
@@ -832,6 +849,9 @@ function continuationNotice(
 
   return {
     line: {
+      // A notice is not story text: `layoutFrame` replaces this with the paragraph index of the
+      // body line it sits beside, so a notice reads as part of the block it announces.
+      paragraphIndex: 0,
       x,
       baselineY: stableRound(boxTop + ascentPt),
       widthPt: measured.advancePt,
@@ -1104,7 +1124,7 @@ function layoutFlow(
       // that column's left edge. Its slot carries the band the cap spans, which is the only place
       // vertical alignment can learn the cap's height (the cap line itself is ink, not leading).
       if (dropCap !== null && lineIndex === 0) {
-        lines.push(dropCapLine(dropCap, column.left, lineTop));
+        lines.push(dropCapLine(dropCap, column.left, lineTop, paragraphIndex));
         slots.push({ column: columnIndex, top: lineTop, height: dropCap.heightPt });
       }
 
@@ -1143,6 +1163,7 @@ function layoutFlow(
       });
 
       lines.push({
+        paragraphIndex,
         x,
         baselineY,
         widthPt: line.widthPt,
@@ -1904,12 +1925,13 @@ function layoutWrapped(
         // its baseline on the band's box top — the same geometry as the flow path's cap line. It is
         // pushed first so it precedes line 0 in reading order.
         if (plan.dropCap !== undefined && !capDrawn) {
-          lines.push(dropCapLine(plan.dropCap, segment.xStart, cursorY));
+          lines.push(dropCapLine(plan.dropCap, segment.xStart, cursorY, paragraphIndex));
           slots.push({ column: columnIndex, top: cursorY, height: plan.dropCap.heightPt });
           capDrawn = true;
         }
 
         lines.push({
+          paragraphIndex,
           x: lineX,
           baselineY,
           widthPt: stableRound(filled.widthPt),
@@ -2123,19 +2145,28 @@ function layoutFrame(
       ? shrinkToFit(layoutAt)
       : result;
 
+  // Reading order: "Continued from" sits above the first body line, "Continued on" below the
+  // last one. They are ordinary layout lines, so both renderers draw them without a special
+  // case; they are appended after vertical alignment so the body's alignment cannot drag them
+  // off their edge. Shrink-to-fit (#264) only rescales the body runs — the notices keep their
+  // own face and size, and wrapping the fitted lines in them cannot reintroduce overflow because
+  // the notice bands were reserved out of the box the body was fitted into.
+  //
+  // A notice is not story text (#438): it takes the `paragraphIndex` of the body line it sits
+  // beside, so the readable text reads it with the block it announces instead of opening a block
+  // of its own. Only a frame that needs a notice pays for these two copies; the common path still
+  // returns `fitted.lines` untouched, which keeps its bytes identical.
+  const firstBodyIndex = fitted.lines[0]?.paragraphIndex ?? 0;
+  const lastBodyIndex = fitted.lines.at(-1)?.paragraphIndex ?? 0;
   return {
     frameId: frame.id,
     pageIndex,
-    // Reading order: "Continued from" sits above the first body line, "Continued on" below the
-    // last one. They are ordinary layout lines, so both renderers draw them without a special
-    // case; they are appended after vertical alignment so the body's alignment cannot drag them
-    // off their edge. Shrink-to-fit (#264) only rescales the body runs — the notices keep their
-    // own face and size, and wrapping the fitted lines in them cannot reintroduce overflow because
-    // the notice bands were reserved out of the box the body was fitted into.
     lines: [
-      ...(topNotice === undefined ? [] : [topNotice.line]),
+      ...(topNotice === undefined ? [] : [{ ...topNotice.line, paragraphIndex: firstBodyIndex }]),
       ...fitted.lines,
-      ...(bottomNotice === undefined ? [] : [bottomNotice.line]),
+      ...(bottomNotice === undefined
+        ? []
+        : [{ ...bottomNotice.line, paragraphIndex: lastBodyIndex }]),
     ],
     hasOverflow: fitted.hasOverflow,
     endCursor: fitted.endCursor,

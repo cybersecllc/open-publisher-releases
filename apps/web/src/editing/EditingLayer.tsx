@@ -3,7 +3,7 @@ import { groupObjectsCommand, ungroupObjectsCommand } from "../selection/objectA
 import { selectedObjects } from "../selection/objects.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import { runEditingAction } from "./editor.js";
-import { matchEditingShortcut, type GroupingAction } from "./shortcuts.js";
+import { matchEditingShortcut, type GroupingAction, type ViewAction } from "./shortcuts.js";
 
 /**
  * `Mod+G` / `Mod+Shift+G` (#217) through the store's one command engine.
@@ -74,15 +74,42 @@ export function runGroupingAction(action: GroupingAction): boolean {
 }
 
 /**
+ * `Mod+=` / `Mod++`, `Mod+-` and `Mod+0` (#470) through the store's view state.
+ *
+ * Zoom is session state, so nothing here reaches the command engine or the undo stack; the three
+ * actions are the exact functions the status bar's buttons call (`zoomIn`, `zoomOut`, and
+ * `setZoom(1)` for the 100 % button), so the chord and the pointer route land on the same stops.
+ * Returns `true` when the view changed.
+ */
+export function runViewAction(action: ViewAction): boolean {
+  const store = useDocumentStore.getState();
+  const before = store.zoom;
+  switch (action) {
+    case "zoomIn":
+      store.zoomIn();
+      break;
+    case "zoomOut":
+      store.zoomOut();
+      break;
+    case "zoomReset":
+      // `setZoom(1)` is the 100 % button's handler, not a fit or a preset lookup.
+      store.setZoom(1);
+      break;
+  }
+  return useDocumentStore.getState().zoom !== before;
+}
+
+/**
  * Mounts the editing keyboard layer into the editor shell (issue #30, #217).
  *
  * One window-level `keydown` listener — the same pattern `OpubIo` uses for Ctrl/Cmd+O and S — so the
  * shortcuts work wherever focus sits in the shell. The pure matcher decides whether the event is an
  * editing shortcut (and yields to text fields); only then is `preventDefault` called, so typing in
- * an input, browser find and menu accelerators keep their default behaviour.
+ * an input, browser find and menu accelerators keep their default behaviour. That `preventDefault`
+ * is also what keeps the browser and WebView2 from taking the zoom chords for *page* zoom (#470).
  *
- * Grouping (`Mod+G` / `Mod+Shift+G`) is executed here; every other action goes to `editor.ts`, which
- * owns history and the clipboard.
+ * Grouping (`Mod+G` / `Mod+Shift+G`) and the view chords are executed here; every other action goes
+ * to `editor.ts`, which owns history and the clipboard.
  *
  * Renders nothing.
  */
@@ -94,6 +121,10 @@ export function EditingLayer() {
       event.preventDefault();
       if (action === "group" || action === "ungroup") {
         runGroupingAction(action);
+        return;
+      }
+      if (action === "zoomIn" || action === "zoomOut" || action === "zoomReset") {
+        runViewAction(action);
         return;
       }
       void runEditingAction(action).catch((error: unknown) => {

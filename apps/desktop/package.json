@@ -1,6 +1,6 @@
 {
   "name": "@opub/desktop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "cargo tauri dev",
     "build": "cargo tauri build",
-    "build:bundle": "cargo tauri build --bundles msi",
+    "build:bundle": "cargo tauri build --bundles msi,nsis",
     "build:bundle:ci": "node scripts/build-msi.mjs --skip-ice",
     "tauri": "cargo tauri"
   }

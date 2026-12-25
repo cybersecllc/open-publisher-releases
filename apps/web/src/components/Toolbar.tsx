@@ -1,6 +1,7 @@
 import type { CreatableKind, DisplayUnit } from "@opub/core";
 import { DISPLAY_UNITS } from "@opub/core";
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useFontRegistry } from "../hooks/useBundledFonts.js";
 import { useAssetStore } from "../io/assetStore.js";
 import { readImageAsset } from "../io/imageAsset.js";
@@ -21,6 +22,8 @@ import { shouldShowTemplatePickerOnStartup, startupLaunch } from "../state/start
 import { focusStudioIconPicker } from "../state/studioRailStore.js";
 import { BrandKitLauncher } from "./BrandKitLauncher";
 import { ExportDialog } from "./ExportDialog";
+import { menuRovingTabIndex } from "./fileMenuKeyboard.js";
+import { useMenuButton } from "./useMenuButton.js";
 import { MailMergePanel } from "./MailMergePanel";
 import { PageBorderDialog } from "./PageBorderDialog";
 import { PagePartsDialog } from "./PagePartsDialog";
@@ -39,6 +42,51 @@ const UNIT_LABELS: Record<DisplayUnit, string> = {
 
 const MENU_ITEM =
   "block w-full rounded px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-700 disabled:cursor-not-allowed disabled:text-neutral-500";
+
+/**
+ * How many `role="menuitem"` buttons the File menu renders, in the order the roving index counts
+ * them (separators are not items). While the menu is closed those buttons are not in the DOM, so
+ * this is what `useMenuButton` uses to know which indices exist before it opens.
+ */
+const FILE_MENU_ITEM_COUNT = 8;
+
+/**
+ * One `role="menuitem"` button, shared by every menu in the toolbar.
+ *
+ * It is the button the menus always rendered, plus the roving `tabIndex` the WAI-ARIA menu pattern
+ * needs: exactly one item is in the tab order at a time (the active one), so `Tab` cannot walk
+ * through the whole menu and arrow keys do the moving instead.
+ */
+function MenuItemButton({
+  index,
+  activeIndex,
+  testId,
+  disabled,
+  onSelect,
+  children,
+}: {
+  index: number;
+  activeIndex: number;
+  testId: string;
+  /** Optional: a menu whose items are never disabled (the Insert menu) omits it. */
+  disabled?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-testid={testId}
+      disabled={disabled}
+      tabIndex={menuRovingTabIndex(index, activeIndex)}
+      className={MENU_ITEM}
+      onClick={onSelect}
+    >
+      {children}
+    </button>
+  );
+}
 
 /**
  * The modifier the platform's own shortcut uses (#196): `Cmd` on macOS, `Ctrl` on Windows/Linux.
@@ -67,157 +115,131 @@ function FileMenu({
   /** Opens the page setup dialog (#193). */
   onPageSetup: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const busy = useIoStore((state) => state.busy);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  const {
+    open,
+    activeIndex,
+    containerRef,
+    triggerRef,
+    menuRef,
+    selectItem,
+    onMenuKeyDown,
+    onTriggerKeyDown,
+    onTriggerClick,
+  } = useMenuButton({
+    itemCount: FILE_MENU_ITEM_COUNT,
+    // While the menu is closed the buttons are not in the DOM, so the same `busy` gate that
+    // disables them decides what an open may focus.
+    itemEnabled: () => !busy,
+  });
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         data-testid="file-menu"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onKeyDown={onTriggerKeyDown}
+        onClick={onTriggerClick}
         className="rounded border border-neutral-600 px-2 py-1 text-xs hover:bg-neutral-700"
       >
         File ▾
       </button>
       {open && (
         <div
+          ref={menuRef}
           data-testid="file-menu-items"
           role="menu"
           aria-label="File"
+          onKeyDown={onMenuKeyDown}
           className="absolute top-full left-0 z-50 mt-1 w-48 rounded border border-neutral-600 bg-neutral-800 py-1 shadow-lg"
         >
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-new"
+          <MenuItemButton
+            index={0}
+            activeIndex={activeIndex}
+            testId="file-new"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onNewBlank();
-            }}
+            onSelect={() => selectItem(onNewBlank)}
           >
             New blank document
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-new-from-template"
+          </MenuItemButton>
+          <MenuItemButton
+            index={1}
+            activeIndex={activeIndex}
+            testId="file-new-from-template"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onNewFromTemplate();
-            }}
+            onSelect={() => selectItem(onNewFromTemplate)}
           >
             New from template…
-          </button>
+          </MenuItemButton>
           <div className="my-1 border-t border-neutral-700" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-open"
+          <MenuItemButton
+            index={2}
+            activeIndex={activeIndex}
+            testId="file-open"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              requestOpenFilePicker();
-            }}
+            onSelect={() => selectItem(requestOpenFilePicker)}
           >
             Open .opub…<span className="ml-2 text-neutral-400">{shortcutLabel("O")}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-save"
+          </MenuItemButton>
+          <MenuItemButton
+            index={3}
+            activeIndex={activeIndex}
+            testId="file-save"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              saveDocument();
-            }}
+            onSelect={() => selectItem(saveDocument)}
           >
             Save .opub<span className="ml-2 text-neutral-400">{shortcutLabel("S")}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-save-as"
+          </MenuItemButton>
+          <MenuItemButton
+            index={4}
+            activeIndex={activeIndex}
+            testId="file-save-as"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              saveDocumentAs();
-            }}
+            onSelect={() => selectItem(saveDocumentAs)}
           >
             Save As…
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-save-template"
+          </MenuItemButton>
+          <MenuItemButton
+            index={5}
+            activeIndex={activeIndex}
+            testId="file-save-template"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onSaveAsTemplate();
-            }}
+            onSelect={() => selectItem(onSaveAsTemplate)}
           >
             Save as template…
-          </button>
+          </MenuItemButton>
           <div className="my-1 border-t border-neutral-700" role="separator" />
           {/* Page Setup (#193): size, orientation, margins and the document title. */}
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="page-setup-open"
+          <MenuItemButton
+            index={6}
+            activeIndex={activeIndex}
+            testId="page-setup-open"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onPageSetup();
-            }}
+            onSelect={() => selectItem(onPageSetup)}
           >
             Page Setup…
-          </button>
+          </MenuItemButton>
           {/*
             Print (issue #38). The trigger picks the path: the desktop shell's registered
             `print_window` command through the bridge, or `window.print()` in a browser — see
             `apps/web/src/print/printDocument.ts`. Ctrl/Cmd+P does the same from `OpubIo`.
           */}
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="file-print"
+          <MenuItemButton
+            index={7}
+            activeIndex={activeIndex}
+            testId="file-print"
             disabled={busy}
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              void printDocument();
+            onSelect={() => {
+              selectItem(() => {
+                void printDocument();
+              });
             }}
           >
             Print…<span className="ml-2 text-neutral-400">{shortcutLabel("P")}</span>
-          </button>
+          </MenuItemButton>
         </div>
       )}
     </div>
@@ -241,10 +263,22 @@ const INSERT_ITEMS: ReadonlyArray<{
 ];
 
 /**
+ * How many `role="menuitem"` buttons the Insert menu renders: the `INSERT_ITEMS` kinds plus the four
+ * dialog launchers below. The roving index counts them in that order, and `useMenuButton` needs the
+ * count while the menu is closed (the buttons are not in the DOM yet).
+ */
+const INSERT_MENU_ITEM_COUNT = INSERT_ITEMS.length + 4;
+
+/**
  * Insert menu (issue #27): one `CreateObject` command per item. Images additionally carry the
  * picked file's `AssetEntry` in the same command, so the frame and its asset declaration land in
  * one undo step; the bytes go to the asset side-car. QR Code (issue #206) opens a dialog that does
  * the same for a generated SVG asset.
+ *
+ * The menu is a WAI-ARIA menu button like the File menu (audit item A14), and it gets the pattern
+ * from the same `useMenuButton` hook rather than a second copy: `aria-haspopup="menu"` on the
+ * trigger is a promise that the arrows move between items, `Escape` closes and hands focus back, and
+ * the roving `tabIndex` keeps `Tab` from walking the whole list.
  */
 function InsertMenu({
   onInsert,
@@ -269,110 +303,96 @@ function InsertMenu({
   onIcon: () => void;
   busy: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const {
+    open,
+    activeIndex,
+    containerRef,
+    triggerRef,
+    menuRef,
+    selectItem,
+    onMenuKeyDown,
+    onTriggerKeyDown,
+    onTriggerClick,
+  } = useMenuButton({
+    itemCount: INSERT_MENU_ITEM_COUNT,
+    // No insert item is ever disabled: the trigger carries `busy`, and while it is disabled there is
+    // no press to open a menu with. Every item is therefore a focus destination.
+    itemEnabled: () => true,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         data-testid="insert-menu"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={busy}
-        onClick={() => setOpen((value) => !value)}
+        onKeyDown={onTriggerKeyDown}
+        onClick={onTriggerClick}
         className="rounded border border-neutral-600 px-2 py-1 text-xs hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         Insert ▾
       </button>
       {open && (
         <div
+          ref={menuRef}
           data-testid="insert-menu-items"
           role="menu"
           aria-label="Insert"
+          onKeyDown={onMenuKeyDown}
           className="absolute top-full left-0 z-50 mt-1 w-44 rounded border border-neutral-600 bg-neutral-800 py-1 shadow-lg"
         >
-          {INSERT_ITEMS.map((item) => (
-            <button
+          {INSERT_ITEMS.map((item, index) => (
+            <MenuItemButton
               key={item.kind}
-              type="button"
-              role="menuitem"
-              data-testid={item.testId}
-              className={MENU_ITEM}
-              onClick={() => {
-                setOpen(false);
-                if (item.kind === "image") fileInputRef.current?.click();
-                else onInsert(item.kind);
-              }}
+              index={index}
+              activeIndex={activeIndex}
+              testId={item.testId}
+              onSelect={() =>
+                selectItem(() => {
+                  if (item.kind === "image") fileInputRef.current?.click();
+                  else onInsert(item.kind);
+                })
+              }
             >
               {item.label}
-            </button>
+            </MenuItemButton>
           ))}
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="insert-qr-code"
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onQrCode();
-            }}
+          <MenuItemButton
+            index={9}
+            activeIndex={activeIndex}
+            testId="insert-qr-code"
+            onSelect={() => selectItem(onQrCode)}
           >
             QR Code…
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="insert-page-border"
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onPageBorder();
-            }}
+          </MenuItemButton>
+          <MenuItemButton
+            index={10}
+            activeIndex={activeIndex}
+            testId="insert-page-border"
+            onSelect={() => selectItem(onPageBorder)}
           >
             Page Border…
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="insert-page-parts"
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onPageParts();
-            }}
+          </MenuItemButton>
+          <MenuItemButton
+            index={11}
+            activeIndex={activeIndex}
+            testId="insert-page-parts"
+            onSelect={() => selectItem(onPageParts)}
           >
             Page Parts…
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="insert-icon"
-            className={MENU_ITEM}
-            onClick={() => {
-              setOpen(false);
-              onIcon();
-            }}
+          </MenuItemButton>
+          <MenuItemButton
+            index={12}
+            activeIndex={activeIndex}
+            testId="insert-icon"
+            onSelect={() => selectItem(onIcon)}
           >
             Icon…
-          </button>
+          </MenuItemButton>
         </div>
       )}
       <input

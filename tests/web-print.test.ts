@@ -106,9 +106,13 @@ describe("print trigger — which path prints", () => {
 describe("print trigger — reaches the user from the editor", () => {
   it("is the File menu's Print item and the Ctrl/Cmd+P chord", async () => {
     const toolbar = await readFile(path.join(SRC, "components", "Toolbar.tsx"), "utf8");
-    expect(toolbar, "the File menu has no Print item").toContain('data-testid="file-print"');
+    // #436 moved every File-menu button onto `FileMenuItem`, so the identifier is the `testId` prop
+    // and the component itself renders `data-testid={testId}`. The contract is unchanged: the Print
+    // item exists, and activating it runs `printDocument`.
+    expect(toolbar, "the File menu has no Print item").toMatch(/testId="file-print"/);
+    expect(toolbar, "FileMenuItem no longer renders data-testid").toContain("data-testid={testId}");
     expect(toolbar, "the Print item does not call printDocument").toMatch(
-      /data-testid="file-print"[\s\S]{0,600}printDocument\(\)/,
+      /testId="file-print"[\s\S]{0,300}printDocument\(\)/,
     );
 
     const io = await readFile(path.join(SRC, "components", "OpubIo.tsx"), "utf8");

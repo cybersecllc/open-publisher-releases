@@ -73,8 +73,10 @@ function line(
   x: number,
   baselineY: number,
   widthPt = [...text].length * 6,
+  paragraphIndex = 0,
 ): LayoutLine {
   return {
+    paragraphIndex,
     x,
     baselineY,
     widthPt,

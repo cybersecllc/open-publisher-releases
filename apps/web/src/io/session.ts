@@ -15,6 +15,7 @@ import {
   type DebouncedAutosave,
 } from "./autosave.js";
 import { describeOpubError, type OpubErrorSummary } from "./errors.js";
+import { cachedPreviewPng } from "./preview.js";
 import {
   desktopBridge,
   fileNameFromPath,
@@ -459,15 +460,22 @@ function clearAutosaveAfterSave(): void {
  * `assetsForDocument` matters because the asset side-car outlives the document's declarations
  * when an image paste or a `ReplaceImageAsset` is undone, and `serializeOpub` rejects bytes no
  * declaration can name.
+ *
+ * `preview.png` (issue #472, `docs/SPEC.md` §3.7) comes from {@link cachedPreviewPng} — a thumbnail
+ * rendered off this path, from the layout the canvas already computed, while the user was editing.
+ * Reading a cache is all a save does, so a missing preview (not rendered yet, or a backend that
+ * refused) is an archive without the optional entry: never a failed save, never a slower one.
  */
 function serializeCurrentDocument(): { bytes: Uint8Array; fileName: string } {
   const document = useDocumentStore.getState().document;
   const fileName = opubFileName(document.title);
+  const preview = cachedPreviewPng(document);
   const bytes = serializeOpub({
     document,
     assets: assetsForDocument(document, currentAssets()),
     appVersion: OPUB_APP_VERSION,
     now: () => new Date(),
+    ...(preview === undefined ? {} : { preview }),
   });
   return { bytes, fileName };
 }

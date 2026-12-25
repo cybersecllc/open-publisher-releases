@@ -6,9 +6,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DOCUMENT_SHORTCUT_TABLE,
   SHORTCUT_TABLE,
+  VIEW_SHORTCUT_TABLE,
   isTextEntryTarget,
+  matchDocumentShortcut,
   matchEditingShortcut,
+  shortcutGroups,
   type ShortcutEventLike,
 } from "../../apps/web/src/editing/shortcuts.js";
 
@@ -50,7 +54,6 @@ describe("matchEditingShortcut", () => {
   });
 
   it("ignores keys the editor does not own", () => {
-    expect(matchEditingShortcut(key("a", { ctrlKey: true }))).toBeNull();
     expect(matchEditingShortcut(key("s", { ctrlKey: true }))).toBeNull();
     expect(matchEditingShortcut(key("Enter"))).toBeNull();
     expect(matchEditingShortcut(key("Shift"))).toBeNull();
@@ -58,6 +61,31 @@ describe("matchEditingShortcut", () => {
     expect(matchEditingShortcut(key("z", { ctrlKey: true, altKey: true }))).toBeNull();
     expect(matchEditingShortcut(key("d", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(matchEditingShortcut(key("Delete", { shiftKey: true }))).toBeNull();
+  });
+
+  it("selects all with Mod+A (#470)", () => {
+    expect(matchEditingShortcut(key("a", { ctrlKey: true }))).toBe("selectAll");
+    expect(matchEditingShortcut(key("A", { metaKey: true }))).toBe("selectAll");
+    // A shift or alt variant is not a second binding.
+    expect(matchEditingShortcut(key("a", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(matchEditingShortcut(key("a", { ctrlKey: true, altKey: true }))).toBeNull();
+  });
+
+  it("binds the zoom chords (#470)", () => {
+    // `Mod+=` and `Mod++`; `+` is `Shift+=` on a US layout, so both reach the same action.
+    expect(matchEditingShortcut(key("=", { ctrlKey: true }))).toBe("zoomIn");
+    expect(matchEditingShortcut(key("+", { ctrlKey: true }))).toBe("zoomIn");
+    expect(matchEditingShortcut(key("+", { metaKey: true, shiftKey: true }))).toBe("zoomIn");
+    expect(matchEditingShortcut(key("=", { metaKey: true, shiftKey: true }))).toBe("zoomIn");
+    expect(matchEditingShortcut(key("-", { ctrlKey: true }))).toBe("zoomOut");
+    expect(matchEditingShortcut(key("_", { ctrlKey: true, shiftKey: true }))).toBe("zoomOut");
+    expect(matchEditingShortcut(key("0", { ctrlKey: true }))).toBe("zoomReset");
+    expect(matchEditingShortcut(key("0", { metaKey: true }))).toBe("zoomReset");
+    // A bare `=`/`-`/`0` types a character; only the Mod chord is a zoom.
+    expect(matchEditingShortcut(key("="))).toBeNull();
+    expect(matchEditingShortcut(key("-"))).toBeNull();
+    expect(matchEditingShortcut(key("0"))).toBeNull();
+    expect(matchEditingShortcut(key("=", { ctrlKey: true, altKey: true }))).toBeNull();
   });
 
   it("leaves the keys a text field owns to the text field", () => {
@@ -129,10 +157,60 @@ describe("SHORTCUT_TABLE", () => {
       "cut",
       "paste",
       "duplicate",
+      "selectAll",
       "group",
       "ungroup",
       "delete",
       "escape",
     ]);
+  });
+});
+
+describe("matchDocumentShortcut", () => {
+  it("saves with Mod+S and saves as with Mod+Shift+S (#470)", () => {
+    expect(matchDocumentShortcut(key("s", { ctrlKey: true }))).toBe("save");
+    expect(matchDocumentShortcut(key("S", { metaKey: true }))).toBe("save");
+    expect(matchDocumentShortcut(key("s", { ctrlKey: true, shiftKey: true }))).toBe("saveAs");
+    expect(matchDocumentShortcut(key("S", { metaKey: true, shiftKey: true }))).toBe("saveAs");
+  });
+
+  it("keeps the other file chords shift-insensitive", () => {
+    expect(matchDocumentShortcut(key("o", { ctrlKey: true }))).toBe("open");
+    expect(matchDocumentShortcut(key("o", { ctrlKey: true, shiftKey: true }))).toBe("open");
+    expect(matchDocumentShortcut(key("p", { metaKey: true }))).toBe("print");
+    expect(matchDocumentShortcut(key("p", { metaKey: true, shiftKey: true }))).toBe("print");
+  });
+
+  it("leaves Alt and unmodified keys alone", () => {
+    expect(matchDocumentShortcut(key("s", { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(matchDocumentShortcut(key("s"))).toBeNull();
+    expect(matchDocumentShortcut(key("a", { ctrlKey: true }))).toBeNull();
+    expect(matchDocumentShortcut({ key: "" })).toBeNull();
+  });
+});
+
+describe("shortcut tables (#470)", () => {
+  it("documents Save As beside Save, not instead of it", () => {
+    const actions = DOCUMENT_SHORTCUT_TABLE.map((row) => row.action);
+    expect(actions).toContain("save");
+    expect(actions).toContain("saveAs");
+    expect(new Set(actions).size).toBe(actions.length);
+  });
+
+  it("gives the zoom chords one row each", () => {
+    const actions = VIEW_SHORTCUT_TABLE.map((row) => row.action);
+    expect(actions).toEqual(["zoomIn", "zoomOut", "zoomReset"]);
+    expect(new Set(actions).size).toBe(actions.length);
+  });
+
+  it("renders a View group in the in-app sheet", () => {
+    const groups = shortcutGroups();
+    const view = groups.find((group) => group.id === "view");
+    expect(view, "the in-app sheet has no View group").toBeDefined();
+    expect(view?.rows.map((row) => row.id)).toEqual(["zoomIn", "zoomOut", "zoomReset"]);
+
+    // Every live action appears in exactly one group, so the dialog advertises each binding once.
+    const ids = groups.flatMap((group) => group.rows.map((row) => row.id));
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

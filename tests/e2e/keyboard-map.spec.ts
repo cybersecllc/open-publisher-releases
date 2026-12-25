@@ -22,8 +22,10 @@ import {
  * gestures already covered elsewhere (marquee in `editor-shell`, guides in `pages`, snapping in
  * `smart-guides`, export in `export`) are not duplicated here.
  *
- * The rows the document marks **not implemented** (`Mod+A`, `Mod+G`, `Space`+drag, `Mod+=`/`Mod+-`,
- * right-click) are deliberately not exercised: this file does not invent behaviour the app lacks.
+ * The rows the document marks **not implemented** (`Space`+drag, right-click) are deliberately not
+ * exercised: this file does not invent behaviour the app lacks. `Mod+A` and the zoom chords
+ * (`Mod+=`/`Mod++`, `Mod+-`, `Mod+0`) are implemented (#470) and are covered at the handler level
+ * by `tests/unit/editing-select-all.test.ts` and `tests/unit/editing-view-zoom.test.ts`, not here.
  */
 
 async function wheel(

@@ -29,6 +29,7 @@ tables list them, and accessibility gaps are recorded in [`ACCESSIBILITY.md`](./
 | `Mod+C` | Copy |
 | `Mod+X` | Cut |
 | `Mod+V` | Paste |
+| `Mod+A` | Select all objects on the page |
 | `Mod+D` | Duplicate in place |
 | `Mod+G` | Group |
 | `Mod+Shift+G` | Ungroup |
@@ -44,9 +45,12 @@ tables list them, and accessibility gaps are recorded in [`ACCESSIBILITY.md`](./
 | Keys | Action |
 | --- | --- |
 | `Space`+drag | Pan |
+| `Mod+=`, `Mod++` | Zoom in, stepped |
+| `Mod+-` | Zoom out, stepped |
+| `Mod+0` | Zoom to 100 % |
 
-Zoom presets, fit page and fit width are pointer-only (status-bar buttons); `Space`+drag and the
-middle button are the two pan gestures, and the detail table records each one's status.
+Fit page, fit width and the preset menu are pointer-only (status-bar buttons); the zoom chords above
+drive the same stops, and the detail table records each row's status.
 
 ### File
 
@@ -54,6 +58,7 @@ middle button are the two pan gestures, and the detail table records each one's 
 | --- | --- |
 | `Mod+O` | Open `.opub` |
 | `Mod+S` | Save `.opub` |
+| `Mod+Shift+S` | Save as |
 | `Mod+P` | Print |
 | `Escape` | Cancel the Export dialog |
 
@@ -113,7 +118,7 @@ There are three window-level `keydown` listeners, and they are disjoint by desig
 | Listener | Mounted by | Handles |
 | --- | --- | --- |
 | Editing actions | `EditingLayer` (`apps/web/src/editing/EditingLayer.tsx:89`) | the `SHORTCUT_TABLE` rows below |
-| File open/save/print | `OpubIo` (`apps/web/src/components/OpubIo.tsx:42`) | `Mod+O`, `Mod+S`, `Mod+P` |
+| File open/save/print | `OpubIo` (`apps/web/src/components/OpubIo.tsx:42`) | `Mod+O`, `Mod+S`, `Mod+Shift+S`, `Mod+P` |
 | Nudge / Escape on the canvas | `Pasteboard` (`apps/web/src/components/Pasteboard.tsx:286`) | arrow keys, `Escape`, and whether `Space` is held (the pan modifier) |
 
 `PageCanvas` adds a fourth while crop mode is active, `ExportDialog` a fifth while the dialog is
@@ -137,7 +142,7 @@ open, and `TextEditingOverlay` a sixth scoped to its `<textarea>` while a text f
 | Paste | `Mod+V` | Implemented | `pasteFromClipboard()` at `editor.ts:161`; parse at `clipboard.ts:224`, insert at `clipboard.ts:318` |
 | Duplicate in place | `Mod+D` | Implemented | `duplicateSelection()` at `editor.ts:174` — pastes an offset copy as one `AddObjects` |
 | Delete selection | `Delete`, `Backspace` | Implemented | `deleteSelection()` at `editor.ts:190` → `DeleteObjects` (`packages/core/src/commands.ts:215`) |
-| Select all objects on the page | `Mod+A` | **Not implemented** — the matcher returns `null` for `a` | `matchEditingShortcut` at `shortcuts.ts:106` has no `a` branch; `a` appears only in `TEXT_ENTRY_OWNED_KEYS` (`shortcuts.ts:51`), which is the list of keys the editor *yields* |
+| Select all objects on the page | `Mod+A` | Implemented — every visible, unlocked object on the active page, topmost first; a locked object, and a child of a locked group, stay out of the run | `matchEditingShortcut` → `selectAll` (`shortcuts.ts`), run by `EditingLayer` → `selectAll()` at `apps/web/src/editing/editor.ts` → `selectAllIds` (`apps/web/src/selection/selectAll.ts`). A text field owns `Mod+A`, so the same chord selects the frame's text inside `TextEditingOverlay` (`shortcuts.ts` `TEXT_ENTRY_OWNED_KEYS`) |
 | Group | `Mod+G` | Implemented | `matchEditingShortcut` → `group` (`shortcuts.ts:154`), run by `runGroupingAction` at `apps/web/src/editing/EditingLayer.tsx:20` → `groupObjectsCommand` (`apps/web/src/selection/objectActions.ts:103`) → `GroupObjects` (`packages/core/src/commands.ts:375`); the same command the Inspector's Arrange button builds (`Inspector.tsx:415-423`, `:547-558`) |
 | Ungroup | `Mod+Shift+G` | Implemented | `matchEditingShortcut` → `ungroup` (`shortcuts.ts:135`), run by `runGroupingAction` → `ungroupObjectsCommand` (`objectActions.ts:109`) → `UngroupObjects` (`packages/core/src/commands.ts:390`); the new group is selected so a second press takes it apart |
 | Bring to front / forward / backward / send to back, lock | no chord — the same Arrange panel | Implemented (pointer, or `Tab` + `Enter` on the buttons) | `zOrderCommand` and `setObjectLockedCommand` at `objectActions.ts:83-101`; buttons `Inspector.tsx:504-546`, handlers `:405-418`. `SetObjectLocked` at `packages/core/src/commands.ts:357`; hit-testing honours `locked` (`apps/web/src/selection/objects.ts:76`) |
@@ -168,8 +173,9 @@ open, and `TextEditingOverlay` a sixth scoped to its `<textarea>` while a text f
 | Action | Binding | Status | Implementation |
 | --- | --- | --- | --- |
 | Zoom in / out, continuous | `Mod`+wheel (or trackpad pinch) | Implemented, anchored at the cursor | `Pasteboard.tsx:232-234` |
-| Zoom in / out, stepped | — (**no keyboard chord**) | Pointer only | Status-bar buttons `zoom-in` / `zoom-out` and the preset select, `apps/web/src/components/StatusBar.tsx:63-134`. `Mod+=` / `Mod+-` are **not** bound: `matchEditingShortcut` has no branch for them |
-| Zoom to 100 % | — (**no keyboard chord**) | Pointer only | The `zoom-level` readout and the `zoom-100` button, `StatusBar.tsx:78` and `:108` |
+| Zoom in, stepped | `Mod+=`, `Mod++` | Implemented — one stop up, the same step the status bar's `+` button takes; the listener's `preventDefault` keeps the browser/WebView2 page zoom out of it | `matchEditingShortcut` → `zoomIn` (`shortcuts.ts`), run by `runViewAction` in `EditingLayer.tsx` → `useDocumentStore.zoomIn()` (`apps/web/src/state/documentStore.ts`) |
+| Zoom out, stepped | `Mod+-` | Implemented — the mirror row; `Shift+=` and `Shift+-` (`+` / `_`) match the same chords on a US layout | `matchEditingShortcut` → `zoomOut` → `runViewAction` → `zoomOut()` |
+| Zoom to 100 % | `Mod+0` | Implemented — the `zoom-100` button's handler, not a fit | `matchEditingShortcut` → `zoomReset` → `runViewAction` → `setZoom(1)` |
 | Fit page | — (**no keyboard chord**) | Pointer only | `zoom-fit-page` button, `StatusBar.tsx:118-124` → `zoomToFitPage()` in `apps/web/src/state/documentStore.ts:571` |
 | Fit width | — (**no keyboard chord**) | Pointer only | `zoom-fit-width` button, `StatusBar.tsx:127-133` → `zoomToFitWidth()` |
 | Zoom range | — | 10 %–800 % | `ZOOM_MIN` / `ZOOM_MAX` at `documentStore.ts:29-30`, stops at `:44` |
@@ -210,7 +216,7 @@ image inspector, not a mode you key into.
 | Open `.opub` | drag a file anywhere onto the window | Implemented | `OpubIo.tsx:59-101` |
 | Save `.opub` | `Mod+S` | Implemented — serializes and downloads `<title>.opub`; there is no current path to overwrite | `OpubIo.tsx:45-47` → `saveDocument()` at `session.ts:154` |
 | Print | `Mod+P` | Implemented — runs the environment's print path (browser print in the web app, the shell's print trigger in the desktop build) | `matchDocumentShortcut()` in `apps/web/src/editing/shortcuts.ts` → `printDocument()` at `apps/web/src/print/printDocument.ts` |
-| Save as | `Mod+Shift+S` | **Not implemented** — no separate action; because the listener tests only `key === "s"` (`OpubIo.tsx:45`), `Mod+Shift+S` runs the *same* save as `Mod+S` | No path/bookmark state exists; the file name comes from the title (`opubFileName()` in `apps/web/src/io/files.ts`) |
+| Save as | `Mod+Shift+S` | Implemented — `saveDocumentAs()`: in the desktop shell it always opens the native Save As dialog, even when a path is tracked; the browser download is already an explicit save | `matchDocumentShortcut()` in `apps/web/src/editing/shortcuts.ts` → `"saveAs"` → `saveDocumentAs()` at `apps/web/src/io/session.ts:529`, dispatched by `OpubIo.tsx` |
 | Export PDF | no chord — the Export dialog is the entry point | Implemented | `Toolbar.tsx:306-313` opens `apps/web/src/components/ExportDialog.tsx`; render at `ExportDialog.tsx:96-122` → `runExport()` in `apps/web/src/export/runExport.ts` |
 | Export modes | — | Standard, booklet, N-up (rows/cols/range/bleed/crop marks) | `ExportDialog.tsx:152-240`; request building in `apps/web/src/export/request.ts` |
 | Raster (PNG/JPEG) page export | — | **Not in the UI** — library only | `rasterisePdf()` at `packages/pdf/src/raster.ts:315`, reached through the `@opub/pdf/raster` subpath; no dialog option calls it |

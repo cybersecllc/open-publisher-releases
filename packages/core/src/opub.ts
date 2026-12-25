@@ -96,7 +96,11 @@ export type OpubErrorCode =
   | "malformed-template-manifest"
   | "missing-template-payload"
   | "invalid-template-payload"
-  | "invalid-template-name";
+  | "invalid-template-name"
+  // Raised by the app, not this package (#502): the SVG sanitizer lives in `@opub/pdf`, so
+  // `.opub-template` import cannot run it here without inverting the package layering. The code
+  // lives in this closed union so the picker's dialog copy stays exhaustive.
+  | "unsafe-template-asset";
 
 /** Thrown for every rejected `.opub` archive (or inconsistent `serializeOpub` input). */
 export class OpubError extends Error {

@@ -1,8 +1,9 @@
 import type { Document } from "@opub/core";
 import type { LayoutResult } from "@opub/layout";
 import type { FontRegistry } from "@opub/templates";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
+import { schedulePreviewPng } from "../io/preview.js";
 import { layoutMemo } from "../state/layoutCache.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import { useFontRegistry } from "./useBundledFonts.js";
@@ -31,8 +32,17 @@ export function useDocumentLayout(): DocumentLayout | null {
   const fontState = useFontRegistry();
   const registry = fontState.status === "ready" ? fontState.registry : null;
 
-  return useMemo(() => {
+  const entry = useMemo(() => {
     if (registry === null) return null;
     return { document, layout: layoutMemo.layoutFor(document, registry), registry };
   }, [document, registry]);
+
+  // The `.opub` thumbnail (issue #472) rides on the layout this hook just computed: it is queued
+  // after a quiet period, never awaited here, so it cannot add a frame to an edit and never runs a
+  // second layout. A failed render is logged once and the archive is saved without a preview.
+  useEffect(() => {
+    if (entry !== null) schedulePreviewPng(entry);
+  }, [entry]);
+
+  return entry;
 }

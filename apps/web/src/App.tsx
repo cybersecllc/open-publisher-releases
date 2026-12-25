@@ -9,6 +9,7 @@ import { Ruler } from "./components/Ruler";
 import { StatusBar, type Theme } from "./components/StatusBar";
 import { ToastHost } from "./components/ToastHost";
 import { Toolbar } from "./components/Toolbar";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { EditingLayer } from "./editing";
 import { syncWindowTitle } from "./shell/windowTitle";
 import { useDocumentStore } from "./state/documentStore";
@@ -121,6 +122,9 @@ export default function App() {
       </div>
 
       <StatusBar theme={theme} onToggleTheme={toggleTheme} />
+      {/* A newer release exists (#505): bottom-right, out of the canvas and non-modal. A notice
+          only — installing is phase 2 and stays out of the web layer. */}
+      <UpdateNotice />
       {/* Confirmations and errors, bottom centre and above every dialog (#274). */}
       <ToastHost />
     </div>

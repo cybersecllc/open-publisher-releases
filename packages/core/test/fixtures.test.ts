@@ -70,7 +70,6 @@ describe("golden fixtures", () => {
       if (process.env.UPDATE_GOLDEN === "1") {
         await mkdir(outDir, { recursive: true });
         await writeFile(path.join(outDir, `${name}.opub`), bytes);
-        // eslint-disable-next-line no-console
         console.log(`UPDATE_GOLDEN ${name}: ${sha256Hex(bytes)}`);
         return;
       }

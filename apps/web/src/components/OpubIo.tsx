@@ -13,6 +13,7 @@ import {
   discardAutosave,
   dismissRestorePrompt,
   saveDocument,
+  saveDocumentAs,
   startAutosaveAfterRestore,
   useAssetStore,
   useIoStore,
@@ -208,9 +209,9 @@ async function placeDroppedImages(
 
 /**
  * Mounts the `.opub` file layer into the editor shell: the hidden file input behind "File → Open",
- * drag-and-drop anywhere in the window, the Ctrl/Cmd+S, Ctrl/Cmd+O and Ctrl/Cmd+P shortcuts, the
- * autosave loop, the two dialogs (error and restore), and the desktop shell's "open this path"
- * hand-offs (file association, command-line argument, cold-start queue).
+ * drag-and-drop anywhere in the window, the Ctrl/Cmd+S, Ctrl/Cmd+Shift+S (Save As), Ctrl/Cmd+O and
+ * Ctrl/Cmd+P shortcuts, the autosave loop, the two dialogs (error and restore), and the desktop
+ * shell's "open this path" hand-offs (file association, command-line argument, cold-start queue).
  *
  * This is the only component that owns I/O side effects; everything it calls lives in
  * `apps/web/src/io` and is testable without a browser. It does not touch the pasteboard or the
@@ -256,6 +257,9 @@ export function OpubIo() {
       if (action === null) return;
       event.preventDefault();
       if (action === "save") saveDocument();
+      // `Mod+Shift+S` (#470) always asks for a path — in the browser that is the same download,
+      // in the desktop shell it is the native Save As dialog even when a path is tracked.
+      else if (action === "saveAs") saveDocumentAs();
       else if (action === "open") requestOpenFilePicker();
       // Print is a browser/desktop action in both environments, so the editor's own handler is what
       // decides *which* print path runs — see `apps/web/src/print/printDocument.ts`. Named

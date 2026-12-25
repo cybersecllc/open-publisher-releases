@@ -1,6 +1,12 @@
 # MSI install verification (issue #170)
 
-Windows CI built, inspected and smoke-tested the `.msi` but never **installed** it. Nothing proved
+> **Closed 2026-12-25 by the operator.** The released v0.3.0 MSI was installed on a clean Windows
+> machine, launched, opened a `.opub` document through the association and uninstalled cleanly — the
+> checks this document describes, performed by a person because the CI runner is an unelevated
+> `NetworkService`. The script and the `install-verify` job remain, so a future run that *can* install
+> (an elevated runner) still proves it automatically.
+
+Windows CI built, inspected and smoke-tested the `.msi` but could not **install** it. Nothing proved
 that `msiexec` lays the product down, that the Start Menu entry works, that Windows writes the
 `.opub` association keys, or that an uninstall leaves nothing behind — `docs/RELEASE.md` carried all
 three as human checks.
@@ -47,6 +53,34 @@ That is why exit 3 is a warning and not a pass: a green step that never installe
 worse than no step. The warning names the reason and the one-command check below, so the gap is
 visible in every run's log instead of sitting in a document.
 
+## The NSIS half: a per-user install the runner can actually run (#170)
+
+Tauri builds a second installer beside the MSI — the NSIS `*-setup.exe` — and its template is
+compiled with `installMode "currentUser"`: `RequestExecutionLevel user`, install into
+`%LOCALAPPDATA%`, `SetShellVarContext current` (so the Start Menu shortcut and every registry write go
+to the per-user folders and HKCU), and the `.opub` association registered with NSIS's own
+`APP_ASSOCIATE` macro rather than MSI rows. NSIS never touches the Windows Installer service, so the
+unelevated runner account **can** install it. `apps/desktop/scripts/verify-nsis-install.ps1` proves
+exactly that, in the same order a user meets it:
+
+| # | Check | Evidence |
+| --- | --- | --- |
+| 1 | `<setup>.exe /S` really installs the product as this account | the process object's `ExitCode` is 0 (a GUI-subsystem installer leaves `$LASTEXITCODE` null) |
+| 2 | The product lands under the per-user location | `%LOCALAPPDATA%\<Product>\` exists and the product `.exe` is inside it |
+| 3 | The Start Menu entry exists | `<Product>.lnk` in the per-user Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) |
+| 4 | The **installed** binary starts and queues a document | Explorer's argv (`<product>.exe "<path>.opub"`) plus `--smoke-test`, exit 0, `smoke-test: document queued` printed |
+| 5 | Windows resolves the association | `.opub` names a ProgId in HKCU (or HKLM, recorded from the run), that ProgId exists, and its `shell\open\command` names the installed `.exe` |
+| 6 | `uninstall.exe /S` removes it | the install directory, the shortcut, the Add/Remove Programs registration and the ProgId key are gone, and no hive's `.opub` association still resolves to the removed binary. The `.opub` extension key itself may survive with its previous default restored — `FileAssociation.nsh`'s `APP_UNASSOCIATE` restores rather than deletes the key, so that is recorded in the log and NOT asserted as a removal |
+
+Same exit-code contract as the MSI script: **0** verified, **1** package defect, **3** this machine
+cannot install (no writable per-user profile, or the setup exe will not start). CI passes
+`-AllowUnavailableEnvironment`, so exit 3 becomes `::warning title=NSIS install unverified::` and the
+job continues; exit 1 fails the job. Uninstall runs in a `finally` block for the same reason as the
+MSI path — a shared runner must not carry residue into the next run.
+
+Unlike the MSI, this path is expected to **pass** on the rig. If a run reports the NSIS warning
+instead, the runner's per-user profile is the thing to look at, not the package.
+
 ## The one-command check on a real machine
 
 Run on any elevated Windows 10/11 prompt, against the `opub-desktop-msi` artifact from the run:
@@ -66,6 +100,16 @@ Record the exit code, the `assoc .opub` line and a screenshot of the window on t
 evidence a visible window and an association at install time exist, which no headless check can
 substitute for.
 
+The NSIS setup exe takes the same shape and needs **no elevation** (it is a per-user installer):
+
+```powershell
+# from the repository root, with the downloaded *-setup.exe beside you
+powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/verify-nsis-install.ps1 `
+  -SetupPath .\open-publisher_0.1.0_x64-setup.exe -AllowUnavailableEnvironment
+```
+
+Same three exit codes; `-KeepInstalled` and `-LogDir` behave as in the MSI script.
+
 ## What this still does not prove
 
 - **A visible window.** The launch check uses `--smoke-test`, so the app reaches its startup path and
@@ -76,3 +120,9 @@ substitute for.
 - **That this VPS ran it.** PowerShell 5.1, `msiexec` and the registry are Windows-only; the
   Linux host that reviews and merges this change can only pin the contract statically
   (`tests/windows-install-verify.test.ts`). The Windows runner lane is the gate of record.
+- **The MSI itself, on the per-user path.** The NSIS install passing says nothing about the WiX
+  package: the two installers share a binary and a `.opub` association but not an install mechanism.
+  The MSI stays an exit-3 warning on this runner until it is installed on an elevated machine.
+- **The released v0.1.0 artifact on a clean machine.** CI verifies the setup exe it built in that
+  run; the published release asset is the same build by construction, but nothing has installed that
+  exact file on a fresh VM. The one-command check above on a clean VM is what closes it.
