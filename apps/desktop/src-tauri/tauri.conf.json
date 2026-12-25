@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "open-publisher",
+  "version": "0.3.0",
+  "identifier": "org.opub.desktop",
+  "build": {
+    "beforeDevCommand": "node scripts/sync-web.mjs",
+    "beforeBuildCommand": "node scripts/sync-web.mjs",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "open-publisher",
+        "url": "index.html",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "resizable": true,
+        "center": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "publisher": "open-publisher contributors",
+    "category": "Productivity",
+    "shortDescription": "Open-source desktop publisher",
+    "longDescription": "A fast, print-accurate desktop publisher for flyers, brochures, newsletters and booklets. Documents are plain .opub archives that never leave the machine.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "fileAssociations": [
+      {
+        "ext": ["opub"],
+        "name": "open-publisher document",
+        "description": "open-publisher document",
+        "mimeType": "application/x-opub",
+        "role": "Editor"
+      }
+    ],
+    "windows": {
+      "wix": {
+        "upgradeCode": "b4237ffd-70be-4eb4-a6b5-592a7aa609c4"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/cybersecllc/open-publisher/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERBMDYyN0M0QTZGNURDMzQKUldRMDNQV214Q2NHMmpYbndscUsrVzFZVm5uWjFwQUtJWm1OYUZxa0xuT05MYmpxbjJEeVVNTHgK"
+    }
+  }
+}

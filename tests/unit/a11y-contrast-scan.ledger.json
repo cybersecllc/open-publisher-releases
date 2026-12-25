@@ -1,0 +1,71 @@
+{
+  "textFloor": 4.5,
+  "largeTextFloor": 3,
+  "entries": [
+    {
+      "id": "E1",
+      "theme": "dark",
+      "state": "disabled",
+      "pair": "dark disabled --opub-text-disabled on --opub-surface-shell",
+      "fg": "#737373",
+      "bg": "#171717",
+      "ratio": 3.78,
+      "threshold": 4.5,
+      "reason": "Disabled control text reuses the --opub-text-disabled role on the shell surface. WCAG 2.1 SC 1.4.3 explicitly exempts inactive user-interface components, and darkening the disabled token to reach 4.5 would make a disabled control indistinguishable from an enabled one.",
+      "wcag": "WCAG 2.1 SC 1.4.3 (inactive components exempt)",
+      "issue": "#40"
+    },
+    {
+      "id": "E2",
+      "theme": "dark",
+      "state": "disabled",
+      "pair": "dark disabled --opub-text-disabled on --opub-surface-panel",
+      "fg": "#737373",
+      "bg": "#262626",
+      "ratio": 3.19,
+      "threshold": 4.5,
+      "reason": "Same disabled token on the panel surface; exempt for the same reason as E1. Kept as a row so the disabled look stays deliberate rather than accidental.",
+      "wcag": "WCAG 2.1 SC 1.4.3 (inactive components exempt)",
+      "issue": "#40"
+    },
+    {
+      "id": "E3",
+      "theme": "dark",
+      "state": "disabled",
+      "pair": "dark disabled neutral-400 on brand-600",
+      "fg": "#a3a3a3",
+      "bg": "#4f46e5",
+      "ratio": 2.49,
+      "threshold": 4.5,
+      "reason": "A disabled template card keeps a muted caption over the brand-filled card. The card is not interactive while disabled, so SC 1.4.3 does not apply to its text.",
+      "wcag": "WCAG 2.1 SC 1.4.3 (inactive components exempt)",
+      "issue": "#40"
+    },
+    {
+      "id": "E4",
+      "theme": "light",
+      "state": "disabled",
+      "pair": "light disabled neutral-400 on brand-600",
+      "fg": "#525252",
+      "bg": "#4f46e5",
+      "ratio": 1.24,
+      "threshold": 4.5,
+      "reason": "The same disabled template card in light mode: the caption is the muted role over the brand fill. Inactive, so exempt; recorded because 1.24:1 is low enough that a future enabling of the card must not keep this pairing.",
+      "wcag": "WCAG 2.1 SC 1.4.3 (inactive components exempt)",
+      "issue": "#40"
+    },
+    {
+      "id": "E5",
+      "theme": "light",
+      "state": "disabled",
+      "pair": "light disabled --opub-text-disabled on --opub-surface-shell",
+      "fg": "#737373",
+      "bg": "#f5f5f5",
+      "ratio": 4.35,
+      "threshold": 4.5,
+      "reason": "Disabled text on the light shell measures 4.35:1, a hair under the normal-text floor. It is exempt as an inactive component and deliberately kept lower than the muted resting role so the disabled state reads as disabled.",
+      "wcag": "WCAG 2.1 SC 1.4.3 (inactive components exempt)",
+      "issue": "#40"
+    }
+  ]
+}

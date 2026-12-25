@@ -1,0 +1,283 @@
+@import "tailwindcss";
+
+/*
+ * The one primary brand accent (issue #270).
+ *
+ * Primary CTAs disagreed: the template picker and the crash screen painted indigo-600 with an
+ * indigo-700 hover, while the export dialog painted sky-700 with a sky-800 hover. Both were
+ * legible, so nothing failed — the shell just had no accent it could call its own. This block is
+ * that accent: one hue, published as a Tailwind v4 theme colour so every CTA writes the same two
+ * `bg-brand-*` utilities instead of a literal palette class, and so changing the brand is a
+ * one-line edit here.
+ *
+ * `brand-600` is the fill and `brand-700` the hover (a darker shade of the same hue, not a second
+ * accent). White text is measured on both in `docs/ACCESSIBILITY.md` §6 and recomputed by
+ * `tests/a11y-contrast.test.ts`: 6.29:1 for white on #4f46e5 and 7.90:1 for white on #4338ca,
+ * against the 4.5:1 floor for shell text. Keep those rows in step with these two hexes — the test
+ * reads the table, not this file.
+ */
+@theme {
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/*
+ * Authored focus indicator (#40, A4). The shell is dark with custom borders, so the UA's default
+ * ring is easy to lose. `:focus-visible` keeps the ring off pointer clicks while guaranteeing one
+ * for keyboard users; indigo-400 is 5.08:1 against the neutral-800 panels and 6.01:1 against the
+ * neutral-900 shell (measured by tests/a11y-shell.test.ts).
+ */
+:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
+/*
+ * Workspace theme tokens (issue #205).
+ *
+ * The shell paints its chrome with Tailwind's `neutral` scale. Rather than restate every utility
+ * class in a second palette, each theme maps that one scale onto semantic surface/border/text
+ * roles here; Tailwind v4 utilities already resolve through `var(--color-neutral-*)`, so remapping
+ * the variables re-skins every panel, menu, field and ruler at once — including `hover:` and
+ * opacity variants, which a class-by-class override would miss.
+ *
+ * `dark` is the shipped default and maps to the Tailwind values unchanged, so the current look is
+ * the identity transform. `light` mirrors the scale (the lightest surface becomes the darkest ink)
+ * for a neutral grey pasteboard and light chrome, which is what print-layout users expect. Document
+ * paper is NOT part of the theme: `PageView` paints `#ffffff` inline in both themes (issue #205
+ * acceptance), so a white sheet on a grey pasteboard stays unambiguous.
+ *
+ * Contrast floors (WCAG 2.1: 4.5:1 text, 3:1 non-text focus indicator) are published per theme in
+ * `docs/ACCESSIBILITY.md` §6 and recomputed by `tests/a11y-contrast.test.ts`.
+ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Semantic roles — dark (default). */
+  --opub-surface-shell: #171717;
+  --opub-surface-panel: #262626;
+  --opub-surface-raised: #262626;
+  --opub-surface-field: #171717;
+  --opub-surface-pasteboard: #0a0a0a;
+  --opub-border-subtle: #404040;
+  --opub-border: #525252;
+  --opub-border-strong: #737373;
+  --opub-text: #f5f5f5;
+  --opub-text-body: #e5e5e5;
+  --opub-text-secondary: #d4d4d4;
+  --opub-text-muted: #a3a3a3;
+  --opub-text-disabled: #737373;
+  --opub-focus-ring: #818cf8;
+
+  /* Identity mapping: dark is the palette the shell shipped with. */
+  --color-neutral-950: #0a0a0a;
+  --color-neutral-900: #171717;
+  --color-neutral-800: #262626;
+  --color-neutral-700: #404040;
+  --color-neutral-600: #525252;
+  --color-neutral-500: #737373;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-300: #d4d4d4;
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-100: #f5f5f5;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Semantic roles — light. A neutral grey pasteboard keeps white paper distinct (#205). */
+  --opub-surface-shell: #f5f5f5;
+  --opub-surface-panel: #ffffff;
+  --opub-surface-raised: #ffffff;
+  --opub-surface-field: #f5f5f5;
+  --opub-surface-pasteboard: #e5e5e5;
+  --opub-border-subtle: #d4d4d4;
+  --opub-border: #a3a3a3;
+  --opub-border-strong: #737373;
+  --opub-text: #171717;
+  --opub-text-body: #262626;
+  --opub-text-secondary: #404040;
+  --opub-text-muted: #525252;
+  --opub-text-disabled: #737373;
+  --opub-focus-ring: #4338ca;
+
+  /* Mirrored mapping: the scale's light end becomes the surface, its dark end becomes the ink. */
+  --color-neutral-950: var(--opub-surface-pasteboard);
+  --color-neutral-900: var(--opub-surface-field);
+  --color-neutral-800: var(--opub-surface-panel);
+  --color-neutral-700: var(--opub-border-subtle);
+  --color-neutral-600: var(--opub-border);
+  --color-neutral-500: var(--opub-text-disabled);
+  --color-neutral-400: var(--opub-text-muted);
+  --color-neutral-300: var(--opub-text-secondary);
+  --color-neutral-200: var(--opub-text-body);
+  --color-neutral-100: var(--opub-text);
+
+  /*
+   * Accent hues: the neutral scale above is mirrored, but the hue scales are shared with the dark
+   * theme, where 100-400 are *ink* on a dark surface and 900/950 are *wash*. Left alone in light
+   * mode the ink is light-on-light (WCAG 2.1 1.02-3.8:1) and the washes are muddy mid-tones.
+   * Mirror both ends — ink 100-400 -> 700-950, wash 900/950 -> 100/50 — and leave 500-800 alone so
+   * mid-tone fills, badges and borders keep their meaning. Literal oklch values, never `var()`:
+   * a custom property referencing another custom property on the same element resolves against the
+   * *remapped* value (sky-200 -> sky-900 -> sky-100), which is how the first pass produced 1:1
+   * pairs. Guarded by `tests/unit/a11y-contrast.test.ts`.
+   */
+  --color-amber-400: oklch(55.5% 0.163 48.998);
+  --color-amber-300: oklch(47.3% 0.137 46.201);
+  --color-amber-200: oklch(41.4% 0.112 45.904);
+  --color-red-400: oklch(50.5% 0.213 27.518);
+  --color-red-300: oklch(44.4% 0.177 26.899);
+  --color-red-200: oklch(39.6% 0.141 25.723);
+  --color-red-100: oklch(25.8% 0.092 26.042);
+  --color-sky-200: oklch(39.1% 0.09 240.876);
+  --color-sky-100: oklch(29.3% 0.066 243.157);
+  --color-indigo-300: oklch(39.8% 0.195 277.366);
+  --color-indigo-200: oklch(35.9% 0.144 278.697);
+  --color-emerald-400: oklch(50.8% 0.118 165.612);
+  --color-emerald-300: oklch(43.2% 0.095 166.913);
+  --color-emerald-200: oklch(37.8% 0.077 168.94);
+  --color-amber-950: oklch(98.7% 0.022 95.277);
+  --color-amber-900: oklch(96.2% 0.059 95.617);
+  --color-red-950: oklch(97.1% 0.013 17.38);
+  --color-red-900: oklch(93.6% 0.032 17.717);
+  --color-sky-950: oklch(97.7% 0.013 236.62);
+  --color-sky-900: oklch(95.1% 0.026 236.824);
+  --color-indigo-950: oklch(96.2% 0.018 272.314);
+  --color-indigo-900: oklch(93% 0.034 272.788);
+  --color-emerald-950: oklch(97.9% 0.021 166.113);
+  --color-emerald-900: oklch(95% 0.052 163.051);
+}
+
+/*
+ * indigo-400 is 2.74:1 on the light shell (under SC 1.4.11's 3:1), so the light theme swaps the
+ * ring for indigo-700 (7.25:1) instead of keeping the dark ring's colour. The base rule above keeps
+ * its literal hex because `tests/a11y-shell.test.ts` measures that declaration.
+ */
+[data-theme="light"] :focus-visible {
+  outline-color: var(--opub-focus-ring);
+}
+
+/*
+ * Print stylesheet (issue #38).
+ *
+ * The editor screen is a viewport: one pan/zoom transform over a stack of absolutely positioned
+ * sheets, surrounded by chrome. Paper is not that. Under print media this block
+ *
+ *   1. hides every piece of chrome (toolbar, pages rail, inspector, status bar, rulers, guides,
+ *      selection handles, dialogs) — none of it is content;
+ *   2. flattens the page stack out of `translate(...) scale(...)`, so pan and zoom stop mattering;
+ *   3. gives each sheet its own physical size in points (`--opub-page-width` / `--opub-page-height`,
+ *      set inline by `apps/web/src/components/Pasteboard.tsx` from the document's page setup) and
+ *      a page break after it, so one document page is one printed page;
+ *   4. stretches the `<svg>` canvas — which is drawn in points at 1 unit = 1 point — to that box, so
+ *      the trim lands exactly on the sheet rather than at a screen scale.
+ *
+ * `!important` is required and deliberate: the sheet geometry is inline style set by React from the
+ * document, and an inline declaration only loses to an important stylesheet rule.
+ *
+ * The trigger that opens the print dialog — the native `print_window` command in the desktop shell,
+ * `window.print()` in a browser — is `apps/web/src/print/printDocument.ts`. Pagination lives here,
+ * not in Rust: the desktop shell owns no layout.
+ *
+ * Kept honest by `tests/web-print.test.ts` (token contract + every hidden testid exists in source)
+ * and `tests/e2e/print.spec.ts` (emulated print media in a real Chromium).
+ */
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto;
+    background: #ffffff;
+  }
+
+  /* 1. Chrome. Nothing here is on paper. */
+  [data-testid="toolbar"],
+  [data-testid="left-studio-rail"],
+  [data-testid="studio-drawer"],
+  [data-testid="pages-rail"],
+  [data-testid="inspector"],
+  [data-testid="status-bar"],
+  [data-testid="ruler-x"],
+  [data-testid="ruler-y"],
+  [data-testid="skip-link"],
+  [data-testid="marquee"],
+  [data-testid="guide-line"],
+  [data-testid="guide-draft"],
+  [data-testid="selection-overlay"],
+  [data-testid="smart-guides"],
+  [data-testid="page-grid"],
+  [data-testid="panel-label"],
+  [data-testid="file-drop-overlay"],
+  /* Every modal backdrop in the shell, whatever dialog built it (`ErrorDialog` composes
+     `${testId}-backdrop`, so the ids are not literals to grep for). */
+  [data-testid$="-backdrop"],
+  [data-testid="export-dialog"] {
+    display: none !important;
+  }
+
+  [data-testid="app-shell"] {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  /* 2. The pasteboard stops being a viewport and becomes the document. */
+  [data-testid="pasteboard"] {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    cursor: auto !important;
+  }
+
+  [data-testid="page-stack"] {
+    position: static !important;
+    transform: none !important;
+    width: auto !important;
+    height: auto !important;
+    will-change: auto !important;
+  }
+
+  /* 3. One sheet per document page, at its physical size in points. */
+  [data-testid="page"] {
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+    width: var(--opub-page-width, 8.5in) !important;
+    height: var(--opub-page-height, 11in) !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  /* No trailing blank sheet after the last page. */
+  [data-testid="page"]:last-of-type {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  /* 4. The canvas is a point-space viewBox: fill the point-sized sheet exactly. */
+  [data-testid="page"] > svg {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
+}

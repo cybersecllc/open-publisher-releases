@@ -1,0 +1,145 @@
+{
+  "generatedBy": "scripts/fetch-fonts.mjs",
+  "faces": [
+    {
+      "file": "Inter-Regular.ttf",
+      "bytes": 411640,
+      "sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+    },
+    {
+      "file": "Inter-Italic.ttf",
+      "bytes": 417388,
+      "sha256": "bbc051dd204b5019a1aa0bc0ae2aa8a05ab13e7a3f979fa357631dc7feb6833a"
+    },
+    {
+      "file": "Inter-Bold.ttf",
+      "bytes": 420428,
+      "sha256": "288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f"
+    },
+    {
+      "file": "Inter-BoldItalic.ttf",
+      "bytes": 425296,
+      "sha256": "948405a16cdc62701da5f4005ed068ca5f4d27061d98f7974ccfc37831d9581d"
+    },
+    {
+      "file": "Merriweather-Regular.ttf",
+      "bytes": 156096,
+      "sha256": "bc38fe756b3e259248183fc0b75ad81b02774f3ca68e5e544e925827b0186d40"
+    },
+    {
+      "file": "Merriweather-Italic.ttf",
+      "bytes": 149340,
+      "sha256": "fc80dbac0ca9da894ae1801df9abe58f6dcca179ec4f8f6f7ea80fd13a1d387d"
+    },
+    {
+      "file": "Merriweather-Bold.ttf",
+      "bytes": 149112,
+      "sha256": "55139769a87085bff777f68e3ecf92450c21a04c5ddd1e9e9528960ba4088c9f"
+    },
+    {
+      "file": "Merriweather-BoldItalic.ttf",
+      "bytes": 150560,
+      "sha256": "403b1bece3d70420e65c670315693e9bca255e9c95884d9cb2b334838e67b509"
+    },
+    {
+      "file": "Lora-Regular.ttf",
+      "bytes": 182152,
+      "sha256": "178a698904efd9f1e87b35f764d56cc2ee3654c0dc92ebd05f5ed7e208abdc84"
+    },
+    {
+      "file": "Lora-Italic.ttf",
+      "bytes": 188860,
+      "sha256": "195f109ee5e20a6df6789141ed582c8679ba0c84627a536017cf1bc7b8967661"
+    },
+    {
+      "file": "Lora-Bold.ttf",
+      "bytes": 201580,
+      "sha256": "6cc7ecf18af9e7e0e6d29bdc35dfd713b3e047fd6187ca2e7fcc8303ce8395b8"
+    },
+    {
+      "file": "Lora-BoldItalic.ttf",
+      "bytes": 188412,
+      "sha256": "4960511a741c96cf6de98a1c0d2abef228d63999540bacfe811e22a5f4e5831a"
+    },
+    {
+      "file": "JetBrainsMono-Regular.ttf",
+      "bytes": 273900,
+      "sha256": "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f"
+    },
+    {
+      "file": "JetBrainsMono-Italic.ttf",
+      "bytes": 276840,
+      "sha256": "9d0a1f7a708e6af183f1193b7e81d40da294f5c67682c085d8401c60aac8ded4"
+    },
+    {
+      "file": "JetBrainsMono-Bold.ttf",
+      "bytes": 277828,
+      "sha256": "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb"
+    },
+    {
+      "file": "JetBrainsMono-BoldItalic.ttf",
+      "bytes": 279832,
+      "sha256": "4039d5ce0ed225bf9c8b2c8c6436290ae2f356b7e90d70fa666227238324aa3b"
+    },
+    {
+      "file": "Montserrat-Regular.ttf",
+      "bytes": 263192,
+      "sha256": "81ebc3916b524007b756d91d9df13c7673ec401161f2cad161662d08dcf1cc72"
+    },
+    {
+      "file": "Montserrat-Italic.ttf",
+      "bytes": 266628,
+      "sha256": "4854167729baeda55f3169812cb10cfadad93614218c2cbe1274fb6123b3a916"
+    },
+    {
+      "file": "Montserrat-Bold.ttf",
+      "bytes": 261588,
+      "sha256": "c4c8cb572a5a2c43d78b3701f4b2349684e6ca4d1557e469af6065b1e099c26c"
+    },
+    {
+      "file": "Montserrat-BoldItalic.ttf",
+      "bytes": 266748,
+      "sha256": "91371db417bc137a0edb00a9b441c0d4913bbf3320dd038dea124eaf8a565c23"
+    },
+    {
+      "file": "Oswald-Regular.ttf",
+      "bytes": 93132,
+      "sha256": "43b55a174fb3f5a1e6218a5385f647d2eace04776ab58673f4a439381930006e"
+    },
+    {
+      "file": "Oswald-Bold.ttf",
+      "bytes": 94272,
+      "sha256": "0cde70ba3b3398ab0bc19be74c7517442ef711846d33f286d7932fef9784e2d8"
+    },
+    {
+      "file": "PlayfairDisplay-Regular.ttf",
+      "bytes": 210208,
+      "sha256": "844b4c3b02e307318abb61d8ebd55bfb8e19304515075fd8af06af099480191e"
+    },
+    {
+      "file": "PlayfairDisplay-Italic.ttf",
+      "bytes": 213028,
+      "sha256": "f658325ffab1a9f9ce0bdcd2cfc2f7d6ac144bf92a49580eb70913732825a3e2"
+    },
+    {
+      "file": "PlayfairDisplay-Bold.ttf",
+      "bytes": 213592,
+      "sha256": "37fcc00a7503976693088bed271e64ce34fca5119181da9acf5b74bd59da8c7e"
+    },
+    {
+      "file": "PlayfairDisplay-BoldItalic.ttf",
+      "bytes": 215008,
+      "sha256": "aa17c37411fc706e484f29591a86c5b15be51022cb7b33a3ce411274a7d9e9b5"
+    },
+    {
+      "file": "Caveat-Regular.ttf",
+      "bytes": 346708,
+      "sha256": "4d4ea7b2d867b45c7d254e85b7f781e2387da26ea5f3f2fd986a0aed78e94631"
+    },
+    {
+      "file": "Caveat-Bold.ttf",
+      "bytes": 350372,
+      "sha256": "05c79963ce2848221222cb75f0891f68ddac1430ca41fe42fa30e03a6c2790f6"
+    }
+  ]
+}

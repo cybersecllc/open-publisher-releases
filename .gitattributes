@@ -1,0 +1,13 @@
+# Normalize every text file to LF in the repository and in the working tree, so a Windows
+# checkout with core.autocrlf=true cannot turn `prettier --check` (endOfLine: lf) or byte-exact
+# golden fixtures red. See issue #53 (cross-platform guards).
+* text=auto eol=lf
+
+# Byte-exact artifacts: never normalize, diff or merge these.
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.opub binary
+*.ico binary

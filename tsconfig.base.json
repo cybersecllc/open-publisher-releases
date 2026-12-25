@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "@opub/core": ["./packages/core/src/index.ts"],
+      "@opub/layout": ["./packages/layout/src/index.ts"],
+      "@opub/pdf": ["./packages/pdf/src/index.ts"],
+      "@opub/pdf/raster": ["./packages/pdf/src/raster.ts"],
+      "@opub/pdf/raster-browser": ["./packages/pdf/src/rasterBrowser.ts"],
+      "@opub/templates": ["./packages/templates/src/index.ts"]
+    }
+  }
+}

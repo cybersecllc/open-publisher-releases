@@ -1,0 +1,19 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# Supply-chain hardening (semgrep pnpm rules; see docs/GUARDS.md #32).
+# A transitive dependency resolved from a git/tarball/URL source is not covered by the
+# lockfile's registry integrity, so it is refused outright.
+blockExoticSubdeps: true
+# A published version is installed only if it is at least this many minutes old. The
+# default adoption window is deliberately 1 day (1440), NOT semgrep's suggested 7 days
+# (10080): this project tracks upstream releases closely, and a 7-day floor rejects the
+# committed lockfile (rolldown 1.5.1 was 5 days old when the gate landed), which would make
+# every dependency bump wait a week or force a policy bypass. One day still catches the
+# same-day account-hijack release, which is the case the setting exists for.
+minimumReleaseAge: 1440 # nosemgrep: pnpm-minimum-release-age -- 1 day on purpose; the
+# registry rule hard-codes 7 days, which rejects this repo's committed lockfile.
+# Refuse an update that would lower a package's security posture (e.g. dropping a
+# signature/provenance requirement) even when the version number goes up.
+trustPolicy: no-downgrade

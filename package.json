@@ -1,0 +1,45 @@
+{
+  "name": "open-publisher",
+  "version": "0.3.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "pre-push": "node scripts/pre-push-check.mjs",
+    "test:e2e": "playwright test",
+    "fonts:fetch": "node scripts/fetch-fonts.mjs",
+    "fonts:verify": "node scripts/verify-fonts.mjs",
+    "build": "pnpm --filter @opub/web build",
+    "dev": "pnpm --filter @opub/web dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.17.0",
+    "fflate": "0.8.4",
+    "pdf-lib": "^1.17.1",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vite-tsconfig-paths": "6.1.1",
+    "vitest": "5.1.2",
+    "yaml": "^2.9.1"
+  }
+}

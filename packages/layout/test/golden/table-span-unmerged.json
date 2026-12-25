@@ -1,0 +1,262 @@
+{
+  "tableId": "tbl-1",
+  "pageIndex": 0,
+  "cells": [
+    {
+      "row": 0,
+      "column": 0,
+      "runs": [
+        {
+          "text": "Merged block",
+          "x": 40,
+          "widthPt": 65.102539,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 65.102539,
+      "baselineY": 118.637696
+    },
+    {
+      "row": 0,
+      "column": 1,
+      "runs": [
+        {
+          "text": "B1",
+          "x": 112,
+          "widthPt": 10.610352,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 10.610352,
+      "baselineY": 118.637696
+    },
+    {
+      "row": 0,
+      "column": 2,
+      "runs": [
+        {
+          "text": "side",
+          "x": 196,
+          "widthPt": 19.65332,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 19.65332,
+      "baselineY": 118.637696
+    },
+    {
+      "row": 1,
+      "column": 0,
+      "runs": [
+        {
+          "text": "C1",
+          "x": 40,
+          "widthPt": 11.37207,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 11.37207,
+      "baselineY": 153.637696
+    },
+    {
+      "row": 1,
+      "column": 1,
+      "runs": [
+        {
+          "text": "D1",
+          "x": 112,
+          "widthPt": 11.28418,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 11.28418,
+      "baselineY": 153.637696
+    },
+    {
+      "row": 1,
+      "column": 2,
+      "runs": [
+        {
+          "text": "side2",
+          "x": 196,
+          "widthPt": 25.751953,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 25.751953,
+      "baselineY": 153.637696
+    },
+    {
+      "row": 2,
+      "column": 0,
+      "runs": [
+        {
+          "text": "1",
+          "x": 40,
+          "widthPt": 4.067383,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 4.067383,
+      "baselineY": 198.637696
+    },
+    {
+      "row": 2,
+      "column": 2,
+      "runs": [
+        {
+          "text": "333",
+          "x": 196,
+          "widthPt": 18.530273,
+          "fontSizePt": 10,
+          "color": "#000000",
+          "resolvedFace": {
+            "family": "Inter",
+            "weight": 400,
+            "style": "normal",
+            "file": "Inter-Regular.ttf",
+            "postscriptName": "Inter-Regular",
+            "unitsPerEm": 2048
+          },
+          "style": {
+            "fontFamily": "Inter",
+            "fontSizePt": 10,
+            "fontWeight": 400,
+            "italic": false,
+            "underline": false,
+            "strikethrough": false,
+            "color": "#000000"
+          }
+        }
+      ],
+      "widthPt": 18.530273,
+      "baselineY": 198.637696
+    }
+  ]
+}

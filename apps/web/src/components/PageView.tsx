@@ -1,0 +1,510 @@
+import type { Document, Page } from "@opub/core";
+import type { LayoutResult } from "@opub/layout";
+import type { FontRegistry } from "@opub/templates";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+
+import { PageCanvas, type PageCanvasProps } from "../canvas/PageCanvas.js";
+import { panelLabelPlacements, type PanelLabelPlacement } from "./panelLabels.js";
+import { TextEditingOverlay } from "../editing/TextEditingOverlay.js";
+import { selectedTextFrameId, textEditSeedFor, TEXT_EDIT_KEYS } from "../editing/textEditEntry.js";
+import { buildCaretModel, caretFromPoint, registryAdvance } from "../editing/textEdit.js";
+import {
+  cellText,
+  clampCellOffset,
+  isDoublePress,
+  tableCellUnderPoint,
+  type TablePress,
+  type TablePoint,
+} from "../editing/tableEdit.js";
+import { SelectionOverlay } from "../selection/SelectionOverlay.js";
+import { SmartGuidesOverlay } from "../selection/SmartGuidesOverlay.js";
+import {
+  canvasObjectElementId,
+  cycleSelection,
+  type CanvasCycleDirection,
+} from "../selection/canvasKeyboard.js";
+import { findObjectById, frameTextEditSession, useDocumentStore } from "../state/documentStore.js";
+import { TextFlowOverlay } from "../selection/TextFlowOverlay.js";
+import { shouldRestoreCanvasFocus } from "../a11y/canvasFocus.js";
+
+/**
+ * The instruction `aria-describedby` names for the canvas object list (#40, A8). It is sr-only:
+ * the pane's own behaviour is unchanged, this only tells a screen-reader user which keys the run
+ * answers to, because a `listbox` role alone does not promise `Tab`.
+ */
+const CANVAS_OBJECT_HINT =
+  "Tab selects the next object on this page and Shift+Tab the previous one. " +
+  "Enter or F2 edits the selected text frame, Delete or Backspace deletes the selection.";
+
+/**
+ * One page on the pasteboard: the page box (in points, positioned by the stack) plus the #24 SVG
+ * renderer for it.
+ *
+ * Memoised on purpose: panning and zooming only change the parent's CSS transform, and `layout` and
+ * `registry` are identity-stable until the document or the font set actually changes, so these
+ * components must not re-render (and their SVG must not be rebuilt) while the user drags the
+ * canvas. Keys are page ids, so a 16-page document pans without touching the page layout.
+ *
+ * Positions are points relative to the page stack's origin: `leftPt` is non-zero for the right-hand
+ * page of a spread. `margins` carries resolved left/right values (see `pageSides`), so a verso's
+ * inside margin really is at the spine.
+ *
+ * Until the bundled fonts have loaded there is no registry and therefore no layout, so the page
+ * falls back to a white sheet with the dashed margin guide — the same empty page the shell drew
+ * before the canvas module landed.
+ */
+export interface PageViewProps {
+  document: Document;
+  page: Page;
+  index: number;
+  active: boolean;
+  widthPt: number;
+  heightPt: number;
+  /** Top edge of this page in document coordinates, in points. */
+  topPt: number;
+  /** Left edge of this page in document coordinates, in points (spreads only). */
+  leftPt: number;
+  margins: { top: number; bottom: number; left: number; right: number };
+  label: string;
+  /** The document's layout, or `null` while the fonts are still loading. */
+  layout: LayoutResult | null;
+  /** The registry that layout was measured with; `null` under the same condition. */
+  registry: FontRegistry | null;
+  /** Draw the layout grid over the page. */
+  showGrid: boolean;
+  /** Grid interval in points. */
+  gridPt: number;
+  /** Asset id → image URL; without it image frames paint nothing. */
+  assets?: Readonly<Record<string, string>> | undefined;
+  /** Image object in on-canvas crop mode (issue #50), or `null`. */
+  cropObjectId?: string | null;
+  onCropOffsets?: PageCanvasProps["onCropOffsets"];
+  onCropScale?: PageCanvasProps["onCropScale"];
+  onCropDone?: PageCanvasProps["onCropDone"];
+}
+
+function FallbackPage({
+  widthPt,
+  heightPt,
+  margins,
+  label,
+}: Pick<PageViewProps, "widthPt" | "heightPt" | "margins" | "label">) {
+  const marginWidth = Math.max(0, widthPt - margins.left - margins.right);
+  const marginHeight = Math.max(0, heightPt - margins.top - margins.bottom);
+
+  return (
+    <svg
+      role="img"
+      aria-label={label}
+      width={widthPt}
+      height={heightPt}
+      viewBox={`0 0 ${widthPt} ${heightPt}`}
+      style={{ display: "block", background: "#ffffff" }}
+    >
+      <rect x={0} y={0} width={widthPt} height={heightPt} fill="#ffffff" />
+      <rect
+        x={margins.left}
+        y={margins.top}
+        width={marginWidth}
+        height={marginHeight}
+        fill="none"
+        stroke="#c7d2fe"
+        strokeDasharray="6 6"
+      />
+    </svg>
+  );
+}
+
+function GridOverlay({ gridPt }: { gridPt: number }) {
+  return (
+    <div
+      data-testid="page-grid"
+      data-grid-pt={gridPt}
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        backgroundImage:
+          "repeating-linear-gradient(to right, rgba(99,102,241,0.22) 0 1px, transparent 1px 100%)," +
+          "repeating-linear-gradient(to bottom, rgba(99,102,241,0.22) 0 1px, transparent 1px 100%)",
+        backgroundSize: `${gridPt}px ${gridPt}px`,
+      }}
+    />
+  );
+}
+
+/**
+ * Non-printing panel labels for folded templates (#224), drawn above the page's top edge on the
+ * pasteboard — one name centred over each panel the page's fold guides cut.
+ *
+ * Pure chrome: `aria-hidden` (the page's own `aria-label` still names the page for screen readers),
+ * `pointerEvents: none` so a label never steals a press from the canvas, and no part of the DOM
+ * reaches the PDF or the raster export — those paint `LayoutResult`, which knows nothing about
+ * labels. The print stylesheet hides `[data-testid="panel-label"]` with the rest of the editor
+ * chrome, and `tests/panel-labels.test.ts` asserts the exported PDF carries none of the text.
+ */
+const PANEL_LABEL_HEIGHT_PX = 14;
+
+function PanelLabelChrome({ placements }: { placements: readonly PanelLabelPlacement[] }) {
+  if (placements.length === 0) return null;
+  return (
+    <>
+      {placements.map((placement, index) => (
+        <div
+          key={`${index}-${placement.label}`}
+          data-testid="panel-label"
+          data-panel-label={placement.label}
+          data-panel-index={index}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            left: placement.leftPt,
+            top: -(PANEL_LABEL_HEIGHT_PX + 5),
+            width: placement.widthPt,
+            height: PANEL_LABEL_HEIGHT_PX,
+            lineHeight: `${PANEL_LABEL_HEIGHT_PX}px`,
+            textAlign: "center",
+            fontSize: 9,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            whiteSpace: "nowrap",
+            color: "#94a3b8",
+            pointerEvents: "none",
+            userSelect: "none",
+          }}
+        >
+          {placement.label}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function PageViewImpl({
+  document,
+  page,
+  index,
+  active,
+  widthPt,
+  heightPt,
+  topPt,
+  leftPt,
+  margins,
+  label,
+  layout,
+  registry,
+  showGrid,
+  gridPt,
+  assets,
+  cropObjectId = null,
+  onCropOffsets,
+  onCropScale,
+  onCropDone,
+}: PageViewProps) {
+  // Only this page's editing session turns its glyphs off / mounts the overlay; other pages'
+  // selector returns null, so a burst of typing does not re-render the rest of the stack.
+  const editingFrameId = useDocumentStore((state) => {
+    const session = frameTextEditSession(state.textEdit);
+    return session !== null && session.pageIndex === index ? session.frameId : null;
+  });
+  // A table-cell session mounts the same overlay but hides no frame's glyphs; it hides the edited
+  // cell's own runs instead (`editingCell` below).
+  const cellEditing = useDocumentStore(
+    (state) => state.textEdit !== null && state.textEdit.pageIndex === index,
+  );
+  const cellSession = useDocumentStore((state) =>
+    state.textEdit !== null &&
+    state.textEdit.kind === "tableCell" &&
+    state.textEdit.pageIndex === index
+      ? state.textEdit
+      : null,
+  );
+  /**
+   * The cell whose painted text the canvas must skip while its draft is in the overlay (#168).
+   * Identity is the session's own object, so the memo only changes when the session does.
+   */
+  const editingCell = useMemo(
+    () =>
+      cellSession === null
+        ? null
+        : { objectId: cellSession.objectId, row: cellSession.row, column: cellSession.column },
+    [cellSession],
+  );
+  // The `Flow` view toggle (#194) rides the same view state as the grid: one selector per page,
+  // and the overlay takes it as a prop so `PageView` stays the only thing that reads view state.
+  const showFlow = useDocumentStore((state) => state.showFlow);
+  /**
+   * The object selection the canvas list marks and the `Tab` run steps from (#40, A8). Subscribed
+   * here, not read at key time, so the painted `aria-selected` state follows the store like the
+   * selection chrome does.
+   */
+  const selectedObjectIds = useDocumentStore((state) => state.selectedObjectIds);
+
+  /**
+   * Double-click on a text frame: the caret is placed by `caretFromPoint` over the *same*
+   * `LayoutResult` the canvas painted, so `run.x`, `line.baselineY` and `run.fontSizePt` are the
+   * only inputs — no CSS measurement and no DOM rect on text.
+   */
+  const beginTextEdit = useCallback(
+    (objectId: string, point: { readonly x: number; readonly y: number }) => {
+      if (layout === null || registry === null) return;
+      const frame = page.objects.find((object) => object.id === objectId && object.type === "text");
+      if (frame === undefined || frame.type !== "text") return;
+      const story = document.stories[frame.storyId];
+      if (story === undefined) return;
+      const frameLayout = layout.frames.find((candidate) => candidate.frameId === frame.id);
+      const advance = registryAdvance(registry);
+      const fallbackX = frame.x + (frame.paddingPt?.left ?? 0);
+      const model = buildCaretModel(story.paragraphs, frameLayout?.lines ?? [], advance, fallbackX);
+      const caret =
+        frameLayout === undefined
+          ? { paragraphIndex: 0, charOffset: 0 }
+          : caretFromPoint(model, story.paragraphs, point);
+      useDocumentStore.getState().beginTextEdit({
+        kind: "frame",
+        frameId: frame.id,
+        storyId: frame.storyId,
+        pageIndex: index,
+        caret,
+      });
+    },
+    [document.stories, index, layout, page.objects, registry],
+  );
+
+  const pageRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * Keyboard entry into text editing (#40, A8). `Enter` or `F2` on the focused page opens the
+   * selected text frame with the caret at the start of its story — the double-click's job, done
+   * from the keyboard. The pane is a real tab stop (`tabIndex={0}`), so this is reachable without
+   * a pointer, and the rule for *which* frame may be edited lives in `textEditEntry.ts`.
+   */
+  const onCanvasKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const store = useDocumentStore.getState();
+      // The object run (#40, A8). `Tab` and `Shift+Tab` walk the active page's visible objects in
+      // paint order — the same order a click travels, bottom to top — and `cycleSelection` answers
+      // `null` at either end, which returns here *without* `preventDefault` so the browser moves
+      // focus on and the pane never becomes a keyboard trap. This branch sits before the modifier
+      // guard below because `Shift+Tab` is the only shift chord the canvas owns; every other
+      // modified key is still left to the browser and to the app-level shortcuts.
+      if (event.key === "Tab" && active && store.textEdit === null) {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const direction: CanvasCycleDirection = event.shiftKey ? "previous" : "next";
+        const target = cycleSelection(page, store.selectedObjectIds, direction);
+        if (target === null) return;
+        event.preventDefault();
+        store.setSelection([target]);
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (!TEXT_EDIT_KEYS.includes(event.key)) return;
+      if (store.textEdit !== null) return;
+      const frameId = selectedTextFrameId(store.document, index, store.selectedObjectIds);
+      if (frameId === null) return;
+      const seed = textEditSeedFor(store.document, index, frameId);
+      if (seed === null) return;
+      event.preventDefault();
+      store.beginTextEdit({ kind: "frame", ...seed });
+    },
+    [active, index, page],
+  );
+
+  /**
+   * Double-click into a table cell (#168, slice 3). Capture phase, so the press is seen before the
+   * canvas's own hit-test: page-box coordinates become page points (1 pt = one CSS px at zoom 1),
+   * the cell is resolved by the pure `tableCellUnderPoint` rule — which bails when a text frame or
+   * any other object is painted on top — and the session carries the cell's address, never a DOM
+   * rect or a measured width. A single press is only recorded, so the existing click selection path
+   * is untouched.
+   */
+  const lastPress = useRef<TablePress | null>(null);
+  const onPointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || layout === null) return;
+      const box = pageRef.current?.getBoundingClientRect();
+      if (box === undefined || box.width <= 0 || widthPt <= 0) return;
+      const scale = box.width / widthPt;
+      if (!Number.isFinite(scale) || scale <= 0) return;
+      const point: TablePoint = {
+        x: (event.clientX - box.left) / scale,
+        y: (event.clientY - box.top) / scale,
+      };
+      const previous = lastPress.current;
+      lastPress.current = { timeMs: event.timeStamp, x: point.x, y: point.y };
+      const store = useDocumentStore.getState();
+      // An open session owns the pointer: a second double-click inside it must not restart it.
+      if (store.textEdit !== null) return;
+      if (!isDoublePress(previous, event.timeStamp, point)) return;
+      const hit = tableCellUnderPoint(page.objects, point);
+      if (hit === null) return;
+      const object = findObjectById(page.objects, hit.tableId);
+      if (object === undefined || object.type !== "table") return;
+      event.preventDefault();
+      store.beginTextEdit({
+        kind: "tableCell",
+        pageId: page.id,
+        objectId: object.id,
+        row: hit.row,
+        column: hit.column,
+        pageIndex: index,
+        caret: clampCellOffset(cellText(object, hit), 0),
+      });
+    },
+    [index, layout, page.id, page.objects, widthPt],
+  );
+
+  /**
+   * Focus after a commit (#40, A15). The overlay's field unmounts on commit, so focus would fall to
+   * `document.body` and the next Tab would restart at the skip link. When the editing field was the
+   * thing that lost focus, hand it back to the page pane instead. A click-away commit leaves the
+   * control that was clicked focused, which is what a pointer user expects.
+   */
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && !cellEditing) {
+      const active = globalThis.document.activeElement;
+      if (shouldRestoreCanvasFocus(active, pageRef.current, globalThis.document.body)) {
+        pageRef.current?.focus();
+      }
+    }
+    wasEditing.current = cellEditing;
+  }, [cellEditing]);
+
+  /**
+   * Object-list semantics for the pane (#40, A8).
+   *
+   * While a text-editing session is open on this page the pane steps back to `role="group"`: the
+   * overlay mounts a real `<textarea>` inside it, and a focusable text field inside a `listbox` is
+   * invalid markup — the field would have to be an option's child. No key of the object run is live
+   * then either (`onCanvasKeyDown` leaves Tab alone), so the two cannot disagree.
+   */
+  const objectListSemantics = !cellEditing;
+  // The element the listbox's `aria-activedescendant` names: the selected object painted *here*,
+  // so a selection on another page names nothing and the pane stays quiet.
+  const selectedOnPage = selectedObjectIds.find((id) =>
+    page.objects.some((object) => object.id === id),
+  );
+  const canvasHintId = `canvas-objects-hint-${page.id}`;
+  const objectSelection = useMemo(() => ({ selectedObjectIds }), [selectedObjectIds]);
+
+  /**
+   * Object selection (#40, A8): the page becomes a named group of `option` children, which is what
+   * the pane's `aria-activedescendant` has to name. Without `objectSelection` the page is one
+   * picture — the semantics every non-interactive caller (thumbnail, preview, export) still wants.
+   */
+  return (
+    <>
+      {/* The hint `aria-describedby` points at — sr-only, so the canvas gains no visible chrome. */}
+      <p id={canvasHintId} className="sr-only">
+        {CANVAS_OBJECT_HINT}
+      </p>
+      <div
+        data-testid="page"
+        data-page-index={index}
+        data-page-id={page.id}
+        data-active={active ? "true" : "false"}
+        ref={pageRef}
+        // Keyboard entry (#40, A8): the pane is a tab stop so Enter/F2 can open the selected text
+        // frame, and it regains focus after a commit so Tab does not restart at the skip link.
+        tabIndex={0}
+        // The object list: one `option` per painted object (named and selection-marked by
+        // `PageCanvas`), with `aria-activedescendant` following the selection. A listbox is
+        // multi-select because Shift+click and the Layers list both keep more than one object.
+        role={objectListSemantics ? "listbox" : "group"}
+        aria-label={label}
+        aria-multiselectable={objectListSemantics ? true : undefined}
+        aria-activedescendant={
+          objectListSemantics && active && selectedOnPage !== undefined
+            ? canvasObjectElementId(selectedOnPage)
+            : undefined
+        }
+        aria-describedby={objectListSemantics ? canvasHintId : undefined}
+        onKeyDown={onCanvasKeyDown}
+        onPointerDownCapture={onPointerDownCapture}
+        style={{
+          position: "absolute",
+          left: leftPt,
+          top: topPt,
+          width: widthPt,
+          height: heightPt,
+          background: "#ffffff",
+          boxShadow: "0 2px 16px rgba(0,0,0,0.45)",
+        }}
+      >
+        {layout !== null && registry !== null ? (
+          // The page box is the trim box: `pixelWidth`/`pixelHeight` are the page's own points, so one
+          // point of document is one CSS pixel here and the stack's transform owns the zoom. Bleed is
+          // left out of the viewBox for the same reason — it would offset the trim inside the box.
+          // `active` also opens the scratch area (#258): only the live page paints parked objects
+          // outside the trim. Thumbnails and previews keep the default clip, and export reads the
+          // document rather than this switch.
+          <PageCanvas
+            document={document}
+            layout={layout}
+            registry={registry}
+            pageIndex={index}
+            pixelWidth={widthPt}
+            pixelHeight={heightPt}
+            showBleed={false}
+            overflowVisible={active}
+            className="block"
+            aria-label={label}
+            assets={assets}
+            editingObjectId={editingFrameId}
+            editingCell={editingCell}
+            onTextDoubleClick={beginTextEdit}
+            cropObjectId={cropObjectId}
+            onCropOffsets={onCropOffsets}
+            onCropScale={onCropScale}
+            onCropDone={onCropDone}
+            objectSelection={objectSelection}
+          />
+        ) : (
+          <FallbackPage widthPt={widthPt} heightPt={heightPt} margins={margins} label={label} />
+        )}
+        {showGrid && <GridOverlay gridPt={gridPt} />}
+        {/* Fold/panel labels (#224): template metadata over the pasteboard, never in the document. */}
+        <PanelLabelChrome
+          placements={panelLabelPlacements(widthPt, page.guides, page.panelLabels)}
+        />
+        {/* Overflow `+` badge and text-flow chain arrows (issue #194) — editor chrome, never in a PDF. */}
+        {layout !== null && (
+          <TextFlowOverlay
+            document={document}
+            layout={layout}
+            pageIndex={index}
+            widthPt={widthPt}
+            heightPt={heightPt}
+            showChain={showFlow}
+          />
+        )}
+        {/* Selection chrome lives in the page's own point space, above the painted objects. */}
+        {active && <SelectionOverlay page={page} widthPt={widthPt} heightPt={heightPt} />}
+        {/* Smart guides sit above the selection frame so an alignment line is never hidden by it. */}
+        {active && <SmartGuidesOverlay widthPt={widthPt} heightPt={heightPt} />}
+        {/* The editing overlay owns the frame, the caret and the selection while a session is live. */}
+        {active && cellEditing && registry !== null && (
+          <TextEditingOverlay
+            document={document}
+            pageIndex={index}
+            widthPt={widthPt}
+            heightPt={heightPt}
+            registry={registry}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
+export const PageView = memo(PageViewImpl);

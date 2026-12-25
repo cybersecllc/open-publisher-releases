@@ -1,0 +1,285 @@
+# Accessibility audit — the editor as it is
+
+A static audit of the editor shell in `apps/web/src`, written to record what the shipped
+markup **does**, not what it should do. Every claim names the file, the line and the element or
+attribute it was checked against. Where the markup fails a checklist item, the item is listed under
+[Open items](#open-items) until a fix lands in the same change that updates its row. The shortcut
+side of keyboard access lives in [`SHORTCUTS.md`](./SHORTCUTS.md).
+
+**Method.** Every shell component rendered by `App` was read as source: `Toolbar`, `PagesRail`,
+`LayersPanel`, `Inspector`, `Pasteboard`, `PageView`, `PageCanvas`, `SelectionOverlay`, `Ruler`,
+`StatusBar`, `ExportDialog`, `ErrorDialog`, `MailMergePanel`, plus `index.html` and `styles.css`.
+Contrast ratios were computed with the WCAG 2.1 relative-luminance formula on the Tailwind v4 palette
+hexes, because every colour in the shell comes from those utility classes. The arithmetic and the
+claims that can be mechanised are guarded by the tests named in §7; no screen reader, browser zoom or
+automated rule engine was run — §8 records what that leaves unproven.
+
+## Result at a glance
+
+| Checklist item | Result |
+| --- | --- |
+| Language and page title | Pass — `lang="en"`, a document title |
+| Page heading | Pass — one `<h1>` in the toolbar |
+| Named landmarks | Pass — the Pages and Inspector asides are labelled; the mail-merge aside is a named dialog |
+| Skip link | Pass — first tab stop, jumps to the focusable `<main>` |
+| Toolbar, Pages rail, Layers, Inspector keyboard reachability | Pass — all native buttons/selects with names |
+| Page reorder by keyboard | Pass — per-row move buttons and `ArrowUp`/`ArrowDown`, both on the page-reorder command |
+| Canvas gestures, rulers and guides by keyboard | Partial — objects are selectable and movable from the keyboard (canvas `listbox` + `Tab`/`Shift+Tab` run, A8 closed), a focused ruler creates guides and a focused guide handle nudges and deletes them (A9 closed); the marquee and the resize/rotate handles stay pointer-only (A8, handles half) |
+| Text editing: type, caret, selection, commit | Pass — transparent `<textarea aria-label="Edit text">` over the frame, painted caret/selection hidden from AT |
+| Focus after a text edit is committed | Pass — the pane regains focus after a commit, so `Tab` continues from the canvas (A15) |
+| Selection state on the Layers list | Pass — `aria-pressed` on each row's select button |
+| Visible focus indicator | Pass — authored `:focus-visible` ring |
+| Dialog focus move / trap / restore | Pass — one shared hook moves focus to the dialog's marked control, wraps `Tab`/`Shift+Tab`, and returns focus to the trigger |
+| ARIA on canvas and panels | Mixed — decorative overlays correct, page is one `role="img"` node |
+| Live regions | Pass — errors are `role="alert"`; export progress, export completion and the font readout are `role="status"` |
+| UI text contrast (4.5:1 for 10–12 px text) | Pass — every text pair is measured in §6; the only sub-4.5:1 pairs are disabled controls, ledger E1 |
+| Automated contrast + focus-ring checks | Pass — `tests/a11y-contrast.test.ts` recomputes every §6 row and enforces the exception ledger; `tests/a11y-shell.test.ts` measures the focus ring at the 3:1 floor |
+
+## 1. Document shell
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Language declared | Pass | `<html lang="en">` — `apps/web/index.html:2` |
+| Document title | Pass | `<title>Open Publisher</title>` — `apps/web/index.html:7` |
+| One top-level heading | Pass | `<h1 class="font-semibold">Open Publisher</h1>` is the product name in `Toolbar.tsx:324`; sections below it start at `<h2>` (`LayersPanel.tsx:83`, `PagesRail.tsx:176`, `Inspector.tsx:291` and `:344`, `ExportDialog.tsx:193`, `MailMergePanel.tsx:186`) |
+| Landmarks present | Pass | `<header>` `Toolbar.tsx:134`, `<main id="opub-main">` `App.tsx:38`, `<footer>` `StatusBar.tsx:51`, and three `<aside>`s: `PagesRail.tsx:165`, `Inspector.tsx:422`, `MailMergePanel.tsx:185` |
+| Landmarks named | Pass | `aria-label="Pages"` (`PagesRail.tsx:167`) and `aria-label="Inspector"` (`Inspector.tsx:426`); the mail-merge aside is `role="dialog"` named by `aria-labelledby="mail-merge-title"` (`MailMergePanel.tsx:189`) |
+| Skip link | Pass | `App.tsx:23-30` is the shell's first child: `<a href="#opub-main" data-testid="skip-link">Skip to canvas</a>`, visible on focus, targeting `<main id="opub-main" tabIndex={-1}>` (`:38`) |
+
+## 2. Keyboard reachability
+
+The question for each control is two-part: can it be reached with Tab, and can it be operated without a
+pointer?
+
+| Surface | Reachable | Operable | Evidence |
+| --- | --- | --- | --- |
+| Toolbar (file menu, units, view toggles, export) | Yes | Yes | Native `<button>`/`<select>`. File menu button: `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:57-61`); menu `role="menu"` with `role="menuitem"` buttons (`:68-92`); view toggles expose `aria-pressed` (`:261`, `:279`, `:293`); every icon-only control carries `aria-label` (`:189`, `:198`, `:207`, `:215`) |
+| Status bar (zoom cluster, theme toggle) | Yes | Yes | The compact zoom cluster moved here in #204: `role="group"` + `aria-label="Zoom"` with native `<button>`/`<select>` children (`StatusBar.tsx:62-134`), so `Tab` reaches every control and `Enter`/`Space` operates it; the theme toggle is a native `<button>` naming the theme it is in (`:157-168`) |
+| Insert menu (Text frame, Image, Rectangle, Ellipse, Line, Arrow, Polygon, Star, Table) | Yes | Yes | A native `<button>` opening `role="menu"` with `role="menuitem"` buttons (`Toolbar.tsx:191-215`, items from `INSERT_ITEMS` at `:137-150`), so `Tab` reaches the trigger and `Enter`/`Space` operates each item. The menu has no arrow-key roving focus, like the file menu (A14) |
+| Pages rail: select, add, duplicate, delete | Yes | Yes | Native buttons: thumbnails `PagesRail.tsx:224` with `aria-current="page"` (`:228`) and `aria-label="Page N"` (`:229`); add/duplicate/delete `aria-label` (`:182`, `:192`, `:202`) inside `role="group" aria-label="Page actions"` (`:179`) |
+| Pages rail: reorder a page | Yes | Yes | Each row carries native "Move page N up" / "Move page N down" buttons (`PagesRail.tsx:271-290`, `aria-label` at `:273`/`:284`, disabled at the ends `:275`/`:286`) and a focused row handles `ArrowUp`/`ArrowDown` (`:156-163`, wired at `:241`). Every path calls `movePage` → `reorderPage` (`:147-150`), one `ReorderPage` command per move; the pointer drag remains (`:97-134`) |
+| Layers list: select an object | Yes | Yes | Each row is an `<li>` with a native select `<button>` (`LayersPanel.tsx:219-237`), so Enter/Space selects; the button carries `aria-pressed={selected}` (`:222`), so a screen reader hears whether the object is in the selection |
+| Layers list: toggle visibility | Yes | Yes | Native `<button>` (`LayersPanel.tsx:176-195`) named `<object>: visible` / `<object>: hidden` with `aria-pressed={object.visible}` (`:178-179`) — label and pressed state name the same thing |
+| Inspector: image fit/scale/crop/replace | Yes | Yes | `<select>` `Inspector.tsx:128-140`, number `<input>`s `:147-161`, `:168-199`, crop toggle `<button>` with `aria-pressed` (`:201-221`), replace `<button>` (`:229-237`) driving a `display:none` `<input type="file">` (`:238-248`) |
+| Inspector: geometry and document values | n/a | n/a | Read-only `<dl>`/`<dt>`/`<dd>` text (`Inspector.tsx:17-26`, `:305-331`, `:347-370`) — there is no editable field to reach |
+| Canvas: select, move, delete | Yes | Yes | The page pane is a `role="listbox"` (`PageView.tsx`, `aria-multiselectable`, `aria-activedescendant` naming the selected object, `aria-describedby` → an sr-only hint), and `Tab`/`Shift+Tab` step the selection through the page's visible objects in paint order (`selection/canvasKeyboard.ts:52-73`, wired in `PageView.tsx`'s `onCanvasKeyDown`; `null` at either end returns without `preventDefault` so the pane is not a trap). `Enter`/`F2` opens the selected text frame's editor and `Delete`/`Backspace` deletes the selection, both through the existing commands. A8 closed — see `tests/a11y-canvas-keyboard.test.ts` |
+| Canvas: marquee, resize, rotate | No | No | The handles are `<rect>`s inside an `aria-hidden="true"` SVG (`SelectionOverlay.tsx:66-73`), with `data-selection-handle` but no `tabindex`/`role` (`:105-123`); the rotate handle is a `<circle>` (`:135-145`). They are absent from the accessibility tree by construction, and resize/rotate stay pointer-only by design — **open (A8, handles half)** |
+| Rulers and guides | Yes | Yes | `apps/web/src/components/Ruler.tsx` is a `Tab` stop (`role="group"` with an `aria-label` naming its page-centre drop) and creates a guide at the page centre on `Enter`/`Space`, focusing the new handle; each guide handle in `apps/web/src/components/Pasteboard.tsx` is a focusable `role="separator"` with `aria-orientation`, `aria-valuemin`/`max`/`now` in the document's unit, a `guideLabel` name and an `onKeyDown` that runs `apps/web/src/selection/guideKeyboard.ts` — `Arrow` moves 1 pt (`Shift+Arrow` 10 pt, clamped to the page), `Delete`/`Backspace` removes, and the press is consumed so the window-level nudge listener leaves the selected object alone. Pass (A9 closed), guarded by `tests/unit/a11y-guide-keyboard.test.ts` |
+| Dialogs (open/cancel) | Yes | Yes | `Escape` closes the export dialog (`ExportDialog.tsx:181-190`), the alert dialogs (`ErrorDialog.tsx:29-38`) and the mail-merge panel (`MailMergePanel.tsx:127-134`). Focus *management* — move in, trap, restore — is the `useModalFocus` contract in §3 (A10) |
+
+Text editing exists now (#28/#75): `TextEditingOverlay` places a transparent
+`<textarea aria-label="Edit text">` exactly over the frame (`TextEditingOverlay.tsx:353-368`), so the
+browser supplies typing, IME, `Mod+A`/`C`/`X`/`V` and the caret's screen-reader semantics, while the
+painted caret and selection live in an `aria-hidden="true"` SVG (`:299-300`) — correct, they are
+visual duplicates of the field's own state. `Escape` commits (`:370-375`). One gap remains, and it is a
+pointer/keyboard issue rather than a text-entry one: the overlay is only reachable by double-clicking
+the frame (A8). Committing no longer drops focus — it returns to the page pane through the pure rule
+in `apps/web/src/a11y/canvasFocus.ts`, applied by the post-commit effect in
+`apps/web/src/components/PageView.tsx` (A15 closed). `apps/web/src/editing/shortcuts.ts:114` is the
+rule that yields the text-editing keys to the field.
+
+## 3. Focus
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Visible focus indicator is authored | Pass | `:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px }` — `apps/web/src/styles.css:16-19`. It is the only authored focus style; indigo-400 measures 5.08:1 against the `neutral-800` panels and 6.01:1 against the `neutral-900` shell (`tests/a11y-shell.test.ts` recomputes both). The Light theme swaps the ring for indigo-700, which clears 3:1 on its white/`#f5f5f5` surfaces (`styles.css`, §6) |
+| Focus moves into a modal dialog | Pass | Every modal uses `apps/web/src/a11y/dialogFocus.ts:78-111`: it records the element that opened the dialog (`:82`), then focuses the dialog's `[data-autofocus]` control or its first tabbable descendant (`:84-86`). `ExportDialog` marks its preset selector (`ExportDialog.tsx:433`, wired `:114`); `ErrorDialog`/`RestorePrompt`/`UnsavedChangesPrompt` share one `Modal` that calls `useModalFocus(true, containerRef)` (`ErrorDialog.tsx:37`) and mark OK (`:100`), "Yes, restore" (`:160`) and Save (`:231`) respectively |
+| Focus is trapped in a modal dialog | Pass | The same hook listens for `Tab` in the capture phase and wraps at both ends through `nextFocusIndex`, so `Tab`/`Shift+Tab` never leave the dialog (`dialogFocus.ts:88-101`, listener at `:101`). That is the trap `aria-modal="true"` promises (`ExportDialog.tsx:409`, `ErrorDialog.tsx:59`) |
+| Focus is restored on close | Pass | The hook's cleanup remembers the trigger captured at `dialogFocus.ts:82` and refocuses it one task after the dialog leaves the document (`.isConnected` guard, `:102-110`); it covers closing by Escape (`ExportDialog.tsx:181-190`), by a button or the backdrop (`:403`), and all three alert dialogs, whose single `Modal` (`ErrorDialog.tsx:37`) owns the hook |
+| Tab order follows the visual order | Pass | The skip link (`App.tsx:23-30`) is the first stop, then the toolbar; DOM order is toolbar → I/O layer → pages rail → canvas → inspector → status bar (`App.tsx:23-53`). The page pane is a tab stop, and inside it `Tab`/`Shift+Tab` now step through the page's visible objects before focus leaves to the inspector (A8) |
+| Non-modal panel keeps the page reachable | Pass (deliberate) | `MailMergePanel` declares `role="dialog" aria-modal="false"` (`MailMergePanel.tsx:288-291`) and closes on `Escape` (`:127-134`) — non-modal by design, not a trap failure |
+
+## 4. ARIA attributes actually rendered
+
+| Element | Attributes | Assessment |
+| --- | --- | --- |
+| Page surface, SVG | `role="img"`, `aria-label` (`PageCanvas.tsx:456-465`; fallback sheet `PageView.tsx:66-73`) | Correct as an image where the canvas is not interactive (thumbnail, preview, export). The interactive pane passes `objectSelection` and the SVG becomes `role="group"` of one labelled `option` per object, named by the pane's `aria-activedescendant` (A8). The `<text>` runs themselves stay presentational — document text is still not exposed to AT — open (A13) |
+| Grid overlay | `aria-hidden="true"` (`PageView.tsx:89-105`, rendered at `:168`) | Pass — decorative |
+| Selection chrome | `aria-hidden="true"` on the overlay SVG (`SelectionOverlay.tsx:66-73`) | Consistent with the handles being pointer-only (§2); the hiding is correct, the missing keyboard path is the defect |
+| Smart guides | `aria-hidden="true"` (`SmartGuidesOverlay.tsx:50`) | Pass — decorative |
+| Marquee, guide draft | No role, `pointerEvents: "none"` (`Pasteboard.tsx:709-742`) | Pass — transient drag chrome, not announced |
+| Guide lines | `tabIndex={0}`, `role="separator"`, `aria-orientation`, `aria-valuemin`/`aria-valuemax`/`aria-valuenow` (document unit), `aria-valuetext`, `aria-label` from `guideLabel` (`Pasteboard.tsx`, guide render) | Pass — a focused separator is a value-bearing widget, so its orientation and position are announced and `Arrow`/`Delete` operate it (A9) |
+| Layers list | `<ul data-testid="layers-list" aria-label="Layers">` with `<li>` rows carrying `data-selected` (`LayersPanel.tsx:154`, `:166`) | Selection is exposed as `aria-pressed={selected}` on each row's select button (`:221-222`), so the pressed state is the multi-select membership Shift-click toggles; `data-selected` stays as the DOM hook the browser tests read |
+| Layer visibility toggle | `aria-label="<object>: visible"` / `"<object>: hidden"`, `aria-pressed={object.visible}` (`LayersPanel.tsx:178-179`) | Pass — the label names the state and `aria-pressed` repeats it, so the two cannot disagree. The action lives in `title` (`:181-187`), which is a hint, not the accessible name |
+| Layers headings | `<h2>` inside `<section>` (`LayersPanel.tsx:82-85`) | No `aria-labelledby` on the `<section>`, so it is not a named region; the heading text still appears in heading navigation |
+| Pages rail | `role="group" aria-label="Page actions"` (`PagesRail.tsx:179`); `aria-current="page"` (`:228`); `aria-label="Page N"` (`:229`) | Pass |
+| File menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:60-61`); `role="menu"`, `role="menuitem"` (`:68-92`) | Roles are present but the menu has no arrow-key navigation and does not move focus to the first item on open, which `aria-haspopup="menu"` implies — open (A14) |
+| View/zoom groups | `role="group"` + `aria-label` (`Toolbar.tsx:148`, `:252-256`; zoom cluster `StatusBar.tsx:62-67`) | Pass |
+| Toggles | `aria-pressed` on Spreads/Grid/Snap (`Toolbar.tsx:261`, `:279`, `:293`) and crop (`Inspector.tsx:204`) | Pass — state and label agree here |
+| Inspector fields | Implicit `<label>` around the control **and** an `aria-label` on it (`Inspector.tsx:126-141`, `:166-181`) | Redundant but consistent; the accessible name is stable either way |
+| Dialogs | `role="dialog"`/`role="alertdialog"`, `aria-modal`, `aria-labelledby` (`ExportDialog.tsx:405-410`, `ErrorDialog.tsx:55-60`, `MailMergePanel.tsx:289-291`) | Roles and names are correct, and `aria-modal="true"` is now enforced rather than declared: the export dialog and all three alert dialogs share `useModalFocus` (§3), which traps `Tab` and restores focus |
+| Alert text | `role="alert"` (`ExportDialog.tsx:349-351`, `MailMergePanel.tsx:260-268`) | Pass |
+| Progress and status text | `role="status"` (`ExportDialog.tsx:336-338`, `:342-346`; `StatusBar.tsx:147-151`) | Pass — polite by construction, and each region carries a `data-testid` so a browser test can point at it |
+| Eye icon, page thumb, ruler corner | `aria-hidden="true"` (`LayersPanel.tsx:39`, `:48`; `PagesRail.tsx:243-260`; `App.tsx:32-35`) | Pass — decorative, with a labelled control beside them |
+| Text edit overlay | `aria-hidden="true"` on the paint SVG (`TextEditingOverlay.tsx:299-300`); `<textarea aria-label="Edit text">` with transparent text and caret colours (`:353-366`) | Pass — exactly one named `textbox` is the accessible surface; the painted caret and selection duplicate its own state and are hidden. No `aria-multiline` is needed: a `<textarea>` already maps to a multi-line textbox |
+
+## 5. Live regions
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Errors are announced | Pass | `role="alert"` on the export error (`ExportDialog.tsx:349-351`) and the merge error (`MailMergePanel.tsx:260-268`) |
+| Progress and completion are announced | Pass | `role="status"` on the export progress line (`ExportDialog.tsx:336-338`), the completion line (`:342-346`) and the status bar's font state (`StatusBar.tsx:147-151`). The master-page and page-number warnings already carried the same role (`MasterPagesPanel.tsx:175`, `PageNumbersSection.tsx:82`), so the audit's earlier claim that no `role="status"` existed anywhere in `apps/web/src` was wrong; it is corrected here rather than left standing |
+| No region interrupts the user | Pass | No `aria-live` attribute and no assertive region in `apps/web/src`: `role="status"` implies polite, `role="alert"` is used only for failures (`tests/a11y-live-regions.test.ts`) |
+| Page and zoom readouts | Not announced (deliberate) | `StatusBar.tsx:55-83` changes on every zoom step, so a live region there would flood. Both values are already reachable as focusable controls (the status bar's zoom cluster, `StatusBar.tsx:62-134`), which is where the state is read on demand |
+
+## 6. Colour contrast of the UI text tokens
+
+Method: WCAG 2.1 relative-luminance ratio on the Tailwind v4 palette values, against the surface each
+token is actually painted on. Shell text is `text-xs`/`text-[11px]`/`text-[10px]` (12/11/10 px), all
+below the large-text threshold, so the applicable minimum is **4.5:1**, not 3:1. Every row below is
+recomputed by `tests/a11y-contrast.test.ts`, which fails if a stated ratio drifts from the arithmetic
+or if a row's verdict disagrees with the 4.5:1 floor.
+
+Both workspace themes are measured. Each theme maps the Tailwind `neutral` scale onto the semantic
+surface/border/text tokens in `apps/web/src/styles.css` (issue #205); the dark rows below are the
+default palette, the light rows are the mirrored scale the Light toggle applies. Document paper is
+theme-independent (`#ffffff` inline in `PageView.tsx`), so it is not listed as a pair.
+
+This table is the **curated summary** of the pairs the shell paints, not the whole set. The set is
+derived from the source by `tests/unit/a11y-contrast-scan.test.ts`, which reads every `text-*`/
+`bg-*` pair out of the JSX and holds each to 4.5:1 (3:1 for large text) with
+`tests/unit/a11y-contrast-scan.ledger.json` as its exception ledger. That scan is what found the
+light-theme hue defect the table had missed: the Light theme mirrored only the `neutral` scale, so
+every hue ink (`amber-300`, `sky-200`, `red-200`, `indigo-200`, `emerald-200`, …) stayed light-on-light
+at 1.02-3.8:1. The fix mirrors both ends of each hue in `[data-theme="light"]` — ink 100-400 → 700-950,
+wash 900/950 → 100/50 — using literal `oklch()` values, because a custom property that references
+another custom property on the same element resolves against the *remapped* value.
+
+| Foreground | Background | Ratio | Verdict | Where it is used |
+| --- | --- | --- | --- | --- |
+| `neutral-100` `#f5f5f5` | `neutral-900` `#171717` | 16.44:1 | Pass | Shell text — `App.tsx:21` |
+| `neutral-200` `#e5e5e5` | `neutral-800` `#262626` | 12.01:1 | Pass | Inspector values — `InspectorRow.tsx:18`; toolbar text — `Toolbar.tsx:136` |
+| `neutral-300` `#d4d4d4` | `neutral-800` `#262626` | 10.21:1 | Pass | Document title, layer labels — `Toolbar.tsx:141`, `LayersPanel.tsx:102` |
+| `indigo-200` `#c7d2fe` | `neutral-800` `#262626` | 10.15:1 | Pass | Active view toggles — `Toolbar.tsx:270`, `:284`, `:298` |
+| `neutral-400` `#a3a3a3` | `neutral-800` `#262626` | 6.00:1 | Pass | **Muted token** — panel headings, definition labels, empty states, hints (`InspectorRow.tsx:18`, `LayersPanel.tsx:150`, `StatusBar.tsx:55`) |
+| `neutral-400` `#a3a3a3` | `neutral-900` `#171717` | 7.11:1 | Pass | The same muted text over the shell background — `Toolbar.tsx:345` |
+| `red-400` `#f87171` | `neutral-800` `#262626` | 5.47:1 | Pass | Error text — `Inspector.tsx:250` |
+| `white` `#ffffff` | `sky-700` `#0369a1` | 5.93:1 | Pass | QR-code and preflight confirm — `QrCodeDialog.tsx`, `PreflightPanel.tsx` |
+| `white` `#ffffff` | `sky-800` `#075985` | 7.56:1 | Pass | Their hovers — `QrCodeDialog.tsx`, `PreflightPanel.tsx` |
+| `white` `#ffffff` | `brand-600` `#4f46e5` | 6.29:1 | Pass | **Brand accent** primary CTAs — export submit (`ExportDialog.tsx`), template create/save (`TemplatePicker.tsx`), toolbar Export (`Toolbar.tsx`); the literal `indigo-600` skip link (`App.tsx:73`) and crash-screen backup (`AppErrorBoundary.tsx`) |
+| `white` `#ffffff` | `brand-700` `#4338ca` | 7.90:1 | Pass | The same CTAs' hover fill |
+| `sky-200` `#bae6fd` | `sky-950` `#082f49` | 10.46:1 | Pass | Merge token chip — `MailMergePanel.tsx:289` |
+| `neutral-600` `#525252` | `neutral-800` `#262626` | 1.94:1 | Exempt (E1) | Disabled controls only — `disabled:` variants on the merge panel, the template picker and the file menu |
+| `neutral-500` `#737373` | `neutral-800` `#262626` | 3.19:1 | Exempt (E1) | Disabled controls only — `disabled:text-neutral-500` on the merge panel, template picker and file menu |
+| `indigo-400` `#818cf8` | `neutral-800` `#262626` | 5.07:1 | Exempt (E2) | The authored `:focus-visible` ring, measured against the 3:1 non-text floor — `styles.css:16-19` |
+| `indigo-400` `#818cf8` | `neutral-900` `#171717` | 6.01:1 | Exempt (E2) | The same ring over the shell background — `styles.css:16-19` |
+| `neutral-100` `#171717` | `neutral-100` `#f5f5f5` | 16.44:1 | Pass | **Light theme** shell text on the light shell — `styles.css` |
+| `neutral-200` `#262626` | `white` `#ffffff` | 15.13:1 | Pass | **Light theme** panel text on the white panels — `styles.css` |
+| `neutral-300` `#404040` | `white` `#ffffff` | 10.37:1 | Pass | **Light theme** document title and layer labels — `styles.css` |
+| `neutral-400` `#525252` | `white` `#ffffff` | 7.81:1 | Pass | **Light theme** muted token on panels — `styles.css` |
+| `neutral-400` `#525252` | `neutral-100` `#f5f5f5` | 7.17:1 | Pass | **Light theme** muted text over the shell — `styles.css` |
+| `neutral-500` `#737373` | `white` `#ffffff` | 4.74:1 | Pass | **Light theme** disabled controls — `styles.css` |
+| `indigo-700` `#4338ca` | `neutral-100` `#f5f5f5` | 7.25:1 | Exempt (E2) | **Light theme** focus ring on the shell — `styles.css` |
+| `indigo-700` `#4338ca` | `white` `#ffffff` | 7.90:1 | Exempt (E2) | **Light theme** focus ring on panels — `styles.css` |
+
+The rows that are not 4.5:1 text are not failures: they are held to a different rule, and the two
+`Exempt` verdicts name the ledger entries that record which rule.
+
+## Exception ledger
+
+Every pair measured against a threshold other than 4.5:1 is listed here with the rule that governs
+it. Nothing is exempt "because it is hard to fix": a pair that fails 4.5:1 and has no entry here is a
+red test, not an exception.
+
+| id | Pair | Measured | Why this is not 4.5:1 | Rule |
+| --- | --- | --- | --- | --- |
+| E1 | `neutral-600`/`neutral-500` on `neutral-800` | 1.94:1 / 3.19:1 | Painted only on **disabled** controls (`disabled:text-neutral-500`, `disabled` menu items, the Scale label when fit ≠ cover) | WCAG 2.1 SC 1.4.3 exempts inactive user-interface components from the text contrast minimum; the state is announced by `disabled`, not by colour alone |
+| E2 | Focus ring: `indigo-400` on `neutral-800`/`neutral-900` (dark), `indigo-700` on `neutral-100`/`white` (light) | 5.07:1 / 6.01:1 dark; 7.25:1 / 7.90:1 light | A **non-text** indicator, not text | WCAG 2.1 SC 1.4.11 requires 3:1 for focus indicators; every surface clears it, and `tests/a11y-shell.test.ts` asserts the floor |
+
+Both entries are still measured: the numbers are recomputed on every run, so an E1 pair that drifts
+further down, or a ring that drops under 3:1, fails the suite rather than silently ageing.
+
+
+## 7. Automated checks
+
+Each mechanisable claim above has a test that fails when the claim stops being true. A test can
+assert the markup and the arithmetic; it cannot assert that the markup is usable, which is what §8
+records as out of scope.
+
+| Claim | Test | What it asserts |
+| --- | --- | --- |
+| One `<h1>`, named landmarks, skip link first, authored focus ring (A1–A4) | `tests/a11y-shell.test.ts` | heading hierarchy, an `aria-label` on both asides, the skip link before the toolbar, a ring ≥ 2 px on both shell surfaces |
+| Layers selection membership and state-named toggles (A6, A7) | `tests/a11y-layers.test.ts` | each row's `aria-pressed`, and the visibility/lock labels naming the state they are in |
+| Page reorder by keyboard (A5) | `tests/a11y-page-reorder.test.ts` | the per-row move buttons and their position-bearing names, the edge disabling, `ArrowUp`/`ArrowDown` on a focused row, and that every path reaches `reorderPage` |
+| Canvas object run by keyboard (A8) | `tests/a11y-canvas-keyboard.test.ts` | `cycleSelection`'s paint order, hidden objects skipped, `null` at both ends, the multi-selection anchor; the `MoveObjects`/`DeleteObjects` commands the keys run, each asserted on the document JSON and undone; and the source contract on `PageView.tsx`/`PageCanvas.tsx` (listbox role, `aria-activedescendant`, `objectSelection`, no second `DocumentStore`). No DOM key event is driven — the repo has no jsdom — which the test's header states |
+| Modal dialog focus move, trap and restore (A10) | `tests/a11y-dialog-focus.test.ts` | the `Tab`/`Shift+Tab` wrap arithmetic and the tabbable selector, that every shell modal renders `useModalFocus` with `aria-modal="true"`, which control each alert dialog marks `data-autofocus`, the trigger-capture-then-deferred-restore order in the hook, and that `docs/ACCESSIBILITY.md` records A10 as fixed rather than open |
+| Live regions (A11) | `tests/a11y-live-regions.test.ts` | `role="alert"` on failures, `role="status"` on progress and the font readout, no `aria-live` anywhere |
+| Every §6 ratio and the exception ledger (A12) | `tests/a11y-contrast.test.ts` | recomputes each row from its two hexes, holds `Pass` rows to 4.5:1, requires every `Exempt` row to name a ledger entry, and fails on any `Fail` |
+| Every pair the shell actually paints, in both themes | `tests/unit/a11y-contrast-scan.test.ts` | derives fg/bg pairs from the JSX and the palette (no hand-kept table), holds them to 4.5:1 / 3:1 large, and requires each sub-floor pair to name an entry in `tests/unit/a11y-contrast-scan.ledger.json` with a ratio, reason, WCAG criterion and issue; a ledger entry whose pair is fixed or gone fails too |
+| Guide keyboard rule (A9) | `tests/unit/a11y-guide-keyboard.test.ts` | the axis each arrow moves, the 1 pt / 10 pt steps, no intent for `Ctrl`/`Meta`/`Alt` or a cross-axis arrow, `Delete`/`Backspace` removal, the clamp at both page edges, and that `guideCreatePosition` is the page centre |
+| Docs links resolve and the README's commands exist | `tests/docs.test.ts` | every relative link in `README.md` and `docs/`, and every `pnpm` script named in any code span |
+
+The contrast test reads the table above instead of a second copy of the palette, so a colour change
+and its row have to move in the same change; the ledger is parsed the same way, so an exception
+cannot be invented in prose.
+
+## 8. Not checked
+
+These are outside what a static source audit can establish; recording them keeps the rest honest:
+
+- Real assistive-technology order and naming (NVDA / VoiceOver / TalkBack) — not run.
+- Browser zoom to 200 % and 400 %, and reflow at narrow widths — not run.
+- An automated rule engine (axe, Lighthouse) — not run, so no claim is made about rules this page
+  does not name.
+- Contrast of the **document** content painted on the page (`PageCanvas`), which is user content with
+  its own colours, not UI chrome.
+- Keyboard behaviour of the desktop (Tauri) shell wrapper, which is outside `apps/web`.
+
+## Fixes landed
+
+These were fixed in the shell after the audit, and their rows above changed in the same change.
+
+| id | Fix | Evidence |
+| --- | --- | --- |
+| A1 | The product name is now the shell's `<h1>` | `Toolbar.tsx:324` |
+| A2 | Pages and Inspector asides carry names; the mail-merge dialog keeps its `aria-labelledby` name | `PagesRail.tsx:167`, `Inspector.tsx:426`, `MailMergePanel.tsx:189` |
+| A3 | A skip link is the first tab stop and targets the focusable `<main>` | `App.tsx:23-30`, `:38` |
+| A4 | One authored `:focus-visible` ring covers every control | `styles.css:16-19` |
+| A5 | Page reorder is keyboard-operable: each row has named move-up/move-down buttons and handles `ArrowUp`/`ArrowDown`, both dispatching the existing `ReorderPage` command (one undo step per move) | `PagesRail.tsx:147-150`, `:156-163`, `:241`, `:267-290` |
+| A10 | Every shell modal moves focus to the control it wants, traps `Tab`/`Shift+Tab` inside, and returns focus to the element that opened it: one `useModalFocus` hook serves the export dialog, the template picker and the shared alert-dialog `Modal`, and each modal marks its intended first stop with `data-autofocus` | `apps/web/src/a11y/dialogFocus.ts:78-111`; `apps/web/src/components/ExportDialog.tsx:114`, `:433`; `apps/web/src/components/ErrorDialog.tsx:37`, `:100`, `:160`, `:231`; guarded by `tests/a11y-dialog-focus.test.ts` |
+| A11 | Export progress, export completion and the font readout are `role="status"`, so they are announced without interrupting; the failures stay `role="alert"` | `ExportDialog.tsx:336`, `:342`; `StatusBar.tsx:147` |
+| A6 | Each layer row's select button carries `aria-pressed`, so selection membership is in the accessibility tree; the list is named | `LayersPanel.tsx:154`, `:221-222` |
+| A7 | Visibility and lock toggles are named by state (`<object>: visible/hidden`, `<object>: locked/unlocked`) and their `aria-pressed` names the same state, instead of an action label contradicting the pressed state | `LayersPanel.tsx:178-179`, `:199-200` |
+| A12 | Muted secondary text moved to `neutral-400` (6.00:1 on the panels, 7.11:1 on the shell); the Export submit and the template picker's primary buttons moved to `sky-700`/`indigo-700` fills with darker hovers. The only remaining sub-4.5:1 pairs are disabled controls, recorded as ledger E1 | §6 table; `tests/a11y-contrast.test.ts` |
+| A16 | The shell has **one** primary accent: the `brand-600`/`brand-700` theme colour in `styles.css`, painted by the export submit, the template create/save buttons and the toolbar's Export button — previously sky-700 in one place and indigo-600 in the others | `styles.css` `@theme`; §6 rows for `brand-600`/`brand-700` |
+| A9 | Rulers and guides are keyboard-operable: a focused ruler creates a guide at the page centre on `Enter`/`Space` and focuses the new handle; each handle is a focusable `role="separator"` (orientation plus position in the document's unit) whose `Arrow` moves 1 pt (`Shift+Arrow` 10 pt, clamped to the page) and whose `Delete`/`Backspace` removes it, returning focus to that axis's ruler. The window-level nudge listener ignores a press a guide already handled, so one arrow never moves the guide and the selected object | `apps/web/src/selection/guideKeyboard.ts`, `apps/web/src/components/Ruler.tsx`, `apps/web/src/components/Pasteboard.tsx`; guarded by `tests/unit/a11y-guide-keyboard.test.ts` |
+| A15 | Committing a text edit (Escape, click-away or page change) unmounts the overlay field; a body focus, no focus, or a focus still inside the pane now hands focus back to the page pane, while a click-away commit leaves the control the user clicked focused. The decision is the pure `shouldRestoreCanvasFocus`, applied by the post-commit effect in `PageView` | `apps/web/src/a11y/canvasFocus.ts`; `apps/web/src/components/PageView.tsx` (`shouldRestoreCanvasFocus` effect); guarded by `tests/unit/table-cell-edit.test.ts` |
+| A8 | The canvas is keyboard-operable: the page pane is a `role="listbox"` whose `Tab`/`Shift+Tab` steps a selection through the page's visible objects in paint order, with `aria-activedescendant` naming the selected object and an sr-only `aria-describedby` hint; `Enter`/`F2` edits the selected text frame and `Delete`/`Backspace` deletes the selection through the existing commands. Resize, rotate and marquee stay pointer-only by design | `apps/web/src/selection/canvasKeyboard.ts:52-73`, `apps/web/src/components/PageView.tsx`, `apps/web/src/canvas/PageCanvas.tsx`; guarded by `tests/a11y-canvas-keyboard.test.ts` |
+| A17 | The **Light theme** mirrors both ends of every accent hue (ink 100-400 → 700-950, wash 900/950 → 100/50) with literal `oklch()` values, so hue text stops being light-on-light; the residual sub-floor pairs are disabled controls (ledger E1-E5) and the muted-text sites that used the border token were moved to `neutral-400` | `styles.css` `[data-theme="light"]`; §6 note; guarded by `tests/unit/a11y-contrast-scan.test.ts` |
+
+## Open items
+
+Each remaining item is a defect in the shipped markup.
+
+| id | Item | Evidence |
+| --- | --- | --- |
+| A13 | The page is a single `role="img"`, so document text is not exposed | `PageCanvas.tsx:456-465`, `:112-128` |
+| A14 | File menu declares `role="menu"` with no arrow-key navigation or initial focus | `Toolbar.tsx:60-92` |
+| A18 | Focus-ring **coverage** is not mechanised per element: `tests/a11y-shell.test.ts` measures the authored ring's width and colour on the shell surfaces, and ledger E2 measures its contrast, but no test fails when a new interactive element ships with no `:focus-visible` style | `apps/web/src/styles.css:16-19`; `tests/a11y-shell.test.ts` |
+
+## Keeping this page true
+
+Each claim can be re-derived without a browser:
+
+```bash
+# every ARIA attribute and role the shell renders
+grep -rn "aria-\|role=" apps/web/src
+# tab stops — expect only the focusable <main> (tabIndex={-1})
+grep -rn "tabIndex" apps/web/src
+# focus styling — expect one :focus-visible rule
+grep -rn "focus-visible\|:focus" apps/web/src
+# live regions — errors are role="alert"; progress and status are role="status" (no aria-live)
+grep -rn "aria-live\|role=\"status\"\|role=\"alert\"" apps/web/src
+# contrast — the muted token is neutral-400; every neutral-500 use must be disabled: (ledger E1)
+grep -rn "text-neutral-500" apps/web/src
+# contrast — primary fills, measured against white text in the §6 table
+grep -rn "text-white" apps/web/src
+```
+
+The §6 arithmetic is re-derived by `tests/a11y-contrast.test.ts`: run
+`pnpm test tests/a11y-contrast.test.ts` after touching a palette class, and it names the row that
+disagrees with its own measurement.
+
+When a fix lands, change its row and delete its open item in the same PR. A row that still says
+"open" after the fix shipped is the same defect class as `SHORTCUTS.md` advertising a key that does
+nothing.

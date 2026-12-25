@@ -1,0 +1,15 @@
+{
+  "name": "@opub/desktop",
+  "version": "0.3.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Tauri v2 desktop shell for open-publisher. Wraps the apps/web build; holds no UI or document logic.",
+  "scripts": {
+    "dev": "cargo tauri dev",
+    "build": "cargo tauri build",
+    "build:bundle": "cargo tauri build --bundles msi",
+    "build:bundle:ci": "node scripts/build-msi.mjs --skip-ice",
+    "tauri": "cargo tauri"
+  }
+}

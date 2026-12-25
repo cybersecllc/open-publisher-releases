@@ -1,0 +1,19 @@
+node_modules
+dist
+coverage
+playwright-report
+test-results
+pnpm-lock.yaml
+# Tauri-generated: Rust build output, JSON schemas, and the mirrored web build.
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen
+apps/desktop/dist
+# Vendored font binaries and the operator-owned specification documents are not reformatted.
+packages/templates/fonts
+docs
+README.md
+# Derived code graph artifacts (git-excluded via .git/info/exclude, but present on disk)
+graphify-out
+# Written by the release gate into the runner's persistent workspace (the lint step of that lane
+# globs the checkout, so a leftover latest.json here failed the Windows unit job on every branch).
+release-msi

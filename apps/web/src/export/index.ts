@@ -1,0 +1,125 @@
+/**
+ * The export feature's public surface: the dialog's form → request conversion, the output/resolution
+ * model that decides which request builder runs, the router between the PDF and raster runs, the
+ * renderer, and the download helper. Components import from here; tests import the module they
+ * exercise.
+ */
+export {
+  bytesBlob,
+  imageBlob,
+  pdfBlob,
+  saveBlob,
+  saveImage,
+  savePdf,
+  savePdfForExport,
+  savePdfWithBridge,
+  saveZip,
+  zipBlob,
+  type PdfSaveOutcome,
+} from "./download.js";
+export {
+  buildExportRequest,
+  expectedPageCount,
+  EXPORT_MODE_LABELS,
+  EXPORT_MODES,
+  ExportRequestError,
+  exportFileName,
+  parsePageRange,
+  selectPages,
+  type ExportDialogState,
+  type ExportMarks,
+  type ExportMode,
+  type ExportRequest,
+  type SelectedPages,
+} from "./request.js";
+export {
+  runExport,
+  type ExportProgress,
+  type ExportResult,
+  type ExportStage,
+  type RunExportOptions,
+} from "./runExport.js";
+export {
+  controlsFor,
+  DEFAULT_EXPORT_OUTPUT,
+  DEFAULT_IMAGE_DPI,
+  defaultImageOptions,
+  EXPORT_OUTPUT_DESCRIPTIONS,
+  EXPORT_OUTPUT_LABELS,
+  EXPORT_OUTPUTS,
+  ImageOptionError,
+  IMAGE_DPI_LABELS,
+  IMAGE_DPIS,
+  IMAGE_OPTIONS_STORAGE_KEY,
+  IMAGE_OUTPUTS,
+  isImageOutput,
+  loadImageOptions,
+  parseExportOutput,
+  parseImageDpi,
+  parseStoredImageOptions,
+  saveImageOptions,
+  serialiseImageOptions,
+  type ExportControlGroups,
+  type ExportOutput,
+  type ImageOptions,
+  type ImageOutput,
+  type StorageLike,
+} from "./imageOptions.js";
+export {
+  buildExportPlan,
+  describeExportPlan,
+  rasterFormatFor,
+  type ExportPlan,
+  type ExportPlanInput,
+  type ImageExportPlan,
+  type PdfExportPlan,
+} from "./plan.js";
+export {
+  EXPORT_PRESET_DESCRIPTIONS,
+  EXPORT_PRESET_LABELS,
+  EXPORT_PRESET_SETTINGS,
+  EXPORT_PRESETS,
+  presetFor,
+  presetSettings,
+  type ExportPreset,
+  type ExportPresetForm,
+  type ExportPresetSettings,
+} from "./presets.js";
+export {
+  buildSheetPreview,
+  PREVIEW_MAX_SHEETS,
+  PREVIEW_MAX_TILES,
+  previewPageCount,
+  type PreviewInput,
+  type PreviewModel,
+  type PreviewRect,
+  type PreviewSegment,
+  type PreviewSheet,
+  type PreviewSlot,
+} from "./previewModel.js";
+export {
+  buildRasterRequest,
+  describeRasterOutput,
+  RASTER_FORMATS,
+  RasterRequestError,
+  rasterExtension,
+  rasterFileStem,
+  rasterMimeType,
+  runRasterExport,
+  type RasterDialogState,
+  type RasterEngine,
+  type RasterExportResult,
+  type RasterFile,
+  type RasterProgress,
+  type RasterRequest,
+  type RasterSavedFile,
+  type RasterStage,
+  type RunRasterExportOptions,
+} from "./raster.js";
+export {
+  runPlannedExport,
+  type PlannedExportResult,
+  type PlannedProgress,
+  type RunPlannedExportOptions,
+  type SaveImageFile,
+} from "./runPlan.js";

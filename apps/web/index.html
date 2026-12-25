@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open Publisher</title>
+    <!--
+      Content-Security-Policy for the editor. Everything the app needs is same-origin: the bundled
+      fonts, the SVG page canvas (inline <img src="data:">), Blob URLs for image assets, and Vite's
+      inline style tags. `object-src`, `base-uri` and `frame-ancestors` are disabled outright: the
+      app renders untrusted SVG and opens untrusted `.opub` files, so plugin content, base-URL
+      hijacking are both attack surface it does not need. `frame-ancestors` is deliberately NOT here:
+      browsers ignore it in a <meta> policy (and log a console warning, which the e2e console-error
+      assertions correctly caught) — it only works as an HTTP header, which the desktop shell or a
+      future server must send. The Tauri shell loads the same document, so the rest applies there too.
+      `connect-src` admits `blob:` because the asset side-car is read back through its Blob URL
+      (undo/redo of an inserted image re-fetches the bytes); a `blob:` URL is process-local memory,
+      not an origin, so this grants no network reach — remote fetches stay refused.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' blob:; object-src 'none'; base-uri 'none'"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

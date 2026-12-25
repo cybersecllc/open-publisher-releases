@@ -1,0 +1,121 @@
+/**
+ * The web layer's only view of the desktop shell.
+ *
+ * `apps/desktop/frontend/bridge.js` defines `window.opubDesktop` inside the Tauri window; a plain
+ * browser build has no such object at all, and the desktop build's own bridge is also loaded in a
+ * browser preview (where `isDesktop` is false) so the page can say why nothing is native. Both
+ * facts are why "the bridge exists" is not the same question as "this is the desktop app": only
+ * `isDesktop === true` with the byte commands present switches the editor onto the native path.
+ *
+ * Nothing here touches the DOM or Tauri APIs directly, so Vitest can drive every branch by
+ * assigning a fake object to `globalThis.opubDesktop`.
+ */
+
+/** Path plus bytes; the shape `bridge.js` exposes. Kept structural so a fake is trivial to write. */
+export interface OpubDesktopBridge {
+  /** True inside the Tauri window; false in a browser that merely loaded the bridge script. */
+  readonly isDesktop: boolean;
+  /** Absolute path of the document the shell opened last, if any. */
+  readonly currentPath?: string | null;
+  /** Native open dialog. Resolves to the chosen absolute path, or `null` when cancelled. */
+  open: () => Promise<string | null>;
+  /** Native `.opub` save dialog. Resolves to the chosen path, or `null` when cancelled. */
+  saveAs: (suggestedName?: string) => Promise<string | null>;
+  /** Bytes of a picked `.opub`. */
+  readDocument: (path: string) => Promise<Uint8Array | ArrayBuffer | number[]>;
+  /** Writes serialized bytes to a path from `saveAs`. */
+  writeDocument: (path: string, bytes: Uint8Array) => Promise<void>;
+  /** Native `.pdf` save dialog, for Export PDF. */
+  savePdfAs?: (suggestedName?: string) => Promise<string | null>;
+  /** Native print trigger. */
+  print?: () => Promise<void>;
+  /** Registry for `opub://open-path` requests (file association, CLI argument). */
+  onOpen?: (callback: (path: string) => void) => () => void;
+}
+
+/** The object under test: whatever the page put on `globalThis.opubDesktop`, unvalidated. */
+type BridgeCandidate = Partial<OpubDesktopBridge> & { isDesktop?: unknown };
+
+/**
+ * Returns the desktop bridge when this page really is the Tauri window and can move bytes.
+ *
+ * Returns `null` for a plain browser (no object), for a browser preview that loaded `bridge.js`
+ * (`isDesktop === false`), and for a bridge missing the byte commands — in every one of those
+ * cases the editor must keep the `<input type="file">` / download path rather than fail at the
+ * first click. `isDesktop` is additionally checked because a cancelled dialog resolves to `null`
+ * and must not be confused with "no bridge".
+ */
+export function desktopBridge(): OpubDesktopBridge | null {
+  const candidate = (globalThis as { opubDesktop?: unknown }).opubDesktop;
+  if (typeof candidate !== "object" || candidate === null) return null;
+
+  const bridge = candidate as BridgeCandidate;
+  if (bridge.isDesktop !== true) return null;
+  if (
+    typeof bridge.open !== "function" ||
+    typeof bridge.saveAs !== "function" ||
+    typeof bridge.readDocument !== "function" ||
+    typeof bridge.writeDocument !== "function"
+  ) {
+    return null;
+  }
+  return bridge as OpubDesktopBridge;
+}
+
+/** Replaces the bridge (tests, or an explicit teardown). `null` restores the browser path. */
+export function setDesktopBridgeForTests(bridge: OpubDesktopBridge | null): void {
+  (globalThis as { opubDesktop?: unknown }).opubDesktop = bridge ?? undefined;
+}
+
+/**
+ * Subscribes to "open this path" requests the shell raises for a `.opub` it was handed — an
+ * Explorer double-click on an associated file, a command-line argument, or the cold-start queue
+ * `take_pending_document` drains. Returns the unsubscribe function.
+ *
+ * `bridge.js` announces on two channels on purpose (`frontend/bridge.js`: an `onOpen` callback
+ * registry *and* a `window` `opub:open-document` event). Exactly one is used here, never both, so
+ * a single hand-off cannot open the same file twice:
+ *
+ *   - the bridge is present → `onOpen`, which also replays the last path for a listener that
+ *     attaches after the shell already announced one (cold start);
+ *   - the bridge is not there yet (it is a separate `<script type="module">` appended after the app
+ *     bundle, and `boot()` may not have run) → the DOM event, which reaches a listener attached
+ *     before the announce.
+ *
+ * A path that is not a non-empty string is dropped, so a malformed payload cannot reach the reader.
+ * `bus` exists so a Node test can pass an `EventTarget`; a browser uses `window`.
+ */
+export function watchDesktopOpenRequests(
+  handler: (path: string) => void,
+  bus: EventTarget | undefined = (globalThis as { window?: EventTarget }).window,
+): () => void {
+  const bridge = desktopBridge();
+  if (bridge !== null && typeof bridge.onOpen === "function") {
+    return bridge.onOpen((path) => {
+      if (isOpenablePath(path)) handler(path);
+    });
+  }
+
+  if (bus === undefined) return () => {};
+  const onEvent = (event: Event) => {
+    const path = (event as CustomEvent<{ path?: unknown }>).detail?.path;
+    if (isOpenablePath(path)) handler(path);
+  };
+  bus.addEventListener("opub:open-document", onEvent);
+  return () => bus.removeEventListener("opub:open-document", onEvent);
+}
+
+/** The shell's payload is untrusted: only a non-blank string can name a file. */
+function isOpenablePath(path: unknown): path is string {
+  return typeof path === "string" && path.trim().length > 0;
+}
+
+/**
+ * Last segment of an absolute path — `C:\docs\Q3.opub` and `/docs/Q3.opub` both give `Q3.opub`.
+ * Used only for dialog copy, never to build a save path, so a Windows backslash needs no
+ * special casing beyond splitting on both separators.
+ */
+export function fileNameFromPath(path: string): string {
+  const name = path.split(/[\\/]/).pop()?.trim() ?? "";
+  return name === "" ? path : name;
+}

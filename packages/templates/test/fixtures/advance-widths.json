@@ -1,0 +1,855 @@
+{
+  "note": "Generated from the vendored TTFs by `UPDATE_GOLDEN=1 pnpm test`. Exact equality is required: a change here means line breaking changed.",
+  "fontSizePt": 12,
+  "corpus": [
+    "",
+    "i",
+    "W",
+    "mm",
+    "The quick brown fox jumps over the lazy dog",
+    "Open Publisher v1 — 1 in = 72 pt",
+    "{{FirstName}} {{Address}}"
+  ],
+  "faces": {
+    "Inter|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 496,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2018,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 3588,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 43497,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 31112,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 25459,
+        "glyphCount": 25
+      }
+    ],
+    "Inter|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 497,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2018,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 3588,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 43584,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 31099,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 25548,
+        "glyphCount": 25
+      }
+    ],
+    "Inter|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 555,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2125,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 3738,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 44591,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 31507,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 26833,
+        "glyphCount": 25
+      }
+    ],
+    "Inter|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 556,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2125,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 3738,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 44692,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 31494,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 26922,
+        "glyphCount": 25
+      }
+    ],
+    "Merriweather|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 333,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1000,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1990,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 21978,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 15678,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 13468,
+        "glyphCount": 25
+      }
+    ],
+    "Merriweather|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 316,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 904,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1872,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20595,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14708,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 12730,
+        "glyphCount": 25
+      }
+    ],
+    "Merriweather|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 347,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1017,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2026,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 22357,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 15918,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 13701,
+        "glyphCount": 25
+      }
+    ],
+    "Merriweather|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 322,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 929,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1892,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20875,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14795,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 12842,
+        "glyphCount": 25
+      }
+    ],
+    "Lora|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 281,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 995,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1788,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20757,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14555,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11377,
+        "glyphCount": 25
+      }
+    ],
+    "Lora|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 324,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 994,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1752,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20045,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14237,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11090,
+        "glyphCount": 25
+      }
+    ],
+    "Lora|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 327,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1016,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1840,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 21273,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14988,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11849,
+        "glyphCount": 25
+      }
+    ],
+    "Lora|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 344,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1010,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1756,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20263,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14423,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11329,
+        "glyphCount": 25
+      }
+    ],
+    "JetBrains Mono|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1200,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 25800,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 19200,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 15000,
+        "glyphCount": 25
+      }
+    ],
+    "JetBrains Mono|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1200,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 25800,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 19200,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 15000,
+        "glyphCount": 25
+      }
+    ],
+    "JetBrains Mono|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1200,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 25800,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 19200,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 15000,
+        "glyphCount": 25
+      }
+    ],
+    "JetBrains Mono|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 600,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1200,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 25800,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 19200,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 15000,
+        "glyphCount": 25
+      }
+    ],
+    "Montserrat|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 269,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1111,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2122,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 22336,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 15707,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 12226,
+        "glyphCount": 25
+      }
+    ],
+    "Montserrat|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 269,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1111,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2122,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 22413,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 15707,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 12302,
+        "glyphCount": 25
+      }
+    ],
+    "Montserrat|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 301,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1163,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2098,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 23536,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 16449,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 13107,
+        "glyphCount": 25
+      }
+    ],
+    "Montserrat|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 300,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1163,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 2098,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 23583,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 16441,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 13173,
+        "glyphCount": 25
+      }
+    ],
+    "Oswald|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 229,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 729,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1360,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 15964,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 11906,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 9257,
+        "glyphCount": 25
+      }
+    ],
+    "Oswald|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 265,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 697,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1506,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 18102,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 13240,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 10646,
+        "glyphCount": 25
+      }
+    ],
+    "Playfair Display|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 293,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 905,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1776,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 19927,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14102,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 10916,
+        "glyphCount": 25
+      }
+    ],
+    "Playfair Display|400|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 302,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 902,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1618,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 18889,
+        "glyphCount": 42
+      },
+      {
+        "advanceWidth": 13965,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 10429,
+        "glyphCount": 25
+      }
+    ],
+    "Playfair Display|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 315,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 968,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1810,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 20427,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 14457,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11382,
+        "glyphCount": 25
+      }
+    ],
+    "Playfair Display|700|italic": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 322,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 982,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1712,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 19948,
+        "glyphCount": 42
+      },
+      {
+        "advanceWidth": 14602,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 11440,
+        "glyphCount": 25
+      }
+    ],
+    "Caveat|400|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 187,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 720,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1172,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 14662,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 11179,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 9072,
+        "glyphCount": 25
+      }
+    ],
+    "Caveat|700|normal": [
+      {
+        "advanceWidth": 0,
+        "glyphCount": 0
+      },
+      {
+        "advanceWidth": 196,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 720,
+        "glyphCount": 1
+      },
+      {
+        "advanceWidth": 1181,
+        "glyphCount": 2
+      },
+      {
+        "advanceWidth": 14860,
+        "glyphCount": 43
+      },
+      {
+        "advanceWidth": 11278,
+        "glyphCount": 32
+      },
+      {
+        "advanceWidth": 9192,
+        "glyphCount": 25
+      }
+    ]
+  }
+}

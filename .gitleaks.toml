@@ -1,0 +1,23 @@
+# gitleaks configuration — the default rule set, plus this repo's deliberate exceptions.
+#
+# The secret scan is its own required context (.github/workflows/ci.yml, job `sast`), so an
+# entry in this file changes what is allowed to ship. That is why the exceptions live here,
+# in review, rather than as a flag on the command line.
+#
+# Baseline when the scan was introduced: 0 findings across the whole history (168 commits),
+# so nothing below silences a known hit — each entry is structural.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Paths that cannot carry a live credential, or are binary rather than text."
+paths = [
+  # Vendored font faces (LESSONS 2 verifies them by SHA-256). Binary blobs: a detector that
+  # guessed at their byte patterns would only ever produce false positives.
+  '''^packages/templates/fonts/''',
+  # The keyboard-shortcut documentation table (#217). Rows read `keys: "Ctrl/Cmd+Shift+G"`, which
+  # matches the generic-api-key rule's keyword-plus-value shape; the module is a list of shortcut
+  # strings bound to UI actions and cannot hold a credential.
+  '''^apps/web/src/editing/shortcuts.ts$''',
+]

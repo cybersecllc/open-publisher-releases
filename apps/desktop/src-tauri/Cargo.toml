@@ -1,0 +1,39 @@
+[package]
+name = "opub-desktop"
+version = "0.3.0"
+description = "Tauri v2 desktop shell for open-publisher"
+authors = ["open-publisher contributors"]
+edition = "2021"
+rust-version = "1.77.2"
+license = "MIT"
+publish = false
+
+# The shell is deliberately thin: window creation, file-association / CLI plumbing,
+# native dialogs and a print trigger. All layout, PDF and document logic lives in
+# apps/web and packages/*; nothing here may grow into a second implementation.
+[lib]
+name = "opub_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-single-instance = "2"
+# Bumped from =2.12.0 for the Rust `zip` advisory chain Dependabot reports against the default
+# branch (zip 4.6.1 -> 9.10.1 clears 1 critical / 1 high / 1 medium); 2.12.0 pinned zip to ^4 and
+# no 4.x release is fixed. 2.13+ declares rustc 1.90, so the Windows runner's toolchain has to be
+# >= 1.90 for this to build - that is verified by the cargo check step on the PR, not locally (a
+# tauri check on the Linux VPS fails for a missing GTK pkg-config, not for code reasons).
+tauri-plugin-updater = "=2.14.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
