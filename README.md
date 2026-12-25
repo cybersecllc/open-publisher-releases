@@ -14,7 +14,7 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 > The Windows `.msi` installer is **not Authenticode code-signed yet**. When you run it, Windows SmartScreen will show an *"Unknown publisher"* warning once—click **More info → Run anyway** to install.
 > Full Authenticode signing is on the roadmap; in-app updates already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
 
-- **Platform:** Windows 10 / 11 (64-bit). macOS (`.dmg`) and Linux (`.deb` / AppImage) packages are planned for a later release.
+- **Platform:** Windows 10 / 11 (64-bit) only.
 - **File association:** Installing registers `.opub` files so double-clicking a document opens it directly in Open Publisher.
 
 ---

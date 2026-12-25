@@ -100,6 +100,7 @@ Keeping these out of v1 prevents architectural bloat and maximizes delivery reli
 - **Real-time multiplayer collaboration:** Single-user local-first app in v1.
 - **Irregular/alpha-channel contour text wrapping:** v1 supports `none`, `bounding-box`, and `top-and-bottom` wrap; alpha-mask polygon wrap is v2.
 - **Complex OpenType shaping / RTL / vertical CJK scripts:** v1 focuses on Latin/LTR typography via HarfBuzz/fontkit metrics, with RTL/CJK as a structured v2 extension.
+- **macOS and Linux desktop installers:** Open Publisher targets Windows 10/11 (64-bit) only.
 
 ---
 

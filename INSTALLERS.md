@@ -8,8 +8,8 @@ The source is in this repository under `apps/`, `packages/` and `tests/`; the
 
 **Download:** [open-publisher_0.3.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.0/open-publisher_0.3.0_x64_en-US.msi) (6.6 MB)
 
-v0.3 is **Windows-first**: the `.msi` installer is the supported package.
-macOS (`.dmg`) and Linux (`.deb`/AppImage) bundles are not built yet.
+Open Publisher targets **Windows 10/11 (64-bit) only** — the `.msi` installer is
+the supported package. macOS and Linux desktop bundles are not planned.
 
 ### Install (PowerShell)
 
@@ -72,5 +72,5 @@ must change to avoid fighting the original:
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test
-pnpm tauri build          # needs Rust and the platform's bundler
+pnpm tauri build          # needs Rust and WiX (Windows)
 ```

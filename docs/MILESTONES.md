@@ -109,7 +109,7 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 ---
 
 ## M6 — Desktop Wrapper (`apps/desktop`) & Release Polish
-**Goal:** Package as a cross-platform desktop application (Windows, macOS, Linux) via Tauri v2.
+**Goal:** Package as a Windows desktop application (Windows 10/11 x64) via Tauri v2.
 
 ### Deliverables
 - Tauri v2 shell wrapping `apps/web` build output.
