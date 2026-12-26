@@ -21,7 +21,6 @@ export * from "./mailmerge.js";
 export * from "./sheetPacking.js";
 export * from "./businessInfo.js";
 export * from "./palette.js";
-export * from "./otel-spend.js";
 export * from "./importText.js";
 export * from "./printPackage.js";
 export * from "./pubImport.js";
