@@ -139,6 +139,37 @@ export interface ParagraphOptions extends Partial<Omit<ParagraphInput, "id" | "r
   characterStyleId?: string;
 }
 
+/** A template document's `styles` block: its paragraph styles and its character styles. */
+type StyleTwinsBlock = NonNullable<DocumentInput["styles"]>;
+
+/**
+ * Links every `ps-*` paragraph style to its `cs-*` twin where one exists (#462).
+ *
+ * Templates have always paired the two (`ps-news-body` ↔ `cs-news-body`) and every run carries the
+ * `cs-` id, but the paragraph style itself never named it. Without the link, `stylePreview` — which
+ * resolves a paragraph style on a synthetic paragraph with an unstyled run — fell back to the
+ * default Inter 12 pt black, so the Styles panel showed the wrong typography for every template
+ * style and "Edit style" opened on values the template never set.
+ *
+ * The link is safe for layout: run `styleId` resolves *above* `characterStyleId`, and the runs
+ * already carry the same `cs-` id, so every rendered run resolves exactly as before.
+ */
+export function linkStyleTwins<T extends StyleTwinsBlock>(styles: T): T {
+  type ParagraphStyles = NonNullable<StyleTwinsBlock["paragraph"]>;
+  const character = styles.character ?? {};
+  const paragraph: ParagraphStyles = styles.paragraph ?? {};
+  const linked = Object.fromEntries(
+    Object.entries(paragraph).map(([id, style]) => {
+      const twin = id.startsWith("ps-") ? `cs-${id.slice(3)}` : null;
+      if (twin === null || style.characterStyleId !== undefined || !(twin in character)) {
+        return [id, style];
+      }
+      return [id, { ...style, characterStyleId: twin }];
+    }),
+  );
+  return { ...styles, paragraph: linked } as T;
+}
+
 /** A paragraph holding a single run of plain text. */
 export function paragraph(
   id: string,

@@ -7,6 +7,11 @@
  * character, and nothing here relies on CSS text wrapping or a `<foreignObject>`. Sizes come from
  * the model (`run.fontSizePt`), which recovered them from the measured advance.
  *
+ * Tracking (#481) rides the run: `run.letterSpacingPt` becomes the SVG `letter-spacing`, whose
+ * width the engine already reserved in `run.widthPt`, so the canvas never measures. `run.text` is
+ * also already shaped with the run's `textTransform`, so no CSS transform is applied here — doing
+ * both would uppercase twice.
+ *
  * The component is intentionally presentation-only: it takes a `Document`, a `LayoutResult` and an
  * optional face-file URL resolver, builds the model with {@link layoutToSvgModel}, and draws.
  */
@@ -20,6 +25,8 @@ import type { FontRegistry } from "@opub/templates";
 import { objectLabel } from "../components/objectLabels.js";
 import { canvasObjectElementId } from "../selection/canvasKeyboard.js";
 import { clipOutline } from "./clipShape.js";
+import { pdfPreviewKey } from "./pdfPreview.js";
+import { usePdfPageUrls } from "./usePdfPageUrls.js";
 import {
   layoutToSvgModel,
   pageObjectsFor,
@@ -120,6 +127,12 @@ export interface PageCanvasProps {
 const DEFAULT_FONT_URL = (file: string): string => `/fonts/${file}`;
 const GUIDE_COLOR = "#38bdf8";
 
+/**
+ * The object list of a page that does not exist. A shared frozen array, because a fresh `[]` on
+ * every render would invalidate the PDF-preview hook's memo each time and loop (#492).
+ */
+const NO_OBJECTS: readonly SvgObjectModel[] = [];
+
 /** RGBA string for a model paint, falling back to opaque black. */
 function paintColour(paint: SvgPaint | null, fill: string): string {
   return paint?.color ?? fill;
@@ -204,6 +217,29 @@ function transformFor(rotationDeg: number, cx: number, cy: number): string | und
   return rotationDeg === 0 ? undefined : `rotate(${rotationDeg} ${cx} ${cy})`;
 }
 
+/**
+ * The transform for an image frame: a rotation about the box centre, with the frame's mirror
+ * (#483) nested inside it.
+ *
+ * A flip mirrors the frame's content about its own centre, so the box maps onto itself and only
+ * the raster/SVG inside it moves. Nesting the mirror inside the rotation is the same order the PDF
+ * exporter emits (`translate(centre) rotate scale`) and the order `placeObjectPoint` bakes for the
+ * point-based shapes, so a flipped, rotated frame is oriented identically in both.
+ */
+function imageTransform(model: SvgImageModel): string | undefined {
+  const cx = model.box.x + model.box.width / 2;
+  const cy = model.box.y + model.box.height / 2;
+  const parts: string[] = [];
+  const rotation = transformFor(model.rotationDeg, cx, cy);
+  if (rotation !== undefined) parts.push(rotation);
+  const sx = model.flipX === true ? -1 : 1;
+  const sy = model.flipY === true ? -1 : 1;
+  if (sx !== 1 || sy !== 1) {
+    parts.push(`translate(${cx} ${cy})`, `scale(${sx} ${sy})`, `translate(${-cx} ${-cy})`);
+  }
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
 /** What one painted object exposes to the accessibility tree as an option of the canvas list (#40, A8). */
 interface SvgObjectA11y {
   readonly id: string;
@@ -270,6 +306,7 @@ function renderText(
                 fontWeight={run.fontWeight}
                 fontStyle={run.fontStyle}
                 fontSize={run.fontSizePt}
+                letterSpacing={run.letterSpacingPt === 0 ? undefined : run.letterSpacingPt}
                 fill={run.fill}
                 fillOpacity={model.opacity}
                 xmlSpace="preserve"
@@ -386,6 +423,7 @@ function renderTable(
               fontWeight={run.fontWeight}
               fontStyle={run.fontStyle}
               fontSize={run.fontSizePt}
+              letterSpacing={run.letterSpacingPt === 0 ? undefined : run.letterSpacingPt}
               fill={run.fill}
               fillOpacity={model.opacity}
               xmlSpace="preserve"
@@ -419,6 +457,8 @@ function toPagePoint(svg: SVGSVGElement, clientX: number, clientY: number) {
 interface ImageObjectProps {
   readonly model: SvgImageModel;
   readonly assets: PageCanvasProps["assets"];
+  /** `pdfPreviewKey` → rasterised page, for a frame over an `application/pdf` asset (#492). */
+  readonly pdfUrls: Readonly<Record<string, string>>;
   readonly cropping: boolean;
   readonly onCropOffsets: PageCanvasProps["onCropOffsets"];
   readonly onCropScale: PageCanvasProps["onCropScale"];
@@ -436,13 +476,20 @@ interface ImageObjectProps {
 function ImageObject({
   model,
   assets,
+  pdfUrls,
   cropping,
   onCropOffsets,
   onCropScale,
   filter,
   a11y,
 }: ImageObjectProps) {
-  const href = assets?.[model.assetId];
+  // A PDF frame paints the rasterised page the hook produced; a raster frame paints its blob URL.
+  // The two never mix: `pdfPage` non-null means the asset is a PDF, and its blob URL would render
+  // nothing in an `<image>`.
+  const href =
+    model.pdfPage === null
+      ? assets?.[model.assetId]
+      : pdfUrls[pdfPreviewKey(model.assetId, model.pdfPage.index)];
   const clipId = `opub-clip-${model.id}`;
   const groupRef = useRef<SVGGElement | null>(null);
   const dragRef = useRef<{
@@ -518,11 +565,7 @@ function ImageObject({
       data-testid={`object-${model.id}`}
       data-cropping={cropping ? "true" : undefined}
       {...a11y}
-      transform={transformFor(
-        model.rotationDeg,
-        model.box.x + model.box.width / 2,
-        model.box.y + model.box.height / 2,
-      )}
+      transform={imageTransform(model)}
       style={cropping ? { cursor: "move", touchAction: "none" } : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -577,6 +620,7 @@ function renderObject(
   index: number,
   page: SvgPageModel,
   assets: PageCanvasProps["assets"],
+  pdfUrls: Readonly<Record<string, string>>,
   crop: Pick<PageCanvasProps, "cropObjectId" | "onCropOffsets" | "onCropScale">,
   editingObjectId: string | null,
   editingCell: PageCanvasProps["editingCell"],
@@ -606,6 +650,7 @@ function renderObject(
           key={key}
           model={object}
           assets={assets}
+          pdfUrls={pdfUrls}
           cropping={crop.cropObjectId === object.id}
           onCropOffsets={crop.onCropOffsets}
           onCropScale={crop.onCropScale}
@@ -760,6 +805,19 @@ export function PageCanvas({
   );
 
   /**
+   * The page model this canvas paints, resolved once: the PDF-preview hook below has to run on
+   * every render (hooks are unconditional), so the `undefined` page is handled after the hooks
+   * rather than by an early return above them (#492).
+   */
+  const pageModel = model.pages[pageIndex];
+  const pageObjects = pageModel?.objects ?? NO_OBJECTS;
+  /**
+   * Rasterised pages of any `application/pdf` frame this page paints (#492). One hook call per
+   * painted page, and it rasterises nothing until a PDF frame is actually on screen.
+   */
+  const pdfUrls = usePdfPageUrls(pageObjects);
+
+  /**
    * The object-list lookup (#40, A8): one mapping from an object id to the props its painted
    * element carries, or `undefined` when the caller did not ask for object selection — thumbnails,
    * template previews, mail-merge previews and export all omit the prop and keep `role="img"`.
@@ -865,9 +923,8 @@ export function PageCanvas({
     return () => window.removeEventListener("pointerdown", onPress, true);
   }, [editingObjectId, model, onTextDoubleClick, pageIndex]);
 
-  const page = model.pages[pageIndex];
+  const page = pageModel;
   if (page === undefined) return null;
-
   const aspect = page.viewBox.width / page.viewBox.height;
   const width = pixelWidth ?? Math.round(page.widthPt * (2 / 3));
   const height = pixelHeight ?? Math.round(width / aspect);
@@ -916,6 +973,7 @@ export function PageCanvas({
           index,
           page,
           assets,
+          pdfUrls,
           { cropObjectId, onCropOffsets, onCropScale },
           editingObjectId,
           editingCell,

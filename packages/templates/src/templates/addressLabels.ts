@@ -7,7 +7,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { guide, paragraph, textFrame, type TemplateObject } from "./shared.js";
+import { linkStyleTwins, guide, paragraph, textFrame, type TemplateObject } from "./shared.js";
 
 export const ADDRESS_LABELS_ID = "address-labels";
 
@@ -65,7 +65,7 @@ export function buildAddressLabels(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-al-name": { id: "ps-al-name", name: "Name", lineHeight: 1.2, spaceAfterPt: 2 },
         "ps-al-street": { id: "ps-al-street", name: "Street", lineHeight: 1.25, spaceAfterPt: 0 },
@@ -100,7 +100,7 @@ export function buildAddressLabels(): DocumentInput {
           color: "#2d2d2d",
         },
       },
-    },
+    }),
     stories: {
       "s-al-address": {
         id: "s-al-address",

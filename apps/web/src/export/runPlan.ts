@@ -18,9 +18,11 @@ import type { ExportRequest } from "./request.js";
 import {
   runRasterExport,
   type RasterEngine,
+  type RasterSavePort,
   type RasterSavedFile,
   type RasterStage,
 } from "./raster.js";
+import type { RasterDpi } from "@opub/pdf/raster-browser";
 
 /** One image the run saved; the same record `runRasterExport` hands its save port. */
 export type SaveImageFile = RasterSavedFile;
@@ -46,8 +48,15 @@ export type PlannedExportResult =
   | {
       readonly kind: "image";
       readonly format: "png" | "jpeg";
-      readonly dpi: 72 | 150 | 300;
+      readonly dpi: RasterDpi;
       readonly files: readonly RasterSavedFile[];
+      /** How many images were written; fewer than `files.length` when the user cancelled. */
+      readonly saved: number;
+      /**
+       * True when the user cancelled a native Save image dialog (#463): the remaining pages were
+       * not written and the dialog must not claim they were.
+       */
+      readonly cancelled: boolean;
     };
 
 export interface RunPlannedExportOptions {
@@ -70,8 +79,12 @@ export interface RunPlannedExportOptions {
   ) => void | boolean | Promise<void | boolean>;
   /** Defaults to the browser rasteriser; tests pass a fake. Image plans only. */
   readonly rasterise?: RasterEngine;
-  /** Defaults to a per-file image download; tests pass a fake. Image plans only. */
-  readonly save?: (file: SaveImageFile) => void;
+  /**
+   * Saves one rasterised page (image plans only). May be async, and may resolve `false` when the
+   * user cancelled the native Save image dialog: the run then stops without writing the rest.
+   * Defaults to a per-file native-or-download save; tests pass a fake.
+   */
+  readonly save?: RasterSavePort;
   /** Called for each stage, in order. Never called after the promise settles. */
   readonly onProgress?: (progress: PlannedProgress) => void;
 }
@@ -114,5 +127,12 @@ export async function runPlannedExport(
     ...(onProgress === undefined ? {} : { onProgress }),
   });
 
-  return { kind: "image", format: result.format, dpi: result.dpi, files: result.files };
+  return {
+    kind: "image",
+    format: result.format,
+    dpi: result.dpi,
+    files: result.files,
+    saved: result.saved,
+    cancelled: result.cancelled,
+  };
 }

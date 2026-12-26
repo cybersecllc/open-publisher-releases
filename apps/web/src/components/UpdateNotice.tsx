@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
+import { useDocumentStore } from "../state/documentStore";
 import { desktopUpdates, type DesktopUpdates } from "../updates/bridge";
 import {
   availabilityMessage,
+  installGuard,
   logUpdateErrorOnce,
   noticeFor,
   releaseNotesUrl,
@@ -11,7 +13,7 @@ import {
 } from "../updates/notice";
 
 /**
- * "A newer release exists" notice (issue #505, phase 1).
+ * "A newer release exists" notice (issue #505 phase 1, install in #458).
  *
  * The shell checks the updater endpoint itself and also answers `updates.check()`, so this
  * component does both: one check scheduled after first paint (so a slow or offline endpoint can
@@ -19,9 +21,10 @@ import {
  * its own startup check and for the daily/focus re-checks. Both paths go through the same pure
  * {@link noticeFor}, so they cannot disagree.
  *
- * It is a NOTICE, never an install. There is no download button and no call into the updater
- * plugin: phase 2 (in-app install) is deliberately left out, because installing on Windows exits
- * the process and must never happen while a document may be unsaved.
+ * Nothing installs itself. `Install & restart` is the user's explicit confirmation and is the only
+ * call into the updater plugin's install path; it goes through {@link installGuard}, which refuses
+ * while the document is unsaved — installing on Windows exits the process, and an unsaved edit must
+ * never be spent on that. The shell still owns the download, the signature check and the exit.
  *
  * Non-modal by design: `role="status"` announces politely, no focus moves, and neither action is
  * destructive. `Release notes` opens the public release page in the system browser; `Don't tell
@@ -80,12 +83,19 @@ export function UpdateNotice() {
   );
   /** Session-only: true after the X, and after `Don't tell me again`. */
   const [dismissed, setDismissed] = useState(false);
+  /** True once the shell answered that it can install (a browser preview never can). */
+  const [canInstall, setCanInstall] = useState(false);
+  /** True from the click that confirms an install until it fails; on Windows the app exits. */
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
   const updatesRef = useRef<DesktopUpdates | null>(null);
+  const dirty = useDocumentStore((state) => state.dirty);
 
   useEffect(() => {
     const api = desktopUpdates();
     if (api === null) return;
     updatesRef.current = api;
+    setCanInstall(typeof api.install === "function");
 
     let cancelled = false;
 
@@ -144,6 +154,32 @@ export function UpdateNotice() {
     setDismissed(true);
   };
 
+  // Nothing here starts an install by itself: this guard is the unsaved-changes check, and the
+  // only path to the shell's install command is the button it enables.
+  const guard = installGuard({ dirty, installing, supported: canInstall });
+
+  const install = () => {
+    const api = updatesRef.current;
+    if (!guard.enabled || !api?.install) return;
+    setInstalling(true);
+    setInstallError(null);
+    void api.install().then(
+      () => {
+        // A resolved install on Windows means the process is being replaced and will restart; on
+        // a platform that does not exit, the button goes back to its resting state.
+        setInstalling(false);
+      },
+      (error: unknown) => {
+        setInstalling(false);
+        setInstallError(
+          typeof error === "string" && error.trim().length > 0
+            ? error
+            : "The update could not be installed. Try the installer from the release page.",
+        );
+      },
+    );
+  };
+
   return (
     <section
       data-testid="update-notice"
@@ -185,11 +221,34 @@ export function UpdateNotice() {
           type="button"
           data-testid="update-notice-release-notes"
           onClick={() => openReleaseNotes(notice.version)}
-          className="rounded border border-indigo-500/70 bg-indigo-500/15 px-2 py-0.5 font-medium hover:bg-indigo-500/30"
+          className="rounded border border-neutral-600 px-2 py-0.5 text-neutral-200 hover:bg-neutral-700 hover:text-neutral-100"
         >
           Release notes
         </button>
+        {/* The only install path (#458): explicit click, refused while the document is unsaved. */}
+        <button
+          type="button"
+          data-testid="update-notice-install"
+          disabled={!guard.enabled}
+          title={
+            guard.reason ?? `Download and install Open Publisher ${notice.version}, then restart`
+          }
+          onClick={install}
+          className="rounded border border-indigo-500/70 bg-indigo-500/15 px-2 py-0.5 font-medium whitespace-nowrap hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-indigo-500/15"
+        >
+          {installing ? "Installing…" : "Install & restart"}
+        </button>
       </div>
+      {guard.reason === null ? null : (
+        <p data-testid="update-notice-install-hint" className="mt-1 text-right text-neutral-400">
+          {guard.reason}
+        </p>
+      )}
+      {installError === null ? null : (
+        <p data-testid="update-notice-install-error" role="alert" className="mt-1 text-amber-400">
+          {installError}
+        </p>
+      )}
     </section>
   );
 }

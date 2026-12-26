@@ -2,18 +2,30 @@
  * All-records export: the same `runExport` the single-document dialog uses, once per record, then
  * either one combined PDF or a ZIP of per-record PDFs.
  *
+ * A multi-up sheet (two or more text frames sharing a merge-field story — the 30-up Address Labels
+ * and 6-up Name Badges templates) takes the packed path instead: `packSheets` puts consecutive
+ * records in consecutive slots, so one sheet carries many distinct records and the job is
+ * `ceil(records / slots)` sheets rather than `records` pages. In that mode a ZIP holds one PDF per
+ * sheet, and every per-file page count still equals the document's own page count.
+ *
  * The page contract is checked twice:
  *
- *   - each record's `runExport` already re-parses its bytes and proves its count equals the
- *     document's page count (`pagesPerRecord`);
- *   - the combined PDF is re-parsed here, and its count must equal
- *     `records × pagesPerRecord`; the ZIP's entries are each `runExport` results, and their sum
- *     must match the same budget.
+ *   - each record's (or sheet's) `runExport` already re-parses its bytes and proves its count
+ *     equals the document's page count (`pagesPerRecord`);
+ *   - the combined PDF is re-parsed here, and its count must equal the budget's total.
  *
- * A record is expanded with the engine's `expandDocument`, so the open document is never touched
- * and every record gets the same deterministic id suffix the preview uses.
+ * A record is expanded with the engine's `expandDocument` (or packed with `packSheets`, which
+ * expands through it), so the open document is never touched and every record gets the same
+ * deterministic id suffix the preview uses.
  */
-import { expandDocument, type CsvTable, type Document } from "@opub/core";
+import {
+  detectNupSheetPlan,
+  expandDocument,
+  packSheets,
+  packedSheetCount,
+  type CsvTable,
+  type Document,
+} from "@opub/core";
 import { layoutDocument } from "@opub/layout";
 import type { PdfFontLoader, PdfImageSource } from "@opub/pdf";
 import type { FontRegistry } from "@opub/templates";
@@ -79,6 +91,12 @@ export function recordPdfFileName(title: string, index: number, total: number): 
   return `${mergeFileStem(title)}-record-${String(index + 1).padStart(width, "0")}.pdf`;
 }
 
+/** `title-sheet-01.pdf` for one packed multi-up sheet; `index` is 0-based. */
+export function sheetPdfFileName(title: string, index: number, total: number): string {
+  const width = Math.max(2, String(total).length);
+  return `${mergeFileStem(title)}-sheet-${String(index + 1).padStart(width, "0")}.pdf`;
+}
+
 /** One record's page count: merging never adds or removes pages. */
 export function pagesPerRecord(document: Document): number {
   return document.pages.length;
@@ -93,10 +111,17 @@ export function pagesPerRecord(document: Document): number {
  */
 export const MAX_MERGE_PAGES = 2_000;
 
-/** `records × pagesPerRecord`, with the arguments and the total validated for the export gate. */
+/**
+ * `ceil(records / recordsPerSheet) × pages`, with the arguments and the total validated for the
+ * export gate.
+ *
+ * `recordsPerSheet` is `1` for a normal document (one page per record) and the sheet's slot count
+ * for a packed multi-up sheet, where many records share one page.
+ */
 export function mergedPageBudget(
   recordCount: number,
   pages: number,
+  recordsPerSheet = 1,
 ): { recordCount: number; pagesPerRecord: number; totalPages: number } {
   if (!Number.isInteger(recordCount) || recordCount < 1) {
     throw new Error("The CSV has no records to export.");
@@ -104,7 +129,10 @@ export function mergedPageBudget(
   if (!Number.isInteger(pages) || pages < 1) {
     throw new Error("The document has no pages to export.");
   }
-  const totalPages = recordCount * pages;
+  if (!Number.isInteger(recordsPerSheet) || recordsPerSheet < 1) {
+    throw new Error("A sheet must hold at least one record.");
+  }
+  const totalPages = packedSheetCount(recordCount, recordsPerSheet) * pages;
   if (totalPages > MAX_MERGE_PAGES) {
     throw new Error(
       `This export would produce ${totalPages.toLocaleString("en-US")} PDF pages; one run is limited to ${MAX_MERGE_PAGES.toLocaleString("en-US")}. Narrow the record range (From / To) and export the rest in another run.`,
@@ -139,52 +167,83 @@ async function countPdfPages(bytes: Uint8Array): Promise<number> {
 export async function runMergeExport(options: MergeExportOptions): Promise<MergeExportResult> {
   const { document, table, registry, kind, loadFont, images, onProgress, signal } = options;
   signal?.throwIfAborted();
-  const budget = mergedPageBudget(table.rows.length, pagesPerRecord(document));
+  // A multi-up sheet packs many records per page; `=== 1` is the ordinary one-page-per-record path.
+  const plan = detectNupSheetPlan(document);
+  const recordsPerSheet = plan === null ? 1 : plan.slotCount;
+  const budget = mergedPageBudget(table.rows.length, pagesPerRecord(document), recordsPerSheet);
   const report = (stage: ExportProgress["stage"], message: string): void =>
     onProgress?.({ stage, message });
 
-  report("preparing", `Expanding ${budget.recordCount} records…`);
-  const { documents } = expandDocument(document, table);
-
-  const parts: Uint8Array[] = [];
-  const names: string[] = [];
-  for (const [index, recordDocument] of documents.entries()) {
-    signal?.throwIfAborted();
-    report("rendering", `Rendering record ${index + 1} of ${budget.recordCount}…`);
-    const layout = layoutDocument(recordDocument, registry);
+  /** Lays one (record or sheet) document out, exports it, and proves its page count. */
+  const renderOne = async (doc: Document, label: string): Promise<Uint8Array> => {
+    const layout = layoutDocument(doc, registry);
     const request = buildExportRequest({
       mode: "standard",
       pageRange: "all",
       bleed: false,
       crop: false,
-      pageCount: recordDocument.pages.length,
-      title: `${document.title} record ${index + 1}`,
+      pageCount: doc.pages.length,
+      title: label,
     });
-    const result = await runExport(recordDocument, layout, {
+    const result = await runExport(doc, layout, {
       request,
       loadFont,
       ...(images === undefined ? {} : { images }),
     });
     if (result.pageCount !== budget.pagesPerRecord) {
       throw new Error(
-        `Record ${index + 1} produced ${result.pageCount} page(s); the document has ${budget.pagesPerRecord}.`,
+        `${label} produced ${result.pageCount} page(s); the document has ${budget.pagesPerRecord}.`,
       );
     }
-    signal?.throwIfAborted();
-    parts.push(result.bytes);
-    names.push(recordPdfFileName(document.title, index, budget.recordCount));
+    return result.bytes;
+  };
+
+  const parts: Uint8Array[] = [];
+  const names: string[] = [];
+  const expectedParts = packedSheetCount(budget.recordCount, recordsPerSheet);
+
+  if (recordsPerSheet > 1) {
+    // Packed multi-up: one document per sheet, consecutive records in consecutive slots.
+    report("preparing", `Packing ${budget.recordCount} records onto ${expectedParts} sheet(s)…`);
+    const { sheets } = packSheets(document, table.rows, recordsPerSheet);
+    if (sheets.length !== expectedParts) {
+      throw new Error(
+        `Packed ${sheets.length} sheet(s) from ${budget.recordCount} records; expected ${expectedParts}.`,
+      );
+    }
+    for (const [index, sheet] of sheets.entries()) {
+      signal?.throwIfAborted();
+      report("rendering", `Rendering sheet ${index + 1} of ${expectedParts}…`);
+      parts.push(await renderOne(sheet, `${document.title} sheet ${index + 1}`));
+      names.push(sheetPdfFileName(document.title, index, expectedParts));
+      signal?.throwIfAborted();
+    }
+  } else {
+    report("preparing", `Expanding ${budget.recordCount} records…`);
+    const { documents } = expandDocument(document, table);
+    for (const [index, recordDocument] of documents.entries()) {
+      signal?.throwIfAborted();
+      report("rendering", `Rendering record ${index + 1} of ${budget.recordCount}…`);
+      parts.push(await renderOne(recordDocument, `${document.title} record ${index + 1}`));
+      names.push(recordPdfFileName(document.title, index, budget.recordCount));
+      signal?.throwIfAborted();
+    }
   }
 
   signal?.throwIfAborted();
   const totalBytes = parts.reduce((sum, part) => sum + part.length, 0);
-  if (parts.length !== budget.recordCount) {
-    throw new Error(`Exported ${parts.length} record(s); the CSV has ${budget.recordCount}.`);
+  if (parts.length !== expectedParts) {
+    throw new Error(
+      recordsPerSheet > 1
+        ? `Exported ${parts.length} sheet(s); ${budget.recordCount} records fill ${expectedParts} sheet(s).`
+        : `Exported ${parts.length} record(s); the CSV has ${budget.recordCount}.`,
+    );
   }
 
   if (kind === "zip") {
-    report("validating", `Packing ${budget.recordCount} PDFs…`);
+    report("validating", `Packing ${expectedParts} PDFs…`);
     const entries: ZipEntry[] = parts.map((bytes, index) => ({
-      name: names[index] ?? `record-${index + 1}.pdf`,
+      name: names[index] ?? `part-${index + 1}.pdf`,
       bytes,
     }));
     const bytes = zipStore(entries);
@@ -203,7 +262,8 @@ export async function runMergeExport(options: MergeExportOptions): Promise<Merge
   const pageCount = await countPdfPages(bytes);
   if (pageCount !== budget.totalPages) {
     throw new Error(
-      `Merged export has ${pageCount} page(s); ${budget.recordCount} records × ${budget.pagesPerRecord} pages is ${budget.totalPages}.`,
+      `Merged export has ${pageCount} page(s); ${budget.recordCount} records on ` +
+        `${expectedParts} sheet(s) of ${budget.pagesPerRecord} page(s) is ${budget.totalPages}.`,
     );
   }
   report(

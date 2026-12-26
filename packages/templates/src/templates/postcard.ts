@@ -4,7 +4,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
 
 export const POSTCARD_ID = "postcard";
 
@@ -22,7 +22,7 @@ export function buildPostcard(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-pc-kicker": { id: "ps-pc-kicker", name: "Kicker", lineHeight: 1.2, spaceAfterPt: 8 },
         "ps-pc-title": { id: "ps-pc-title", name: "Title", lineHeight: 1.05, spaceAfterPt: 10 },
@@ -92,7 +92,7 @@ export function buildPostcard(): DocumentInput {
           color: "#9a9a9a",
         },
       },
-    },
+    }),
     stories: {
       "s-pc-kicker": {
         id: "s-pc-kicker",

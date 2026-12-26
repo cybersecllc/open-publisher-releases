@@ -1,28 +1,37 @@
 /**
- * Issue #472: a saved `.opub` carries `preview.png`.
+ * Issue #472: a saved `.opub` carries `preview.png` as a declared, digest-checked asset.
  *
- * `serializeOpub` has always accepted an optional `preview` entry and `docs/DOCUMENT_SCHEMA.md` §1
- * documents the thumbnail, but nothing ever produced one. `apps/web/src/io/preview.ts` is the
- * producer and `serializeCurrentDocument` (session.ts) is the only consumer; this file is the proof
- * that both ends agree, on the real bytes the format would carry:
+ * `docs/DOCUMENT_SCHEMA.md` §1 documents the thumbnail, but nothing produced one and it used to ride
+ * along as an undeclared root entry no digest covered. `apps/web/src/io/preview.ts` is the producer,
+ * `session.ts` strips it on open and re-declares it on save, and `withPreviewAsset` /
+ * `assetEntryPath` in `@opub/core` make it an ordinary `AssetEntry` with `role: "preview"`. This file
+ * is the proof that both ends agree, on the real bytes the format would carry:
  *
  *   1. **success** — page 1 of a two-page document is exported through the real `exportToPdf`,
  *      rasterised by the *native* backend (`@opub/pdf/raster`, injected through the port) at the
  *      module's own 72 dpi, cached by `refreshPreviewPng`, and written by a real save. The archive
- *      that lands in the bridge is reopened with `deserializeOpub` and must carry a `preview`
- *      entry equal to the rendered PNG, at 612 × 792 for US Letter (points, 1 in = 72 pt).
+ *      that lands in the bridge is reopened with `deserializeOpub` and must carry a `preview` equal
+ *      to the rendered PNG, at 612 × 792 for US Letter (points, 1 in = 72 pt), declared in
+ *      `document.assets` with the digest of those bytes.
  *   2. **failure** — a rasteriser that throws leaves the cache empty, warns exactly once for the
  *      session (two failures, two documents, one line), and the save still produces a valid
- *      archive with no `preview` entry. A thumbnail must never fail or slow a save.
- *   3. **determinism** — `.opub` bytes are a function of `(document, assets, preview, clock)`, so
- *      two serializations with a fixed clock and fixed preview bytes are byte-identical.
+ *      archive with no preview declaration. A thumbnail must never fail or slow a save.
+ *   3. **determinism** — `.opub` bytes are a function of `(document, assets, clock)`, so two
+ *      serializations with a fixed clock and fixed preview bytes are byte-identical.
  *   4. **one layout engine** — `io/preview.ts` must not name `layoutDocument` nor import any value
  *      from `@opub/layout`: the layout is handed in, and nothing in the thumbnail path re-measures
  *      or re-wraps text (`docs/LESSONS.md` rule 28).
  */
 import { readFile } from "node:fs/promises";
 
-import { deserializeOpub, serializeOpub } from "@opub/core";
+import {
+  PREVIEW_ASSET_ID,
+  deserializeOpub,
+  hasPreviewAsset,
+  serializeOpub,
+  sha256Hex,
+  withPreviewAsset,
+} from "@opub/core";
 import { layoutDocument, type LayoutResult } from "@opub/layout";
 import { rasterisePdf } from "@opub/pdf/raster";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +48,7 @@ import {
 } from "../../apps/web/src/io/preview.js";
 import {
   OPUB_APP_VERSION,
+  openOpubBytes,
   resetIoSessionForTests,
   saveDocumentAsToDesktop,
 } from "../../apps/web/src/io/session.js";
@@ -158,6 +168,14 @@ describe("preview.png on a successful render", () => {
     expect(opened.preview).toBeDefined();
     expect(sameBytes(opened.preview, cached as Uint8Array)).toBe(true);
     expect(pngSize(opened.preview as Uint8Array)).toEqual(LETTER_PX);
+    // The thumbnail is declared, not a side-channel entry: document.json names it with role
+    // "preview" and the digest of exactly those bytes, which is what the reader just verified.
+    const entry = opened.document.assets[PREVIEW_ASSET_ID];
+    expect(entry?.role).toBe("preview");
+    expect(entry?.mimeType).toBe("image/png");
+    expect(entry?.sha256).toBe(sha256Hex(cached as Uint8Array));
+    expect(entry?.widthPx).toBe(LETTER_PX.width);
+    expect(entry?.heightPx).toBe(LETTER_PX.height);
     // The archive is otherwise intact: both pages survive, only the thumbnail is page 1.
     expect(opened.document.pages).toHaveLength(2);
     expect(opened.document.title).toBe(current.title);
@@ -165,7 +183,39 @@ describe("preview.png on a successful render", () => {
     expect(opened.manifest.appVersion).toBe(OPUB_APP_VERSION);
   });
 
-  it("is the same bytes whether the archive is built from the cache or from a copy", async () => {
+  it("survives open → save: stripped on open, re-declared with a fresh digest on save", async () => {
+    const source = makeCurrent(twoPageDocument());
+    const png = await renderPreviewPng({
+      document: source,
+      layout: layoutOf(source),
+      loadFont: readFontBinary,
+      images: {},
+      rasterise: rasterisePdf,
+    });
+    const archive = serializeOpub({
+      document: withPreviewAsset(source, png),
+      assets: { [PREVIEW_ASSET_ID]: png },
+      appVersion: OPUB_APP_VERSION,
+      now: FIXED_NOW,
+    });
+
+    await expect(openOpubBytes(archive, "preview.opub")).resolves.toBe(true);
+
+    // The editor's document carries no thumbnail: it is derived data the canvas will re-render.
+    const openedDocument = useDocumentStore.getState().document;
+    expect(hasPreviewAsset(openedDocument)).toBe(false);
+    expect(useAssetStore.getState().assets[PREVIEW_ASSET_ID]).toBeUndefined();
+    // ...but the bytes it was opened with are the cache, so an untouched re-save keeps them.
+    expect(sameBytes(cachedPreviewPng(openedDocument), png)).toBe(true);
+
+    const { bridge, written } = capturingBridge();
+    await expect(saveDocumentAsToDesktop(bridge)).resolves.toBe(true);
+    const resaved = deserializeOpub(written());
+    expect(sameBytes(resaved.preview, png)).toBe(true);
+    expect(resaved.document.assets[PREVIEW_ASSET_ID]?.sha256).toBe(sha256Hex(png));
+  });
+
+  it("stores the render at the root preview.png entry the format names, not under assets/", async () => {
     const current = makeCurrent(twoPageDocument());
     const layout = layoutOf(current);
     const png = await renderPreviewPng({
@@ -177,20 +227,26 @@ describe("preview.png on a successful render", () => {
     });
 
     const direct = serializeOpub({
-      document: current,
-      assets: {},
-      preview: png,
+      document: withPreviewAsset(current, png),
+      assets: { [PREVIEW_ASSET_ID]: png },
       appVersion: APP_VERSION,
       now: FIXED_NOW,
     });
+    // A copy of the same bytes declares the same digest, so the archive is identical: nothing in
+    // the path depends on the array identity a caller happened to hand in.
     const fromCopy = serializeOpub({
-      document: current,
-      assets: {},
-      preview: Uint8Array.from(png),
+      document: withPreviewAsset(current, Uint8Array.from(png)),
+      assets: { [PREVIEW_ASSET_ID]: Uint8Array.from(png) },
       appVersion: APP_VERSION,
       now: FIXED_NOW,
     });
     expect(Buffer.from(direct).equals(Buffer.from(fromCopy))).toBe(true);
+
+    // The entry is verified where the format says it lives: `assets/preview.png` would be an
+    // undeclared extra file the reader refuses to treat as the thumbnail.
+    const opened = deserializeOpub(direct);
+    expect(Object.keys(opened.assets)).toEqual([PREVIEW_ASSET_ID]);
+    expect(sha256Hex(opened.assets[PREVIEW_ASSET_ID] as Uint8Array)).toBe(sha256Hex(png));
   });
 });
 
@@ -258,44 +314,39 @@ describe("a failing rasteriser", () => {
 
 describe("archive determinism with a preview", () => {
   it("is byte-identical for a fixed clock and fixed preview bytes", () => {
-    const document = twoPageDocument();
     // Any bytes are legal for the entry (the format does not validate the PNG); these stand in for
     // a rendered thumbnail, so the assertion covers the ZIP entry and its ordering, not the encoder.
+    // The digest is recomputed from these bytes by `withPreviewAsset` — never copied from a fixture.
     const preview = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 
-    const one = serializeOpub({
-      document,
-      assets: {},
-      preview,
-      appVersion: APP_VERSION,
-      now: FIXED_NOW,
-    });
-    const two = serializeOpub({
-      document,
-      assets: {},
-      preview: Uint8Array.from(preview),
-      appVersion: APP_VERSION,
-      now: FIXED_NOW,
-    });
+    const build = () =>
+      serializeOpub({
+        document: withPreviewAsset(twoPageDocument(), Uint8Array.from(preview)),
+        assets: { [PREVIEW_ASSET_ID]: Uint8Array.from(preview) },
+        appVersion: APP_VERSION,
+        now: FIXED_NOW,
+      });
+    const one = build();
+    const two = build();
 
     expect(one.length).toBe(two.length);
-    expect(Buffer.from(one).equals(Buffer.from(two))).toBe(true);
+    expect(Array.from(one)).toEqual(Array.from(two));
 
     const opened = deserializeOpub(one);
     expect(sameBytes(opened.preview, preview)).toBe(true);
+    expect(opened.document.assets[PREVIEW_ASSET_ID]?.sha256).toBe(sha256Hex(preview));
   });
 
-  it("only adds the entry when a preview is supplied", () => {
-    const document = twoPageDocument();
+  it("only carries the entry when the document declares a preview asset", () => {
+    const preview = Uint8Array.from([1, 2, 3]);
     const withPreview = serializeOpub({
-      document,
-      assets: {},
-      preview: Uint8Array.from([1, 2, 3]),
+      document: withPreviewAsset(twoPageDocument(), preview),
+      assets: { [PREVIEW_ASSET_ID]: preview },
       appVersion: APP_VERSION,
       now: FIXED_NOW,
     });
     const without = serializeOpub({
-      document,
+      document: twoPageDocument(),
       assets: {},
       appVersion: APP_VERSION,
       now: FIXED_NOW,

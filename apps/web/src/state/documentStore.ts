@@ -13,9 +13,16 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type { TextCaret } from "../editing/textEdit.js";
 import { nextMasterName } from "../masters/masterPages.js";
+import { lockedThroughAncestors } from "../selection/contextMenu.js";
 import { placementFromDraw } from "../selection/drawPlacement.js";
+import {
+  formatPainterCapture,
+  formatPainterCommand,
+  type FormatPainterCapture,
+} from "../selection/formatPainter.js";
 import type { TransformHud } from "../selection/hud.js";
 import { createObjectCommand } from "../selection/objectActions.js";
+import { selectedObjects } from "../selection/objects.js";
 import type { SmartGuide } from "../selection/snapping.js";
 import { createBlankDocument, newMasterPageId, newObjectId, newPageId } from "./newDocument";
 import { PAGE_GAP_PT, pagePosition, pageSides, stackSizePt } from "./pageLayout";
@@ -129,6 +136,9 @@ export interface DrawCommit {
   readonly pageHeightPt: number;
 }
 
+/** Which half of the Find & Replace dialog is showing (#480). */
+export type FindReplaceMode = "find" | "replace";
+
 export interface DocumentStore {
   document: Document;
   activePageIndex: number;
@@ -160,6 +170,12 @@ export interface DocumentStore {
   showFlow: boolean;
   showGuides: boolean;
   snapToGuides: boolean;
+  /**
+   * Preview Mode (#479): hide every non-printing overlay so the page can be proofed on its own.
+   * View state exactly like `showGrid`; `App` mirrors it onto the shell as `data-preview` and the
+   * stylesheet does the hiding, so no panel is unmounted and every open drawer survives the toggle.
+   */
+  previewMode: boolean;
   guideDraft: GuideDraft | null;
   /**
    * Indicator lines for the drag or resize in flight (#26). Transient view state: it is set on every
@@ -187,6 +203,27 @@ export interface DocumentStore {
    * exactly like a centred insert.
    */
   drawTool: CreatableKind | null;
+
+  /**
+   * Style captured by the Format painter (#484), or `null` for Select mode. View state only: the
+   * capture is plain data, and the one click that paints it issues one typed command
+   * (`SetObjectStyle` or a single `UpdateText`), so it is one undo step exactly like the control
+   * the user could have used by hand.
+   */
+  formatPainter: FormatPainterCapture | null;
+  /**
+   * Captures the style of the single selected object and arms the painter. Returns `false` when
+   * there is no single shape, image or text frame to copy from — the caller keeps Select mode.
+   */
+  armFormatPainter: () => boolean;
+  /** Disarms the painter without touching the document (Escape, the banner's Done). */
+  cancelFormatPainter: () => void;
+  /**
+   * Paints the armed capture onto `objectId` as one command, then disarms. Returns `true` only when
+   * the document actually changed: an incompatible pair, a locked target (refused by
+   * `assertUnlocked`) or a target that already holds the style changes nothing.
+   */
+  applyFormatPainter: (objectId: string) => boolean;
 
   /** Document edits are applied through commands — see {@link executeCommand}. */
   canUndo: boolean;
@@ -277,8 +314,24 @@ export interface DocumentStore {
    * the document is left untouched and the caller keeps dragging.
    */
   executeCommand: (command: Command) => void;
+  /**
+   * Runs several commands as ONE history entry (#480), so a Find & Replace "Replace All" that
+   * touches many stories — and many paragraphs in each — is a single `Ctrl/Cmd+Z`. The commands are
+   * validated and applied in order; if any is refused nothing is adopted. An empty list is a no-op.
+   */
+  executeBatch: (commands: readonly Command[]) => void;
   undo: () => void;
   redo: () => void;
+
+  /**
+   * Find & Replace dialog state (#480) — session state, never serialised. `mode` picks which field
+   * the dialog focuses when it opens; `open` is what the dialog and the toolbar button read.
+   */
+  findReplace: { open: boolean; mode: FindReplaceMode };
+  /** Opens the dialog in `mode` (`"find"` for `Mod+F`, `"replace"` for `Mod+H`). */
+  openFindReplace: (mode?: FindReplaceMode) => void;
+  /** Closes the dialog; the caller restores focus, since the dialog is not a focus trap. */
+  closeFindReplace: () => void;
 
   /**
    * Links `fromFrameId` to `toFrameId` through the `LinkFrames` command (issue #29), so text flows
@@ -317,6 +370,15 @@ export interface DocumentStore {
   setShowFlow: (show: boolean) => void;
   setShowGuides: (show: boolean) => void;
   setSnapToGuides: (snap: boolean) => void;
+  /**
+   * Preview Mode (#479): shows the page alone, with the editor's non-printing chrome suppressed.
+   * View state exactly like `showGrid` — never part of the document, never marked dirty, and it is
+   * not pushed onto the undo stack. The other view options are *not* rewritten while it is on, so
+   * leaving the mode restores whatever the user had (grid off stays off, guides on come back).
+   */
+  setPreviewMode: (show: boolean) => void;
+  /** Flips {@link previewMode}; the `W` key and the toolbar's Preview button both call this. */
+  togglePreviewMode: () => void;
   setGuideDraft: (draft: GuideDraft | null) => void;
   /**
    * Adds a guide to the active page and returns its id (`null` when the position is not finite or
@@ -482,12 +544,15 @@ export const useDocumentStore = create<DocumentStore>()(
     showFlow: false,
     showGuides: true,
     snapToGuides: true,
+    previewMode: false,
     guideDraft: null,
     snapGuides: [],
     transformHud: null,
     textEdit: null,
     textSelection16: null,
     drawTool: null,
+    formatPainter: null,
+    findReplace: { open: false, mode: "find" },
 
     canUndo: false,
     canRedo: false,
@@ -510,6 +575,7 @@ export const useDocumentStore = create<DocumentStore>()(
         state.textEdit = null;
         state.textSelection16 = null;
         state.drawTool = null;
+        state.formatPainter = null;
         state.canUndo = false;
         state.canRedo = false;
         // A replacement, not an edit: the adopted document *is* what the session has, nothing of
@@ -533,6 +599,17 @@ export const useDocumentStore = create<DocumentStore>()(
     clearDirty: () =>
       set((state) => {
         state.dirty = false;
+      }),
+
+    openFindReplace: (mode = "find") =>
+      set((state) => {
+        state.findReplace.open = true;
+        state.findReplace.mode = mode;
+      }),
+
+    closeFindReplace: () =>
+      set((state) => {
+        state.findReplace.open = false;
       }),
 
     setDisplayUnit: (unit) => {
@@ -684,6 +761,59 @@ export const useDocumentStore = create<DocumentStore>()(
         draft.drawTool = kind;
       }),
 
+    armFormatPainter: () => {
+      const state = get();
+      const page = state.document.pages[state.activePageIndex];
+      if (page === undefined) return false;
+      const selected = selectedObjects(page, state.selectedObjectIds);
+      // Exactly one top-level object: "copy this object's style" has no meaning for a marquee or a
+      // group, and a group/table has no style the painter can carry anyway.
+      if (selected.length !== 1) return false;
+      const capture = formatPainterCapture(state.document, selected[0]!);
+      if (capture === null) return false;
+      set((draft) => {
+        draft.formatPainter = capture;
+        // One canvas mode at a time: arming the painter leaves crop and draw.
+        draft.cropObjectId = null;
+        draft.drawTool = null;
+      });
+      return true;
+    },
+
+    cancelFormatPainter: () =>
+      set((draft) => {
+        draft.formatPainter = null;
+      }),
+
+    applyFormatPainter: (objectId) => {
+      const state = get();
+      const capture = state.formatPainter;
+      if (capture === null) return false;
+      const page = state.document.pages[state.activePageIndex];
+      if (page === undefined) return false;
+      const target = findObjectById(page.objects, objectId);
+      if (target === undefined) return false;
+      const story = target.type === "text" ? state.document.stories[target.storyId] : undefined;
+      const command = formatPainterCommand(capture, target, {
+        pageId: page.id,
+        ...(story === undefined ? {} : { paragraphs: story.paragraphs }),
+        // `UpdateText` has no `assertUnlocked`: hand the painter the ancestor-aware lock answer so
+        // a protected frame is refused instead of restyled through the story.
+        targetLocked: target.locked || lockedThroughAncestors(page.objects, target.id),
+      });
+      // One click, one paint: whether or not the command lands, the painter returns to Select mode
+      // (an incompatible or locked target is refused, not left armed forever).
+      set((draft) => {
+        draft.formatPainter = null;
+      });
+      if (command === null) return false;
+      const before = get().document;
+      get().executeCommand(command);
+      const applied = get().document !== before;
+      if (applied) get().setSelection([target.id]);
+      return applied;
+    },
+
     commitDraw: (draw) => {
       const state = get();
       const pageId = draw.pageId;
@@ -744,6 +874,32 @@ export const useDocumentStore = create<DocumentStore>()(
         // stale until the next save (issue #203).
         state.dirty = true;
         // A master-edit session cannot outlive the master it pointed at (undo may remove it).
+        if (
+          state.masterEditId !== null &&
+          state.document.masterPages[state.masterEditId] === undefined
+        ) {
+          state.masterEditId = null;
+        }
+      });
+    },
+
+    executeBatch: (commands) => {
+      if (commands.length === 0) return;
+      const engine = engineFor(get().document);
+      let result;
+      try {
+        result = engine.executeBatch(commands);
+      } catch (error) {
+        // One refused command rolls the whole batch back inside the engine, so the document and
+        // both history stacks stay exactly as they were.
+        if (error instanceof CommandError) return;
+        throw error;
+      }
+      set((state) => {
+        state.document = result.document;
+        state.canUndo = engine.canUndo;
+        state.canRedo = engine.canRedo;
+        state.dirty = true;
         if (
           state.masterEditId !== null &&
           state.document.masterPages[state.masterEditId] === undefined
@@ -910,6 +1066,20 @@ export const useDocumentStore = create<DocumentStore>()(
     setShowGuides: (show) =>
       set((draft) => {
         draft.showGuides = show;
+      }),
+
+    // Preview Mode (#479). Both entry points — the `W` key and the toolbar button — land here, and
+    // neither writes anything but this one boolean: the grid/guide/flow flags, the selection, the
+    // zoom and the document are all left exactly as they were, so leaving the mode restores the
+    // previous chrome instead of re-showing everything.
+    setPreviewMode: (show) =>
+      set((draft) => {
+        draft.previewMode = show;
+      }),
+
+    togglePreviewMode: () =>
+      set((draft) => {
+        draft.previewMode = !draft.previewMode;
       }),
 
     setSnapToGuides: (snap) =>

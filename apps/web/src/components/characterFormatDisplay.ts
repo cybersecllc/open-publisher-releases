@@ -17,7 +17,7 @@
  * Pure and DOM-free: the Inspector and the quick-format bar both import this, and the unit test
  * asserts the mixed/concrete outcomes without a browser.
  */
-import type { Document, Paragraph, TextRun } from "@opub/core";
+import type { Document, Paragraph, TextRun, TextTransform } from "@opub/core";
 import { CHARACTER_STYLE_DEFAULTS, resolveRunStyle } from "@opub/core";
 
 import { caretFromTextOffset, storyText, type TextRange16 } from "../editing/textEdit.js";
@@ -36,6 +36,10 @@ export interface CharacterFormatDisplay {
   readonly italic: Mixed<boolean>;
   readonly underline: Mixed<boolean>;
   readonly strikethrough: Mixed<boolean>;
+  /** Tracking in points (#481): the resolved value, so a named style's tracking is what is shown. */
+  readonly letterSpacingPt: Mixed<number>;
+  /** Non-destructive text case (#481) — resolved, never the raw run field. */
+  readonly textTransform: Mixed<TextTransform>;
   readonly color: Mixed<string>;
   /** How many runs the range resolved against; `0` never reaches this shape. */
   readonly runCount: number;
@@ -125,6 +129,8 @@ export function characterFormatDisplay(
     italic: common(resolved.map((style) => style.italic)),
     underline: common(resolved.map((style) => style.underline)),
     strikethrough: common(resolved.map((style) => style.strikethrough)),
+    letterSpacingPt: common(resolved.map((style) => style.letterSpacingPt)),
+    textTransform: common(resolved.map((style) => style.textTransform)),
     color: common(resolved.map((style) => style.color)),
     runCount: targeted.length,
   };

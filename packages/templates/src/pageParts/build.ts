@@ -25,7 +25,8 @@ import {
   type Story,
 } from "@opub/core";
 
-import { pagePartSpec, type PagePartId } from "./parts.js";
+import { pagePartSpec, type PagePartId, type PagePartOptions } from "./parts.js";
+import type { CalendarMonth } from "./calendar.js";
 import type {
   PagePartSpec,
   PartBox,
@@ -305,6 +306,11 @@ export interface BuildPagePartRequest {
   readonly pageIndex?: number;
   /** Accent colour (`#RRGGBB`) driving `$accent`; defaults to {@link DEFAULT_PART_ACCENT}. */
   readonly accentColor?: string;
+  /**
+   * The month the Monthly Calendar part draws (#490); ignored by every other part. Same month in,
+   * same grid out — the builder never reads a clock.
+   */
+  readonly calendar?: CalendarMonth;
 }
 
 /** A built part: the group to insert, the stories its frames name, and how it fitted. */
@@ -320,8 +326,8 @@ export interface BuiltPagePart {
 }
 
 /** Resolve a part id to its spec, throwing the way `createTemplate` does for an unknown id. */
-function requiredSpec(partId: PagePartId): PagePartSpec {
-  const spec = pagePartSpec(partId);
+function requiredSpec(partId: PagePartId, options?: PagePartOptions): PagePartSpec {
+  const spec = pagePartSpec(partId, options);
   if (spec === undefined) {
     throw new Error(`Unknown page part id "${String(partId)}"`);
   }
@@ -330,7 +336,10 @@ function requiredSpec(partId: PagePartId): PagePartSpec {
 
 /** Builds the part's objects and stories without touching a document. */
 export function buildPagePart(request: BuildPagePartRequest): BuiltPagePart {
-  const spec = requiredSpec(request.partId);
+  const spec = requiredSpec(
+    request.partId,
+    request.calendar === undefined ? undefined : { calendar: request.calendar },
+  );
   const accent = request.accentColor ?? DEFAULT_PART_ACCENT;
   const margin = marginBoxForPage(request.pageSetup, request.pageIndex ?? 0);
 

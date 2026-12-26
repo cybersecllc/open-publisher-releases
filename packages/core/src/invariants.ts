@@ -17,8 +17,8 @@
  * Pure and browser-safe: no DOM, no node: APIs, no mutation of the input document.
  */
 
-import type { Document, PageObject } from "./schema.js";
-import { MAX_GROUP_DEPTH } from "./schema.js";
+import type { AssetEntry, Document, ImageFrameObject, Link, PageObject } from "./schema.js";
+import { MAX_GROUP_DEPTH, pdfPageIndexOf } from "./schema.js";
 
 /** Every kind of invariant a document can violate. */
 export type ViolationCode =
@@ -29,6 +29,7 @@ export type ViolationCode =
   | "bad-object-dimension"
   | "bad-opacity"
   | "bad-stroke-width"
+  | "bad-cell-padding"
   | "missing-story"
   | "missing-asset"
   | "missing-character-style"
@@ -46,7 +47,12 @@ export type ViolationCode =
   | "asymmetric-frame-link"
   | "frame-story-mismatch"
   | "id-key-mismatch"
-  | "group-too-deep";
+  | "preview-asset-mime"
+  | "duplicate-preview-asset"
+  | "pdf-page-out-of-range"
+  | "pdf-page-index-not-pdf"
+  | "group-too-deep"
+  | "dangling-link-target";
 
 /** Path from the document root to the offending node: keys and numeric indices. */
 export type ViolationPath = ReadonlyArray<string | number>;
@@ -90,8 +96,15 @@ export function validateDocument(doc: Document): Violation[] {
 
   checkStyles(doc, violations);
   checkIdKeyAgreement(doc, violations);
+  checkPreviewAssets(doc, violations);
   checkStoryStyles(doc, violations);
   checkPageSetup(doc, violations);
+
+  // Link targets (#486): a `{ kind: "page" }` link is only meaningful when the page it names is
+  // in this document. The scheme allowlist is a single-field rule and lives in `schema.ts`; what
+  // page ids exist is document-wide, so it is checked here, after the ids are known.
+  const pageIds = new Set<string>();
+  for (const page of doc.pages) pageIds.add(page.id);
 
   const firstPageIndexById = new Map<string, number>();
   doc.pages.forEach((page, pageIndex) => {
@@ -127,6 +140,7 @@ export function validateDocument(doc: Document): Violation[] {
       frames,
       new Map(),
       1,
+      pageIds,
     );
   });
 
@@ -141,7 +155,23 @@ export function validateDocument(doc: Document): Violation[] {
       frames,
       new Map(),
       1,
+      pageIds,
     );
+  }
+
+  // Run-level links (#486) live on stories, which are shared by every frame that flows them, so
+  // they are checked once over the story graph rather than per frame.
+  for (const [storyId, story] of Object.entries(doc.stories)) {
+    story.paragraphs.forEach((paragraph, paragraphIndex) => {
+      paragraph.runs.forEach((run, runIndex) => {
+        checkLinkTarget(
+          run.link,
+          ["stories", storyId, "paragraphs", paragraphIndex, "runs", runIndex, "link"],
+          pageIds,
+          violations,
+        );
+      });
+    });
   }
 
   checkFrameLinks(frames, violations);
@@ -188,6 +218,39 @@ function checkStyles(doc: Document, violations: Violation[]): void {
       });
     }
   }
+}
+
+/**
+ * A document carries at most one preview thumbnail, it is a PNG, and it is addressed by the
+ * container's own `preview.png` entry (issue #472).
+ *
+ * The thumbnail is declared in `document.assets` — rather than left as an unverified root entry —
+ * so its bytes are covered by an `AssetEntry.sha256` like every other asset and the reader refuses
+ * a tampered preview with the same `asset-sha256-mismatch` code. Two declarations would collide on
+ * that one container path, and a non-PNG cannot be rasterised back into the format's named entry,
+ * so both are refused before a writer can produce an archive nobody can open.
+ */
+function checkPreviewAssets(doc: Document, violations: Violation[]): void {
+  const previewIds = Object.keys(doc.assets)
+    .filter((assetId) => doc.assets[assetId]?.role === "preview")
+    .sort();
+  previewIds.forEach((assetId, index) => {
+    const entry = doc.assets[assetId]!;
+    if (index > 0) {
+      violations.push({
+        code: "duplicate-preview-asset",
+        path: ["assets", assetId],
+        message: `Asset "${assetId}" declares the preview role, but "${previewIds[0]}" already does; a document has one preview.png`,
+      });
+    }
+    if (entry.mimeType !== "image/png") {
+      violations.push({
+        code: "preview-asset-mime",
+        path: ["assets", assetId, "mimeType"],
+        message: `Preview asset "${assetId}" must be image/png (got "${entry.mimeType}"); preview.png is a PNG`,
+      });
+    }
+  });
 }
 
 /**
@@ -281,6 +344,7 @@ function checkObjects(
   frames: FrameRef[],
   seenIds: Map<string, ViolationPath>,
   depth: number,
+  pageIds: ReadonlySet<string>,
 ): void {
   objects.forEach((object, index) => {
     const path: ViolationPath = [...basePath, index];
@@ -296,6 +360,7 @@ function checkObjects(
       seenIds.set(object.id, path);
     }
 
+    checkObjectLink(object.link, [...path, "link"], pageIds, violations);
     checkObject(doc, object, path, violations);
 
     if (object.type === "text") {
@@ -329,9 +394,39 @@ function checkObjects(
         frames,
         seenIds,
         depth + 1,
+        pageIds,
       );
     }
   });
+}
+
+/**
+ * Checks one link's target (#486). A `url` link was already scheme-checked by the schema and is
+ * not re-validated here; a `page` link names a page that must exist in this document.
+ */
+function checkLinkTarget(
+  link: Link | undefined,
+  path: ViolationPath,
+  pageIds: ReadonlySet<string>,
+  violations: Violation[],
+): void {
+  if (link === undefined || link.kind !== "page") return;
+  if (pageIds.has(link.pageId)) return;
+  violations.push({
+    code: "dangling-link-target",
+    path,
+    message: `Link references missing page "${link.pageId}"`,
+  });
+}
+
+/** @see checkLinkTarget — the object-level entry, kept named for symmetry with the run-level call. */
+function checkObjectLink(
+  link: Link | undefined,
+  path: ViolationPath,
+  pageIds: ReadonlySet<string>,
+  violations: Violation[],
+): void {
+  checkLinkTarget(link, path, pageIds, violations);
 }
 
 function checkObject(
@@ -360,6 +455,8 @@ function checkObject(
           path,
           message: `Image frame "${object.id}" references missing asset "${object.assetId}"`,
         });
+      } else {
+        checkPlacedPdfPage(doc.assets[object.assetId]!, object, path, violations);
       }
       break;
     case "shape":
@@ -392,6 +489,41 @@ function checkObject(
       break;
     case "group":
       break;
+  }
+}
+
+/**
+ * A placed PDF page must be a page that exists: `pdfPageIndex` is only meaningful when the
+ * referenced asset is an `application/pdf` (the importer records `pdfPageCount` from the file), and
+ * the index must fall inside that count. Both are relational — the bytes and the count live on the
+ * asset while the index lives on the frame — so they are checked here, not in the zod layer.
+ *
+ * An absent `pdfPageIndex` means page 1 (`pdfPageIndexOf` returns 0), which is in range for every
+ * PDF that has at least one page, so only an explicit index can fail the range check.
+ */
+function checkPlacedPdfPage(
+  asset: AssetEntry,
+  object: ImageFrameObject,
+  path: ViolationPath,
+  violations: Violation[],
+): void {
+  const index = pdfPageIndexOf(object);
+  if (asset.mimeType !== "application/pdf") {
+    if (object.pdfPageIndex !== undefined) {
+      violations.push({
+        code: "pdf-page-index-not-pdf",
+        path: [...path, "pdfPageIndex"],
+        message: `Image frame "${object.id}" sets pdfPageIndex, but asset "${asset.id}" is ${asset.mimeType}, not application/pdf`,
+      });
+    }
+    return;
+  }
+  if (asset.pdfPageCount !== undefined && index >= asset.pdfPageCount) {
+    violations.push({
+      code: "pdf-page-out-of-range",
+      path: [...path, "pdfPageIndex"],
+      message: `Image frame "${object.id}" shows page ${index} of asset "${asset.id}", which declares ${asset.pdfPageCount} page${asset.pdfPageCount === 1 ? "" : "s"} (0-based indices 0..${asset.pdfPageCount - 1})`,
+    });
   }
 }
 
@@ -518,6 +650,16 @@ function checkTableShape(
       code: "bad-stroke-width",
       path: [...path, "borderWidthPt"],
       message: `Table "${object.id}" borderWidthPt must be >= 0 (got ${object.borderWidthPt})`,
+    });
+  }
+  // #469: the cell inset is layout input, so a hand-built object (never through the schema) must
+  // not hand the engine a negative or NaN padding. Layout clamps it to half a cell; this rule only
+  // enforces the authoring bound the schema states.
+  if (!Number.isFinite(object.cellPaddingPt) || object.cellPaddingPt < 0) {
+    violations.push({
+      code: "bad-cell-padding",
+      path: [...path, "cellPaddingPt"],
+      message: `Table "${object.id}" cellPaddingPt must be >= 0 (got ${object.cellPaddingPt})`,
     });
   }
   if (object.colWidthsPt.length !== object.cols) {

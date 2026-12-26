@@ -9,12 +9,42 @@
  */
 import type { Document } from "@opub/core";
 import type { LayoutResult } from "@opub/layout";
-import { DEFAULT_BLEED_PT } from "@opub/pdf";
+import { DEFAULT_BLEED_PT, type ImageOptimization } from "@opub/pdf";
 
 /** How the pages are arranged on the sheets. */
 export const EXPORT_MODES = ["standard", "booklet", "nup"] as const;
 
 export type ExportMode = (typeof EXPORT_MODES)[number];
+
+/**
+ * The two image-quality presets the PDF dialog offers (M9.2).
+ *
+ * `print` keeps photos at up to 300 dpi of their placed size; `compact` caps them at 150 dpi for
+ * email and web. Only opaque rasters placed smaller than the cap are re-encoded; vectors and
+ * transparent PNGs keep their original bytes, and the `.opub` side-car is never touched.
+ */
+export const IMAGE_QUALITY_OPTIONS = ["print", "compact"] as const;
+
+export type ImageQuality = (typeof IMAGE_QUALITY_OPTIONS)[number];
+
+/** Human labels, in {@link IMAGE_QUALITY_OPTIONS} order. */
+export const IMAGE_QUALITY_LABELS: Readonly<Record<ImageQuality, string>> = {
+  print: "Print - up to 300 dpi",
+  compact: "Email/Web - compact 150 dpi",
+};
+
+/** Used when the dialog has no other choice; press quality is the safe default for a PDF. */
+export const DEFAULT_IMAGE_QUALITY: ImageQuality = "print";
+
+/** The `@opub/pdf` option a preset asks for. Validated by the package before any asset is read. */
+export function imageOptimizationFor(quality: ImageQuality): ImageOptimization {
+  switch (quality) {
+    case "print":
+      return { maxDpi: 300, jpegQuality: 90 };
+    case "compact":
+      return { maxDpi: 150, jpegQuality: 80 };
+  }
+}
 
 /** Human labels, in the order the dialog offers them. */
 export const EXPORT_MODE_LABELS: Readonly<Record<ExportMode, string>> = {
@@ -45,6 +75,8 @@ export interface ExportDialogState {
   readonly rows?: number;
   /** N-up grid columns; defaults to `NUP_DEFAULT_COLS` at export time. */
   readonly cols?: number;
+  /** PDF image quality; defaults to {@link DEFAULT_IMAGE_QUALITY}. Ignored for image output. */
+  readonly imageQuality?: ImageQuality;
   readonly pageCount: number;
   readonly title: string;
 }
@@ -60,6 +92,8 @@ export interface ExportRequest {
   readonly bleedPt: number;
   readonly rows?: number;
   readonly cols?: number;
+  /** Which image-quality preset the PDF was asked for (M9.2). Always resolved. */
+  readonly imageQuality: ImageQuality;
   /** Suggested download name, ending in `.pdf`. */
   readonly fileName: string;
 }
@@ -158,6 +192,7 @@ export function buildExportRequest(state: ExportDialogState): ExportRequest {
     pageIndices,
     marks: { bleed, crop: state.crop, registration },
     bleedPt,
+    imageQuality: state.imageQuality ?? DEFAULT_IMAGE_QUALITY,
     ...(state.mode === "nup" ? { rows: state.rows, cols: state.cols } : {}),
     fileName: exportFileName(state.title, state.mode),
   };

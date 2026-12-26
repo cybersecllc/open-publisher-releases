@@ -17,11 +17,16 @@
  * needed to place a line; the model is already in page space.
  */
 import {
+  flipGradientAxis,
+  flipShadowOffset,
   imageFitPlacement as coreImageFitPlacement,
   imageFrameClip,
   linearGradientAxis,
+  pdfPageIndexOf,
+  placeObjectPoint,
   rotateGradientAxis,
   type Document,
+  type FlipFlags,
   type GradientFill,
   type GroupObject,
   type ImageClipGeometry,
@@ -117,6 +122,12 @@ export interface SvgRunModel {
   readonly baselineY: number;
   readonly widthPt: number;
   readonly fontSizePt: number;
+  /**
+   * Tracking the run was measured with (#481), in points, straight off `LayoutRun`. The canvas
+   * passes it as the SVG `letter-spacing`; it is never recovered from `widthPt`. `0` means the
+   * run is untouched by the feature.
+   */
+  readonly letterSpacingPt: number;
   readonly fontFamily: string;
   readonly fontWeight: 400 | 700;
   readonly fontStyle: "normal" | "italic";
@@ -266,11 +277,30 @@ export interface SvgTableModel {
   readonly cells: readonly SvgTableCellModel[];
 }
 
-/** An image frame: the frame box, the fitted placement, and the mask clip the renderers paint. */
+/** One placed page of an `application/pdf` asset (#492), as a renderer needs it. */
+export interface SvgPdfPageModel {
+  /** 0-based page the frame shows, from core's `pdfPageIndexOf` (absent means page 1). */
+  readonly index: number;
+  /** How many pages the asset declares, or `null` when the document does not say. */
+  readonly pageCount: number | null;
+}
+
+/**
+ * An image frame: the frame box, the fitted placement, and the mask clip the renderers paint.
+ */
 export interface SvgImageModel {
   readonly kind: "image";
   readonly id: string;
   readonly assetId: string;
+  /**
+   * The PDF page this frame shows (#492), or `null` when the asset is not an `application/pdf`.
+   *
+   * Carried on the model so a renderer can ask for the page's rasterised preview without reading
+   * the document: `index` is core's `pdfPageIndexOf` (an absent `pdfPageIndex` is page 1) and
+   * `pageCount` is the asset's declared `pdfPageCount`, or `null` when the document does not
+   * declare one. Geometry is unaffected — a PDF frame lays out exactly like a raster one.
+   */
+  readonly pdfPage: SvgPdfPageModel | null;
   readonly box: SvgBox;
   readonly placed: SvgBox;
   /** Fit mode and crop pan, carried so the crop interaction never has to re-read the document. */
@@ -279,6 +309,12 @@ export interface SvgImageModel {
   readonly cropOffsetY: number;
   readonly scale: number;
   readonly rotationDeg: number;
+  /**
+   * The frame's flip (#483). The renderer mirrors the frame's content about the box centre, which
+   * is what the PDF exporter's innermost `scale(-1, 1)` does — mirror first, then rotate.
+   */
+  readonly flipX?: boolean;
+  readonly flipY?: boolean;
   readonly cornerRadiusPt: number;
   /** The frame's shape mask (#211), as the document stores it. */
   readonly maskShape: ImageMaskShape;
@@ -466,11 +502,19 @@ function gradientModel(
   gradient: GradientFill,
   box: SvgBox,
   alpha: number,
+  flip?: FlipFlags,
 ): SvgGradientModel | null {
   const start = scalePaint(parsePaint(gradient.startColor), alpha);
   const end = scalePaint(parsePaint(gradient.endColor), alpha);
   if (start === null || end === null) return null;
-  const axis = linearGradientAxis(box, gradient.angleDeg);
+  // A flipped object's gradient runs the way the mirrored shape does (#483): mirror the axis about
+  // the box centre first, then rotation is applied on top — the same order as `placeObjectPoint`.
+  const axis = flipGradientAxis(
+    linearGradientAxis(box, gradient.angleDeg),
+    box,
+    flip?.flipX,
+    flip?.flipY,
+  );
   return {
     id: `gradient-${id}`,
     startColor: start.color,
@@ -489,11 +533,12 @@ function objectGradient(
   object: { readonly id: string; readonly gradientFill?: GradientFill | null },
   box: SvgBox,
   alpha: number,
+  flip?: FlipFlags,
 ): SvgGradientModel | null {
   const gradient = object.gradientFill;
   return gradient === null || gradient === undefined
     ? null
-    : gradientModel(object.id, gradient, box, alpha);
+    : gradientModel(object.id, gradient, box, alpha, flip);
 }
 
 /**
@@ -506,15 +551,19 @@ function objectGradient(
 export function shadowModel(
   shadow: Shadow | null | undefined,
   alpha: number,
+  flip?: FlipFlags,
 ): SvgShadowValue | null {
   if (shadow === null || shadow === undefined) return null;
   const paint = parsePaint(shadow.color);
   if (paint === null) return null;
   const opacity = paint.opacity * alpha;
   if (!(opacity > 0)) return null;
+  // The filter is painted in the object's own (untransformed) user space, so a flipped object's
+  // shadow offset crosses the frame centre here rather than in the renderer (#483).
+  const offset = flipShadowOffset(shadow.offsetXPt, shadow.offsetYPt, flip);
   return {
-    offsetXPt: shadow.offsetXPt,
-    offsetYPt: shadow.offsetYPt,
+    offsetXPt: offset.x,
+    offsetYPt: offset.y,
     blurPt: shadow.blurPt,
     color: paint.color,
     opacity,
@@ -610,6 +659,9 @@ function lineModel(
       baselineY: line.baselineY,
       widthPt: run.widthPt,
       fontSizePt,
+      // Tracking travels on the run (#481): `letter-spacing` here, `Tc` in the exporter, and the
+      // width the run reserved already includes it, so neither renderer measures again.
+      letterSpacingPt: run.letterSpacingPt,
       fontFamily: run.resolvedFace.family,
       fontWeight: run.resolvedFace.weight,
       fontStyle: run.resolvedFace.style,
@@ -666,7 +718,7 @@ function shapeModels(shape: ShapeObject, alpha: number): SvgShapeModel[] {
   const width = shape.width;
   const height = shape.height;
   const fill = scalePaint(parsePaint(shape.fillColor), alpha);
-  const gradient = objectGradient(shape, { x, y, width, height }, alpha);
+  const gradient = objectGradient(shape, { x, y, width, height }, alpha, shape);
   const stroke = scalePaint(parsePaint(shape.strokeColor), alpha);
   const strokeWidthPt = shape.strokeWidthPt;
   const dash =
@@ -675,7 +727,7 @@ function shapeModels(shape: ShapeObject, alpha: number): SvgShapeModel[] {
     id: shape.id,
     fill,
     gradient,
-    shadow: shadowModel(shape.shadow, alpha),
+    shadow: shadowModel(shape.shadow, alpha, shape),
     stroke,
     strokeWidthPt,
     dash,
@@ -711,10 +763,12 @@ function shapeModels(shape: ShapeObject, alpha: number): SvgShapeModel[] {
       const colour = stroke ?? fill;
       if (colour === null) return [];
       const lineStroke = { ...colour, opacity: colour.opacity };
+      // A line runs corner to corner of its frame; `rotatePoint` mirrors it first when flipped, so a
+      // flipped arrow mirrors its own shaft and head instead of spinning (#483).
       const centreX = x + width / 2;
       const centreY = y + height / 2;
-      const start = rotatePoint(centreX, centreY, x, y, shape.rotationDeg);
-      const end = rotatePoint(centreX, centreY, x + width, y + height, shape.rotationDeg);
+      const start = rotatePoint(centreX, centreY, x, y, shape.rotationDeg, shape);
+      const end = rotatePoint(centreX, centreY, x + width, y + height, shape.rotationDeg, shape);
       const lineWidth = strokeWidthPt > 0 ? strokeWidthPt : HAIRLINE_PT;
       const models: SvgShapeModel[] = [
         {
@@ -768,6 +822,7 @@ function shapeModels(shape: ShapeObject, alpha: number): SvgShapeModel[] {
             centreX + (width / 2) * Math.cos(angle),
             centreY + (height / 2) * Math.sin(angle),
             shape.rotationDeg,
+            shape,
           ),
         );
       }
@@ -803,6 +858,7 @@ function shapeModels(shape: ShapeObject, alpha: number): SvgShapeModel[] {
             centreX + (width / 2) * scale * Math.cos(angle),
             centreY + (height / 2) * scale * Math.sin(angle),
             shape.rotationDeg,
+            shape,
           ),
         );
       }
@@ -829,7 +885,18 @@ function rotatePoint(
   pointX: number,
   pointY: number,
   rotationDeg: number,
+  flip?: FlipFlags,
 ): SvgPoint {
+  // A flipped point-based shape routes through the one shared definition (#483) so a mirrored
+  // arrow/polygon/star lands on the same page coordinates here and in the PDF exporter.
+  if (flip?.flipX === true || flip?.flipY === true) {
+    return placeObjectPoint(
+      { x: centreX, y: centreY, width: 0, height: 0 },
+      { x: pointX, y: pointY },
+      rotationDeg,
+      flip,
+    );
+  }
   if (rotationDeg === 0) return { x: pointX, y: pointY };
   const rad = (rotationDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
@@ -941,6 +1008,7 @@ function tableModel(
         baselineY: cellLayout?.baselineY ?? top,
         widthPt: run.widthPt,
         fontSizePt: run.fontSizePt > 0 ? run.fontSizePt : options.fallbackFontSizePt,
+        letterSpacingPt: run.letterSpacingPt,
         fontFamily: run.resolvedFace.family,
         fontWeight: run.resolvedFace.weight,
         fontStyle: run.resolvedFace.style,
@@ -1034,10 +1102,19 @@ function objectModels(
         object.strokeColor !== null && object.strokeColor !== undefined && object.strokeWidthPt > 0
           ? object.strokeWidthPt
           : 0;
+      // A frame over an `application/pdf` asset paints a rasterised page (#492): the MIME type
+      // decides, so a raster asset never grows a `pdfPage`, and `pdfPageIndexOf` keeps one
+      // definition of "absent means page 1".
+      const asset = doc.assets[object.assetId];
+      const pdfPage: SvgPdfPageModel | null =
+        asset?.mimeType === "application/pdf"
+          ? { index: pdfPageIndexOf(object), pageCount: asset.pdfPageCount ?? null }
+          : null;
       out.push({
         kind: "image",
         id: object.id,
         assetId: object.assetId,
+        pdfPage,
         box,
         placed,
         fit: object.fit,
@@ -1045,6 +1122,8 @@ function objectModels(
         cropOffsetY: object.cropOffsetY,
         scale: object.scale,
         rotationDeg: object.rotationDeg,
+        flipX: object.flipX,
+        flipY: object.flipY,
         cornerRadiusPt: object.cornerRadiusPt,
         maskShape: object.maskShape,
         stroke:
@@ -1053,7 +1132,7 @@ function objectModels(
         opacity: effectiveAlpha,
         clip: clipGeometry !== null,
         clipGeometry,
-        shadow: shadowModel(object.shadow, effectiveAlpha),
+        shadow: shadowModel(object.shadow, effectiveAlpha, object),
       });
       return;
     }

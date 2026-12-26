@@ -15,6 +15,8 @@ import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 
 import { layoutDocument } from "@opub/layout";
+import { rasterisePdf } from "@opub/pdf/raster";
+import { createTemplate } from "@opub/templates";
 
 import { EXPORT_OUTPUTS, IMAGE_DPIS } from "../apps/web/src/export/imageOptions.js";
 import { buildExportPlan } from "../apps/web/src/export/plan.js";
@@ -111,7 +113,7 @@ describe("export presets: the options each one sets", () => {
     expect(expectedPageCount(buildExportRequest(formFor(settings)))).toBe(2);
   });
 
-  it("web/social is a PNG plan at 150 dpi", () => {
+  it("web/social is a PNG plan at 96 dpi", () => {
     const settings = presetSettings("web-image");
     const plan = buildExportPlan({
       options: { output: settings.output, dpi: settings.dpi },
@@ -124,6 +126,9 @@ describe("export presets: the options each one sets", () => {
     if (plan.kind !== "image") throw new Error("web/social must plan an image export");
     expect(plan.output).toBe("png");
     expect(plan.request).not.toBeNull();
+    // 96 dpi is the CSS pixel canvas: the preset's resolution is the one social pages are sized in.
+    expect(settings.dpi).toBe(96);
+    expect(plan.request.dpi).toBe(96);
     // The raster source is the whole document, unarranged and unmarked, so page N is page N.
     expect(plan.source.mode).toBe("standard");
     expect(plan.source.marks).toEqual({ bleed: false, crop: false, registration: false });
@@ -228,4 +233,58 @@ describe("export presets: still a valid export", () => {
     });
     expect((await geometries(result.bytes)).count).toBe(5);
   });
+});
+
+describe("web/social preset: a social canvas at its advertised pixels", () => {
+  /** Width/height read straight out of a PNG's IHDR, so the assertion covers the encoded bytes. */
+  function pngSize(bytes: Uint8Array): { width: number; height: number } {
+    const header = Buffer.from(bytes.subarray(16, 24));
+    return { width: header.readUInt32BE(0), height: header.readUInt32BE(4) };
+  }
+
+  it("exports Social Promo Square at exactly 1080 × 1080 px (#460)", async () => {
+    const doc = createTemplate("social-promo-square");
+
+    // The arithmetic, in both directions and with no magic number in between:
+    //   platform canvas   1080 px
+    //   px → pt           1080 × 72/96 = 1080 × 0.75 = 810 pt   (what the template authors)
+    //   pt → px at 96 dpi 810 × 96/72  = 810 × 4/3   = 1080 px   (what the exporter must emit)
+    expect(doc.pageSetup.widthPt).toBe((1080 * 72) / 96);
+    expect(doc.pageSetup.heightPt).toBe((1080 * 72) / 96);
+
+    const settings = presetSettings("web-image");
+    expect(settings.output).toBe("png");
+    expect(settings.dpi).toBe(96);
+
+    const plan = buildExportPlan({
+      options: { output: settings.output, dpi: settings.dpi },
+      form: formFor(settings, { pageCount: doc.pages.length }),
+      pageWidthPt: doc.pageSetup.widthPt,
+      pageHeightPt: doc.pageSetup.heightPt,
+    });
+    expect(plan.kind).toBe("image");
+    if (plan.kind !== "image") throw new Error("web/social must plan an image export");
+
+    const expectedPx = (doc.pageSetup.widthPt * settings.dpi) / 72;
+    expect(expectedPx).toBe(1080);
+    expect({ width: plan.request.widthPx, height: plan.request.heightPx }).toEqual({
+      width: 1080,
+      height: 1080,
+    });
+
+    // And the pixels are real: export the source PDF the preset rasterises, then read the PNG
+    // header of the encoded file at the preset's 96 dpi.
+    const layout = layoutDocument(doc, registry);
+    const result = await runExport(doc, layout, {
+      request: plan.source,
+      loadFont: readFontBinary,
+    });
+    const [page] = await rasterisePdf(result.bytes, { dpi: settings.dpi, format: "png" });
+    if (page === undefined) throw new Error("96 dpi produced no page");
+    expect({ width: page.widthPx, height: page.heightPx }).toEqual({
+      width: 1080,
+      height: 1080,
+    });
+    expect(pngSize(page.bytes)).toEqual({ width: 1080, height: 1080 });
+  }, 120_000);
 });

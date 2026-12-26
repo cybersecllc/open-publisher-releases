@@ -6,7 +6,11 @@ import {
   type FontRegistry,
   type TextMeasurement,
 } from "@opub/templates";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+
+import { useAssetStore } from "../io/assetStore.js";
+import { documentFontRegistry } from "../io/documentFonts.js";
+import { useDocumentStore } from "../state/documentStore.js";
 
 /**
  * The bundled font registry, loaded once per page load and shared by every consumer.
@@ -124,9 +128,28 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The shared, load-once font state including the registry. */
+/**
+ * The shared, load-once font state including the registry.
+ *
+ * The registry returned is the bundled one *extended with the open document's embedded faces*
+ * (issue #477): `documentFontRegistry` forks it per font-asset set, so an imported `.ttf`/`.otf`
+ * is measured by the engine that lays the page out, appears in every font dropdown, and is served
+ * to the PDF exporter by the same face name — one measurement authority, no second path. Undoing
+ * the import drops the declaration and the next composition no longer carries the face.
+ *
+ * Deriving it here rather than in an effect keeps the first render after a document open or an
+ * import correct: the canvas lays out once, with the imported face already registered.
+ */
 export function useFontRegistry(): FontRegistryState {
-  return useSyncExternalStore(subscribe, fontRegistrySnapshot, fontRegistrySnapshot);
+  const base = useSyncExternalStore(subscribe, fontRegistrySnapshot, fontRegistrySnapshot);
+  const document = useDocumentStore((state) => state.document);
+  const assets = useAssetStore((state) => state.assets);
+  return useMemo(() => {
+    if (base.status !== "ready") return base;
+    const { registry } = documentFontRegistry(base.registry, document, assets);
+    if (registry === base.registry) return base;
+    return { ...base, registry, faces: registry.size };
+  }, [base, document, assets]);
 }
 
 /** Back-compat view of {@link useFontRegistry}: the status bar's loading/ready/error state. */

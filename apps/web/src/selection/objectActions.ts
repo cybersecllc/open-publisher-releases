@@ -12,8 +12,11 @@ import type {
   AssetEntry,
   Command,
   CreatableKind,
+  ImageFrameObject,
   PageObject,
   PageSetup,
+  SetObjectStyle,
+  ShapeObject,
   ZOrderOperation,
 } from "@opub/core";
 
@@ -118,4 +121,50 @@ export function ungroupObjectsCommand(
 /** True when every selected object is locked, so the inspector offers Unlock rather than Lock. */
 export function allLocked(objects: readonly PageObject[]): boolean {
   return objects.length > 0 && objects.every((object) => object.locked);
+}
+
+/** The axis a Flip Horizontal / Flip Vertical action mirrors (#483). */
+export type FlipAxis = "horizontal" | "vertical";
+
+/**
+ * The `SetObjectStyle` commands that toggle one flip axis on each selected object (#483).
+ *
+ * One command per object, matching every other style write in the app: `SetObjectStyle` is
+ * per-object by design, and each flip lands in the undo history as its own step.
+ *
+ * The flag is *toggled*, not set, because Flip Horizontal is a mirror applied to whatever the
+ * object currently is: invoking it twice returns the object to its unflipped state, which is what
+ * every design tool's Flip does. An object that has never been flipped has the field absent (the
+ * schema's "not flipped"), so the toggle writes `true` there instead of `false`; flipping back
+ * writes `false`, which the schema and both renderers read exactly like an absent flag, so the ink
+ * is that of a never-flipped object even though the field is present in the JSON.
+ *
+ * A flip is a style, never geometry: `x`/`y`/`width`/`height` are untouched (see `flip.ts`), so a
+ * flipped object hit-tests and resizes exactly where it did before.
+ */
+export function flipObjectsCommand(
+  pageId: string,
+  objects: readonly PageObject[],
+  axis: FlipAxis,
+): SetObjectStyle[] {
+  const field = axis === "horizontal" ? "flipX" : "flipY";
+  const commands: SetObjectStyle[] = [];
+  for (const object of objects) {
+    if (!canFlip(object)) continue;
+    const current = field === "flipX" ? object.flipX : object.flipY;
+    const style: Record<string, unknown> =
+      current === true ? { [field]: false } : { [field]: true };
+    commands.push({ type: "SetObjectStyle", pageId, objectId: object.id, style });
+  }
+  return commands;
+}
+
+/**
+ * True for the object kinds the flip flags live on, per the schema: shapes and image frames.
+ *
+ * Text frames, tables and groups have no `flipX`/`flipY` in the Zod schema, so `SetObjectStyle`
+ * would refuse the merge; the menu hides the action rather than offering a command that errors.
+ */
+export function canFlip(object: PageObject): object is ShapeObject | ImageFrameObject {
+  return object.type === "shape" || object.type === "image";
 }

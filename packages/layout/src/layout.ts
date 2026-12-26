@@ -73,14 +73,18 @@
  */
 import {
   autoFitOf,
+  DEFAULT_TABLE_CELL_PADDING_PT,
   type Document,
+  type Link,
   type PageObject,
   type Paragraph,
   type TableCell,
   type TableObject,
   type TextFrameObject,
+  type TextTransform,
 } from "@opub/core";
 import {
+  missingEmbeddedFontWarning,
   registerEmbeddedFonts,
   type EmbeddedFontAsset,
   type FontFaceInfo,
@@ -103,7 +107,13 @@ import {
   type BrokenLine,
   type StyledSpan,
 } from "./linebreak.js";
-import { capHeightRatio, measureFace, measureRun, verticalMetrics } from "./measure.js";
+import {
+  capHeightRatio,
+  measureFace,
+  measureRun,
+  trackedAdvancePt,
+  verticalMetrics,
+} from "./measure.js";
 import {
   ENGINE_DEFAULTS,
   resolveListMarkers,
@@ -114,6 +124,7 @@ import {
   type ResolvedRunStyle,
 } from "./styles.js";
 import { expandTokens, type TokenContext } from "./tokens.js";
+import { applyTextTransform, lastCodePoint } from "./text.js";
 import { exclusionsFor, lineSegments, type Exclusion, type LineSegment } from "./wrap.js";
 
 /** Sub-point tolerance for vertical fit checks, matching the line breaker's horizontal epsilon. */
@@ -163,8 +174,14 @@ function safeAdvance(pitch: number): number {
   return Number.isFinite(pitch) && pitch > FIT_EPSILON ? pitch : MIN_LINE_ADVANCE_PT;
 }
 
-/** Cell padding in points, applied on all four sides of a table cell. */
-export const TABLE_CELL_PADDING_PT = 4;
+/**
+ * Default cell padding in points, applied on all four sides of a table cell.
+ *
+ * This is the schema's `DEFAULT_TABLE_CELL_PADDING_PT`, re-exported rather than re-declared: a
+ * per-table `cellPaddingPt` (#469) is what layout actually reads, and this constant is the value
+ * such a table falls back to when a caller hands over an object the schema never parsed.
+ */
+export const TABLE_CELL_PADDING_PT = DEFAULT_TABLE_CELL_PADDING_PT;
 
 /** Table cell type size in points when the cell style names none (table text is smaller than body). */
 export const TABLE_CELL_FONT_SIZE_PT = 10;
@@ -180,6 +197,18 @@ export interface LayoutRun {
   /** Size `text` was shaped at, points. Renderers draw at this size; they never recover it from width. */
   readonly fontSizePt: number;
   /**
+   * Tracking this run was measured with, in points (#481): extra space between glyphs, already
+   * included in `widthPt`. The exporter sets PDF `Tc` to this value; the canvas passes it as the
+   * SVG `letter-spacing`. Neither re-measures, and `0` means the run is untouched by the feature.
+   */
+  readonly letterSpacingPt: number;
+  /**
+   * The non-destructive case the engine applied while shaping (#481). `text` already carries the
+   * transformed glyphs — this field says *why*, for a producer that needs to show the authored
+   * case or report the run's transform. `"none"` means `text` is the authored string.
+   */
+  readonly textTransform: TextTransform;
+  /**
    * The run's resolved text colour (`#RRGGBB`), after paragraph/character-style resolution. The
    * layout engine is the only place that resolves style, so the exporter paints this string instead
    * of re-deriving the colour from the document's story graph.
@@ -187,6 +216,13 @@ export interface LayoutRun {
   readonly color: string;
   /** The exact face that produced the advances, so the exporter can embed the same binary. */
   readonly resolvedFace: FontFaceInfo;
+  /**
+   * The hyperlink this run's glyphs carry (#486), copied verbatim from the story's `TextRun`.
+   * Layout never interprets it: the PDF exporter turns it into a `/Link` annotation over
+   * `x..x+widthPt`, the canvas into an anchor. Absent on every run of a link-free document, so a
+   * pre-#486 layout result is unchanged.
+   */
+  readonly link?: Link;
   /**
    * The run's fully resolved character formatting (font family/size/weight/italic/underline/
    * strikethrough/colour). Renderers read colour and decoration flags from here instead of
@@ -347,6 +383,8 @@ export interface LayoutResult {
 interface SpanInfo extends StyledSpan {
   readonly face: FontFaceInfo;
   readonly style: ResolvedRunStyle;
+  /** The run's hyperlink (#486), copied through to `LayoutRun.link`. */
+  readonly link?: Link;
 }
 
 /** A warning plus the position that decides its deterministic place in `LayoutResult.warnings`. */
@@ -381,6 +419,8 @@ function characterStyleOf(style: ResolvedRunStyle): ResolvedCharacterStyle {
     italic: style.italic,
     underline: style.underline,
     strikethrough: style.strikethrough,
+    letterSpacingPt: style.letterSpacingPt,
+    textTransform: style.textTransform,
     color: style.color,
   };
 }
@@ -404,8 +444,15 @@ function resolveSpans(
   scale = 1,
 ): SpanInfo[] {
   const styles = resolveRunStyles(doc, paragraph);
+  const spans: SpanInfo[] = [];
+  // Case mapping is applied per run but decided across the paragraph: a run that starts in the
+  // middle of a word must not be capitalized by `capitalize`, so the last laid-out code point of
+  // the previous run is carried forward (#481). Only a paragraph that actually capitalizes needs
+  // that bookkeeping, so a document without the feature pays nothing for it.
+  const carriesCase = styles.some((style) => style.textTransform === "capitalize");
+  let previous: string | undefined;
 
-  return paragraph.runs.map((run, index) => {
+  paragraph.runs.forEach((run, index) => {
     const resolved = styles[index] as ResolvedRunStyle;
     const style = scale === 1 ? resolved : { ...resolved, fontSizePt: resolved.fontSizePt * scale };
     const requested: FontFaceRef = {
@@ -416,14 +463,21 @@ function resolveSpans(
     const { info, substitutedFamily } = registry.resolveFace(requested);
     if (substitutedFamily !== undefined) reportSubstitution(requested, info.file);
 
-    return {
-      text: run.text,
+    const text = applyTextTransform(run.text, style.textTransform, previous);
+    if (carriesCase) previous = lastCodePoint(text, previous);
+
+    spans.push({
+      text,
       font: registry.getFont(info),
       fontSizePt: style.fontSizePt,
+      letterSpacingPt: style.letterSpacingPt,
       face: info,
       style,
-    };
+      ...(run.link === undefined ? {} : { link: run.link }),
+    });
   });
+
+  return spans;
 }
 
 /**
@@ -682,14 +736,20 @@ function dropCapFor(
     return null;
   }
 
-  const measured = measureFace(registry, faceRefOf(bodySpan.style), char, fontSizePt);
+  const shaped = applyTextTransform(char, bodySpan.style.textTransform);
+  const measured = measureFace(registry, faceRefOf(bodySpan.style), shaped, fontSizePt);
   const ascentPt = Number.isFinite(measured.vertical.ascentPt) ? measured.vertical.ascentPt : 0;
+  const advancePt = trackedAdvancePt(
+    measured.advancePt,
+    measured.glyphCount,
+    bodySpan.style.letterSpacingPt,
+  );
 
   return {
-    char,
+    char: shaped,
     fontSizePt,
-    advancePt: measured.advancePt,
-    indentPt: measured.advancePt + DROPCAP_GAP_EM * fontSizePt,
+    advancePt,
+    indentPt: advancePt + DROPCAP_GAP_EM * fontSizePt,
     ascentPt,
     heightPt: lines * pitchPt,
     face: measured.resolvedFace,
@@ -724,6 +784,8 @@ function dropCapLine(
         x,
         widthPt: cap.advancePt,
         fontSizePt: cap.fontSizePt,
+        letterSpacingPt: cap.style.letterSpacingPt,
+        textTransform: cap.style.textTransform,
         color: cap.style.color,
         resolvedFace: cap.face,
         style: cap.style,
@@ -814,6 +876,8 @@ function continuationNotice(
   let fontWeight: 400 | 700 = ENGINE_DEFAULTS.fontWeight;
   let color: string = ENGINE_DEFAULTS.color;
   let lineHeight: number = ENGINE_DEFAULTS.lineHeight;
+  let letterSpacingPt: number = ENGINE_DEFAULTS.letterSpacingPt;
+  let textTransform: TextTransform = ENGINE_DEFAULTS.textTransform;
 
   if (paragraph !== undefined) {
     const style = resolveRunStyles(doc, paragraph)[0];
@@ -822,6 +886,8 @@ function continuationNotice(
       fontFamily = style.fontFamily;
       fontWeight = style.fontWeight;
       color = style.color;
+      letterSpacingPt = style.letterSpacingPt;
+      textTransform = style.textTransform;
     }
     lineHeight = resolveParagraphStyle(doc, paragraph).lineHeight;
   }
@@ -829,7 +895,11 @@ function continuationNotice(
   const requested: FontFaceRef = { family: fontFamily, weight: fontWeight, style: "italic" };
   const { info } = registry.resolveFace(requested);
   const font = registry.getFont(info);
-  const measured = measureRun(font, text, fontSizePt);
+  // A notice is a run like any other: the paragraph's own case and tracking are applied and
+  // measured here, so the notice agrees with the body text it sits beside (#481).
+  const shapedText = applyTextTransform(text, textTransform);
+  const measured = measureRun(font, shapedText, fontSizePt);
+  const advancePt = trackedAdvancePt(measured.advancePt, measured.glyphCount, letterSpacingPt);
   const ascentPt = Number.isFinite(measured.vertical.ascentPt) ? measured.vertical.ascentPt : 0;
   const heightPt = safeAdvance(
     Math.max(lineHeight * fontSizePt, ascentPt - measured.vertical.descentPt),
@@ -844,6 +914,8 @@ function continuationNotice(
     italic: true,
     underline: false,
     strikethrough: false,
+    letterSpacingPt,
+    textTransform,
     color,
   };
 
@@ -854,13 +926,15 @@ function continuationNotice(
       paragraphIndex: 0,
       x,
       baselineY: stableRound(boxTop + ascentPt),
-      widthPt: measured.advancePt,
+      widthPt: advancePt,
       runs: [
         {
-          text,
+          text: shapedText,
           x,
-          widthPt: measured.advancePt,
+          widthPt: advancePt,
           fontSizePt,
+          letterSpacingPt,
+          textTransform,
           color,
           resolvedFace: info,
           style,
@@ -1145,9 +1219,12 @@ function layoutFlow(
           x: runX,
           widthPt: segment.widthPt,
           fontSizePt: span.fontSizePt,
+          letterSpacingPt: span.style.letterSpacingPt,
+          textTransform: span.style.textTransform,
           color: span.style.color,
           resolvedFace: span.face,
           style: characterStyleOf(span.style),
+          ...(span.link === undefined ? {} : { link: span.link }),
         });
 
         // Decorations are measured per run, then merged per line: the rule under a phrase belongs
@@ -1399,7 +1476,12 @@ function wrapTokens(spans: readonly SpanInfo[]): WrapToken[] {
   };
 
   spans.forEach((span, runIndex) => {
-    for (const cell of shapeText(span.font, span.text, span.fontSizePt)) {
+    for (const cell of shapeText(
+      span.font,
+      span.text,
+      span.fontSizePt,
+      span.letterSpacingPt ?? 0,
+    )) {
       const wrapCell: WrapCell = { ch: cell.ch, widthPt: cell.widthPt, runIndex };
       if (wrapCell.ch === "\n") {
         flushWord();
@@ -1905,9 +1987,12 @@ function layoutWrapped(
             x: runX,
             widthPt: stableRound(piece.widthPt),
             fontSizePt: span.fontSizePt,
+            letterSpacingPt: span.style.letterSpacingPt,
+            textTransform: span.style.textTransform,
             color: span.style.color,
             resolvedFace: span.face,
             style: characterStyleOf(span.style),
+            ...(span.link === undefined ? {} : { link: span.link }),
           });
 
           for (const decoration of decorationSegments(
@@ -2486,8 +2571,13 @@ function layoutTable(
 
       const fontSizePt = cell.style.fontSizePt ?? TABLE_CELL_FONT_SIZE_PT;
       const font = registry.getFont(info);
-      const measured = measureRun(font, cell.text, fontSizePt);
-      const widthPt = measured.advancePt;
+      // A table cell is a one-run paragraph with no style cascade: its overrides are already the
+      // resolved values, and the engine defaults fill the rest (#481).
+      const letterSpacingPt = cell.style.letterSpacingPt ?? ENGINE_DEFAULTS.letterSpacingPt;
+      const textTransform = cell.style.textTransform ?? ENGINE_DEFAULTS.textTransform;
+      const shapedText = applyTextTransform(cell.text, textTransform);
+      const measured = measureRun(font, shapedText, fontSizePt);
+      const widthPt = trackedAdvancePt(measured.advancePt, measured.glyphCount, letterSpacingPt);
       const left = columnLefts[column] as number;
       const top = rowTops[row] as number;
 
@@ -2501,7 +2591,14 @@ function layoutTable(
       for (let index = row; index < row + spanRows; index += 1) {
         rowHeight += table.rowHeightsPt[index] ?? 0;
       }
-      const padding = Math.min(TABLE_CELL_PADDING_PT, columnWidth / 2, rowHeight / 2);
+      // The table's own inset (#469), clamped so a padding larger than the cell cannot push the
+      // text outside the box it is aligned in. Painters never re-apply this: `x` below already
+      // includes it, and both renderers draw `runs[*].x` verbatim.
+      const padding = Math.min(
+        table.cellPaddingPt ?? TABLE_CELL_PADDING_PT,
+        columnWidth / 2,
+        rowHeight / 2,
+      );
 
       let x = left + padding;
       if (cell.align === "center") x = left + (columnWidth - widthPt) / 2;
@@ -2519,6 +2616,8 @@ function layoutTable(
         italic: cell.style.italic === true,
         underline: cell.style.underline === true,
         strikethrough: cell.style.strikethrough === true,
+        letterSpacingPt,
+        textTransform,
         color: cell.style.color ?? ENGINE_DEFAULTS.color,
       };
 
@@ -2528,10 +2627,12 @@ function layoutTable(
         ...(span === undefined ? {} : { span }),
         runs: [
           {
-            text: cell.text,
+            text: shapedText,
             x: stableRound(x),
             widthPt,
             fontSizePt,
+            letterSpacingPt,
+            textTransform,
             color: cell.style.color ?? ENGINE_DEFAULTS.color,
             resolvedFace: info,
             style: runStyle,
@@ -2608,11 +2709,7 @@ export function layoutDocument(
 
       const data = options.assets[assetId];
       if (data === undefined) {
-        fontWarnings.push({
-          code: "font-invalid",
-          assetId,
-          message: `document declares asset "${assetId}" as a font but no bytes were supplied`,
-        });
+        fontWarnings.push(missingEmbeddedFontWarning(assetId));
         continue;
       }
 

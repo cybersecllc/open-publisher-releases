@@ -16,6 +16,10 @@ import { BUSINESS_CARDS_ID, buildBusinessCards } from "./businessCards.js";
 import { CERTIFICATE_ID, buildCertificate } from "./certificate.js";
 import { EVENT_FLYER_ID, buildEventFlyer } from "./eventFlyer.js";
 import { GREETING_CARD_ID, buildGreetingCard } from "./greetingCard.js";
+import {
+  GREETING_CARD_QUARTER_FOLD_ID,
+  buildGreetingCardQuarterFold,
+} from "./greetingCardQuarterFold.js";
 import { NAME_BADGES_ID, buildNameBadges } from "./nameBadges.js";
 import { NEWSLETTER_ID, buildNewsletter } from "./newsletter.js";
 import { POSTCARD_ID, buildPostcard } from "./postcard.js";
@@ -31,6 +35,7 @@ export const TEMPLATE_IDS = [
   EVENT_FLYER_ID,
   BUSINESS_CARDS_ID,
   GREETING_CARD_ID,
+  GREETING_CARD_QUARTER_FOLD_ID,
   CERTIFICATE_ID,
   POSTCARD_ID,
   NAME_BADGES_ID,
@@ -117,6 +122,14 @@ export const TEMPLATE_MANIFEST: readonly TemplateManifestEntry[] = [
     description: "A half-fold card: outside and inside spreads with a centre fold guide.",
   },
   {
+    id: GREETING_CARD_QUARTER_FOLD_ID,
+    title: "Greeting Card (Quarter Fold)",
+    pageCount: 4,
+    family: "greeting-card",
+    description:
+      "A quarter-fold card: one Letter sheet folded twice into four 4.25 × 5.5 in panels, one page per panel.",
+  },
+  {
     id: CERTIFICATE_ID,
     title: "Certificate of Achievement",
     pageCount: 1,
@@ -165,6 +178,7 @@ const BUILDERS: Readonly<Record<TemplateId, () => DocumentInput>> = {
   [EVENT_FLYER_ID]: buildEventFlyer,
   [BUSINESS_CARDS_ID]: buildBusinessCards,
   [GREETING_CARD_ID]: buildGreetingCard,
+  [GREETING_CARD_QUARTER_FOLD_ID]: buildGreetingCardQuarterFold,
   [CERTIFICATE_ID]: buildCertificate,
   [POSTCARD_ID]: buildPostcard,
   [NAME_BADGES_ID]: buildNameBadges,

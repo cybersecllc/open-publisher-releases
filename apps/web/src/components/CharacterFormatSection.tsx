@@ -17,10 +17,10 @@
  * The pure contract lives in `runFormatCommand` / `applyRunFormat` (`editing/textEdit.ts`), which is
  * where the unit tests assert the command payload, the split runs and the undo identity.
  */
-import type { Document, TextFrameObject } from "@opub/core";
+import type { Document, Link, TextFrameObject } from "@opub/core";
 import { resolveRunStyle, CHARACTER_STYLE_DEFAULTS } from "@opub/core";
 import { BUNDLED_FAMILIES } from "@opub/templates";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import {
   applyRunFormat,
@@ -28,14 +28,20 @@ import {
   CHARACTER_SIZE_MIN_PT,
   flushActiveTextEdit,
   focusActiveTextEdit,
+  LETTER_SPACING_MAX_PT,
+  LETTER_SPACING_MIN_PT,
   normalizeFontSizePt,
+  normalizeLetterSpacingPt,
   normalizeRunColour,
+  normalizeTextTransform,
   runFormatCommand,
   selectionBounds,
+  TEXT_TRANSFORM_OPTIONS,
   type RunFormatPatch,
   type TextRange16,
 } from "../editing/textEdit.js";
 import { useFontRegistry } from "../hooks/useBundledFonts.js";
+import { isLinkHref } from "../lib/links.js";
 import { displayRun, type CharacterState } from "../selection/quickFormat.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import {
@@ -90,13 +96,22 @@ export function CharacterFormatSection({
   frame,
   document,
   range = null,
+  locked = false,
 }: {
   frame: TextFrameObject;
   document: Document;
   range?: TextRange16 | null;
+  /**
+   * `true` when the frame is locked (or sits in a locked group): every control in the section
+   * refuses its edit, the same rule `assertUnlocked` in `@opub/core` enforces for the object
+   * commands and `textEditEntry` applies before it opens an inline session.
+   */
+  locked?: boolean;
 }) {
   const executeCommand = useDocumentStore((state) => state.executeCommand);
   const fontState = useFontRegistry();
+  // Typed but unapplied run-link URL (#487). Local UI state only; the document is the truth.
+  const [linkDraft, setLinkDraft] = useState("");
   const story = document.stories[frame.storyId];
 
   const families = useMemo(() => {
@@ -149,14 +164,28 @@ export function CharacterFormatSection({
     display?.strikethrough,
     display === null ? style.strikethrough : CHARACTER_DISPLAY_DEFAULTS.strikethrough,
   );
+  // Tracking and case (#482) read the *resolved* cascade, exactly like the fields above: a run that
+  // inherits 2 pt of tracking from a named style shows 2 pt, not the blank inline field.
+  const letterSpacingPt = shownValue(
+    display?.letterSpacingPt,
+    display === null ? style.letterSpacingPt : CHARACTER_DISPLAY_DEFAULTS.letterSpacingPt,
+  );
+  const textTransform = shownValue(
+    display?.textTransform,
+    display === null ? style.textTransform : CHARACTER_DISPLAY_DEFAULTS.textTransform,
+  );
 
   const mixed = {
     fontFamily: isMixed(fontFamily),
     fontSizePt: isMixed(fontSizePt),
+    letterSpacingPt: isMixed(letterSpacingPt),
+    textTransform: isMixed(textTransform),
     color: isMixed(color),
   };
   const familyValue = fontFamily === "mixed" ? "" : fontFamily;
   const sizeValue = fontSizePt === "mixed" ? "" : String(Math.round(fontSizePt));
+  const trackingValue = letterSpacingPt === "mixed" ? "" : String(letterSpacingPt);
+  const caseValue = textTransform === "mixed" ? "" : textTransform;
   const colorValue = color === "mixed" ? CHARACTER_DISPLAY_DEFAULTS.color : color;
   const state: CharacterState = {
     bold: isMixed(weight) ? false : weight >= 700,
@@ -188,8 +217,13 @@ export function CharacterFormatSection({
    * Pending typing in an open session is committed first, so the command starts from the story the
    * user sees (`flushActiveTextEdit`), and focus plus the selection go straight back to the
    * `<textarea>` afterwards — a formatting click must not end the edit.
+   *
+   * A locked frame refuses the edit outright: `@opub/core`'s `assertUnlocked` is the object-command
+   * rule, and a story write from a locked frame would bypass it. Nothing is dispatched, so the
+   * document and the undo history stay untouched.
    */
   const apply = (patch: RunFormatPatch) => {
+    if (locked) return;
     const editing = range !== null;
     if (editing) flushActiveTextEdit();
     const latest = useDocumentStore.getState().document.stories[frame.storyId];
@@ -201,10 +235,57 @@ export function CharacterFormatSection({
     if (editing && range !== null) focusActiveTextEdit(range.start16, range.end16);
   };
 
+  /**
+   * Run-level link (#487): one `SetRunLink` over the open selection.
+   *
+   * A collapsed caret has no characters to make clickable, so the control is disabled unless the
+   * session reports a non-empty range. Pending typing is committed first and focus plus the
+   * selection go back to the `<textarea>` afterwards, exactly like a formatting click. An empty
+   * field clears the link from the range instead of being a no-op.
+   */
+  const linkRange = range !== null && range.end16 > range.start16 ? range : null;
+  const linkHref = linkDraft.trim();
+  const linkHrefValid = linkHref === "" || isLinkHref(linkHref);
+  const applyLink = () => {
+    if (locked || linkRange === null || !linkHrefValid) return;
+    flushActiveTextEdit();
+    const link: Link | null = linkHref === "" ? null : { kind: "url", href: linkHref };
+    executeCommand({
+      type: "SetRunLink",
+      storyId: frame.storyId,
+      start16: linkRange.start16,
+      end16: linkRange.end16,
+      link,
+    });
+    setLinkDraft("");
+    focusActiveTextEdit(linkRange.start16, linkRange.end16);
+  };
+
   const numberChange = (value: string) => {
     const parsed = Number(value);
     if (value.trim() === "" || !Number.isFinite(parsed)) return;
     apply({ fontSizePt: normalizeFontSizePt(parsed) });
+  };
+
+  /**
+   * Tracking: clamp into the schema's band, then skip the command when the resolved value already
+   * says exactly that (a no-op dispatch would still be an undo step in some paths).
+   */
+  const trackingChange = (value: string) => {
+    if (locked) return;
+    const parsed = Number(value);
+    if (value.trim() === "" || !Number.isFinite(parsed)) return;
+    const next = normalizeLetterSpacingPt(parsed);
+    if (letterSpacingPt !== "mixed" && letterSpacingPt === next) return;
+    apply({ letterSpacingPt: next });
+  };
+
+  const caseChange = (value: string) => {
+    if (locked) return;
+    const next = normalizeTextTransform(value);
+    if (next === null) return;
+    if (textTransform !== "mixed" && textTransform === next) return;
+    apply({ textTransform: next });
   };
 
   const colourChange = (value: string) => {
@@ -279,6 +360,57 @@ export function CharacterFormatSection({
         />
       </label>
 
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-neutral-400">Tracking</span>
+        <span className="flex items-center gap-1">
+          <input
+            data-testid="character-tracking"
+            aria-label="Letter spacing in points"
+            type="number"
+            min={LETTER_SPACING_MIN_PT}
+            max={LETTER_SPACING_MAX_PT}
+            step={0.1}
+            disabled={locked}
+            data-mixed={mixed.letterSpacingPt ? "true" : undefined}
+            placeholder={mixed.letterSpacingPt ? "Mixed" : undefined}
+            title={
+              mixed.letterSpacingPt
+                ? "Letter spacing (mixed) — points"
+                : "Letter spacing in points: extra space between glyphs, negative tightens"
+            }
+            value={trackingValue}
+            onChange={(event) => trackingChange(event.target.value)}
+            className="w-16 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-right text-neutral-200 tabular-nums disabled:opacity-50"
+          />
+          <span className="text-[10px] text-neutral-400">pt</span>
+        </span>
+      </label>
+
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-neutral-400">Case</span>
+        <select
+          data-testid="character-case"
+          aria-label="Text case"
+          disabled={locked}
+          data-mixed={mixed.textTransform ? "true" : undefined}
+          title={mixed.textTransform ? "Text case (mixed)" : "Text case"}
+          value={caseValue}
+          onChange={(event) => caseChange(event.target.value)}
+          className="max-w-40 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-neutral-200 disabled:opacity-50"
+        >
+          {mixed.textTransform ? (
+            <option value="" disabled>
+              Mixed
+            </option>
+          ) : null}
+          {TEXT_TRANSFORM_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
       <div data-testid="character-toggles" className="grid grid-cols-4 gap-1">
         {CHARACTER_TOGGLES.map((option) => {
           const active = activeKeys[option.key];
@@ -329,6 +461,44 @@ export function CharacterFormatSection({
           </span>
         ) : null}
       </label>
+
+      <div data-testid="character-run-link" className="flex flex-col gap-1">
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Link</span>
+          <input
+            data-testid="run-link-url"
+            aria-label="Link URL for the selected text"
+            type="text"
+            inputMode="url"
+            placeholder="https://example.com"
+            disabled={locked || linkRange === null}
+            value={linkDraft}
+            onChange={(event) => setLinkDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") applyLink();
+            }}
+            className="max-w-40 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-neutral-200 disabled:opacity-50"
+          />
+        </label>
+        <button
+          type="button"
+          data-testid="run-link-apply"
+          disabled={locked || linkRange === null || !linkHrefValid}
+          title={
+            linkRange === null
+              ? "Select some text to link"
+              : !linkHrefValid
+                ? "A link URL must start with https:, http: or mailto:"
+                : linkDraft === ""
+                  ? "Clear the link from the selection"
+                  : "Link the selected text"
+          }
+          onClick={applyLink}
+          className="rounded border border-neutral-600 px-1 py-0.5 text-neutral-200 hover:bg-neutral-700 disabled:opacity-50"
+        >
+          Apply link
+        </button>
+      </div>
 
       <p data-testid="character-scope" className="text-[10px] text-neutral-400">
         {scopeHint}

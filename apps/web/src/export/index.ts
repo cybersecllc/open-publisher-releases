@@ -19,17 +19,22 @@ export {
 } from "./download.js";
 export {
   buildExportRequest,
+  DEFAULT_IMAGE_QUALITY,
   expectedPageCount,
   EXPORT_MODE_LABELS,
   EXPORT_MODES,
   ExportRequestError,
   exportFileName,
+  IMAGE_QUALITY_LABELS,
+  IMAGE_QUALITY_OPTIONS,
+  imageOptimizationFor,
   parsePageRange,
   selectPages,
   type ExportDialogState,
   type ExportMarks,
   type ExportMode,
   type ExportRequest,
+  type ImageQuality,
   type SelectedPages,
 } from "./request.js";
 export {
@@ -116,6 +121,29 @@ export {
   type RasterStage,
   type RunRasterExportOptions,
 } from "./raster.js";
+export {
+  createPrintPackage,
+  faceLabel,
+  facesUsedByLayout,
+  fontEntryPath,
+  licenceEntryPath,
+  packageFileStem,
+  printInstructionsText,
+  printPackageFileName,
+  printPackageGate,
+  printShopRequest,
+  PRINT_INSTRUCTIONS_ENTRY,
+  PRINT_PACKAGE_BLEED_PT,
+  PRINT_PACKAGE_FONT_PREFIX,
+  PRINT_PACKAGE_LICENCE_PREFIX,
+  PrintPackageBlockedError,
+  type BundledFileReader,
+  type CreatedPrintPackage,
+  type CreatePrintPackageInput,
+  type PrintInstructionsInput,
+  type PrintPackageFace,
+  type PrintPackageGate,
+} from "./printPackage.js";
 export {
   runPlannedExport,
   type PlannedExportResult,

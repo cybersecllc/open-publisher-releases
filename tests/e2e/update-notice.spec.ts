@@ -81,8 +81,17 @@ test("a newer release paints a non-modal notice with the version and notes", asy
   await expect(page.getByTestId("update-notice-release-notes")).toBeVisible();
   await expect(page.getByTestId("update-notice-opt-out")).toHaveText("Don't tell me again");
 
-  // Nothing here installs: the notice carries no download/install affordance.
-  await expect(notice.getByRole("button")).toHaveCount(3);
+  // 4 controls: hide, opt-out, release notes, and — since #458 — the explicit install path. There
+  // is still no navigation: the install affordance is a button that drives the shell's updater, so
+  // the app never opens a download page or a link.
+  await expect(notice.getByRole("button")).toHaveCount(4);
+  await expect(notice.getByRole("link")).toHaveCount(0);
+  const install = page.getByTestId("update-notice-install");
+  await expect(install).toBeVisible();
+  await expect(install).toHaveText("Install & restart");
+  // The fake bridge here exposes no install capability, so the guard disables it and says why —
+  // a shell that cannot install must not offer a button that silently does nothing.
+  await expect(install).toBeDisabled();
 });
 
 test("the X hides the notice for the session", async ({ page }) => {

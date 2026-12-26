@@ -79,7 +79,8 @@ async function parkRule(page: Page): Promise<{
 }> {
   await openEditor(page);
   await page.getByTestId("zoom-select").selectOption("50");
-  await expect(page.getByTestId("zoom-level")).toHaveText("50%");
+  // The select is the single zoom readout (#465): its selected option is the percentage.
+  expect(await page.getByTestId("zoom-select").inputValue()).toBe("50");
 
   // The live page is the only canvas that opens its clip; thumbnails and previews keep the default.
   await expect(pageCanvas(page)).toHaveCSS("overflow", "visible");

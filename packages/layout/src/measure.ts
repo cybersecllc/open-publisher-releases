@@ -161,6 +161,28 @@ export function measureRun(
 }
 
 /**
+ * Total advance of a run with tracking (letter spacing, #481), in points.
+ *
+ * Tracking is extra space **between** glyphs, never after the last one: `"AB"` at `2` pt of
+ * tracking is `advance(A) + advance(B) + 2`, so the run's ink still ends exactly `widthPt` from
+ * its origin. That is the property the PDF parity gate measures (a run's last glyph must land on
+ * `x + widthPt`), and it is why the exporter can set `Tc` to the same number and land on the same
+ * glyph positions without re-measuring: `Tc` inserts the space after every glyph, so the trailing
+ * one falls outside the run's ink and outside its recorded width.
+ *
+ * The `glyphCount - 1` rule lives here, in one function, because the breaker's per-code-point
+ * cells (`shapeText`) and the run's total must never disagree about where a tracked run ends.
+ */
+export function trackedAdvancePt(
+  advancePt: number,
+  glyphCount: number,
+  letterSpacingPt: number,
+): number {
+  if (!(glyphCount > 1) || letterSpacingPt === 0) return advancePt;
+  return stableRound(advancePt + (glyphCount - 1) * letterSpacingPt);
+}
+
+/**
  * Resolves `face` through the registry's explicit fallback chain, then measures with the face
  * that was actually selected. `exact` is false when the requested family/weight/style is not
  * registered; `resolvedFace` is the binary that produced every number in the result, which is

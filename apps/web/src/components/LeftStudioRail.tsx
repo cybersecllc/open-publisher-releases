@@ -5,6 +5,7 @@ import { IconPickerPanel } from "./IconPickerPanel";
 import { LayersPanel } from "./LayersPanel";
 import { MasterPagesPanel } from "./MasterPagesPanel";
 import { PageBorderDialog } from "./PageBorderDialog";
+import { PagePartsDialog } from "./PagePartsDialog";
 import { PagesRail } from "./PagesRail";
 import { QrCodeDialog } from "./QrCodeDialog";
 import { type StudioPagesSection, type StudioTab } from "./studioRail.js";
@@ -94,7 +95,7 @@ export function LeftStudioRail() {
   const clickTab = useStudioRailStore((state) => state.clickTab);
   const setElementsSection = useStudioRailStore((state) => state.setElementsSection);
   const [pagesSection, setPagesSection] = useState<StudioPagesSection>("pages");
-  const [openDialog, setOpenDialog] = useState<"qr" | "border" | null>(null);
+  const [openDialog, setOpenDialog] = useState<"qr" | "border" | "parts" | null>(null);
 
   const closeDialog = () => setOpenDialog(null);
 
@@ -247,16 +248,13 @@ export function LeftStudioRail() {
                   >
                     Page border…
                   </button>
-                  {/*
-                    The Page Parts gallery (#263) is not on this branch yet: it ships with its own
-                    dialog and insert command. The entry point is reserved here, disabled, so the
-                    destination does not need its layout reworked when that dialog lands.
-                  */}
+                  {/* The Page Parts gallery is the same `PagePartsDialog` the toolbar's
+                      `Insert → Page parts…` opens, mounted here so both entry points drive one
+                      dialog rather than a second implementation. */}
                   <button
                     type="button"
                     data-testid="rail-element-page-parts"
-                    disabled
-                    title="Page Parts arrive with the gallery dialog (#263)"
+                    onClick={() => setOpenDialog("parts")}
                     className={DRAWER_BUTTON}
                   >
                     Page parts…
@@ -280,11 +278,12 @@ export function LeftStudioRail() {
         </section>
       )}
 
-      {/* The insert dialogs that are genuinely modal (#206, #267). The icon picker is a drawer
+      {/* The insert dialogs that are genuinely modal (#206, #267, #263). The icon picker is a drawer
           section — see `IconPickerPanel` — so `Insert → Icon…` from either entry point focuses it
           rather than opening an overlay over the canvas (#210). */}
       <QrCodeDialog open={openDialog === "qr"} onClose={closeDialog} />
       <PageBorderDialog open={openDialog === "border"} onClose={closeDialog} />
+      <PagePartsDialog open={openDialog === "parts"} onClose={closeDialog} />
     </div>
   );
 }

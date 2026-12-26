@@ -21,7 +21,7 @@ describe("rasterisePdfInBrowser — request validation", () => {
   it("rejects an unsupported dpi before touching pdf.js or a canvas", async () => {
     await expect(
       rasterisePdfInBrowser(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
-        dpi: 96 as never,
+        dpi: 75 as never,
         format: "png",
       }),
     ).rejects.toThrow(RasterOptionError);
@@ -38,6 +38,7 @@ describe("rasterisePdfInBrowser — request validation", () => {
 
   it("derives US Letter pixels from the MediaBox at every offered dpi", () => {
     expect(rasterPixelSize(612, 792, 72)).toEqual({ widthPx: 612, heightPx: 792 });
+    expect(rasterPixelSize(612, 792, 96)).toEqual({ widthPx: 816, heightPx: 1056 });
     expect(rasterPixelSize(612, 792, 150)).toEqual({ widthPx: 1275, heightPx: 1650 });
     expect(rasterPixelSize(612, 792, 300)).toEqual({ widthPx: 2550, heightPx: 3300 });
   });

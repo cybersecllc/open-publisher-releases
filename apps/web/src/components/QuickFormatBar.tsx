@@ -21,14 +21,20 @@ import { isMixed, type Mixed, type ParagraphFormatPatch } from "../editing/parag
 import {
   flushActiveTextEdit,
   focusActiveTextEdit,
+  LETTER_SPACING_MAX_PT,
+  LETTER_SPACING_MIN_PT,
   normalizeFontSizePt,
+  normalizeLetterSpacingPt,
   normalizeRunColour,
+  normalizeTextTransform,
+  TEXT_TRANSFORM_OPTIONS,
   type RunFormatPatch,
 } from "../editing/textEdit.js";
 import { useFontRegistry } from "../hooks/useBundledFonts.js";
 import { useAssetStore } from "../io/assetStore.js";
 import { readImageAsset } from "../io/imageAsset.js";
 import { useIoStore } from "../io/index.js";
+import { isEyeDropperSupported, pickColorFromScreen } from "../lib/eyedropper.js";
 import { quickPillFrame } from "../selection/imageQuickPill.js";
 import {
   listTogglePatch,
@@ -101,6 +107,80 @@ function PageSizeControl({
     >
       <span className="text-neutral-400">Page size</span>
       <span className="font-medium">{chip.label}</span>
+    </button>
+  );
+}
+
+/** Opacity of the picker's own promise failures: a broken picker must not break the bar. */
+async function pickScreenColor(): Promise<string | null> {
+  try {
+    return await pickColorFromScreen();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * EyeDropper (#484): samples the composited screen through `window.EyeDropper` and hands the
+ * normalized `#rrggbb` to the caller's normal style command. Rendered only where the API exists —
+ * a picker that cannot pick is worse than no picker, so Firefox/Safari simply do not get one.
+ */
+function EyeDropperButton({
+  label,
+  onPick,
+  testId,
+}: {
+  label: string;
+  onPick: (hex: string) => void;
+  testId: string;
+}) {
+  if (!isEyeDropperSupported()) return null;
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={`Pick ${label} from the screen`}
+      title={`Pick ${label} from the screen`}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        void pickScreenColor().then((hex) => {
+          if (hex !== null) onPick(hex);
+        });
+      }}
+      className={BUTTON}
+    >
+      Pick
+    </button>
+  );
+}
+
+/**
+ * Format painter (#484): copies the one selected object's style and arms the canvas for the next
+ * click. A second press disarms it, exactly like Escape and the mode banner's Done.
+ */
+function FormatPainterButton() {
+  const armed = useDocumentStore((state) => state.formatPainter !== null);
+  const armFormatPainter = useDocumentStore((state) => state.armFormatPainter);
+  const cancelFormatPainter = useDocumentStore((state) => state.cancelFormatPainter);
+  return (
+    <button
+      type="button"
+      data-testid="quick-format-painter"
+      aria-pressed={armed}
+      title={
+        armed
+          ? "Format painter armed — click a compatible object, Esc to cancel"
+          : "Copy this style to the next object you click"
+      }
+      onClick={() => {
+        if (armed) cancelFormatPainter();
+        else armFormatPainter();
+      }}
+      className={`rounded border px-1.5 py-0.5 ${
+        armed ? TOGGLE_ON : "border-neutral-600 hover:bg-neutral-700"
+      }`}
+    >
+      Copy style
     </button>
   );
 }
@@ -234,6 +314,12 @@ function TextQuickControls({
   const familyMixed = display !== null && display.fontFamily === "mixed";
   const sizeMixed = display !== null && display.fontSizePt === "mixed";
   const colourMixed = display !== null && display.color === "mixed";
+  // Tracking and case (#482) read the same resolved cascade, so a value inherited from a named
+  // style shows here too and a mixed range reads `Mixed` rather than the first run's value.
+  const tracking: Mixed<number> = display === null ? 0 : display.letterSpacingPt;
+  const trackingMixed = tracking === "mixed";
+  const textTransform: Mixed<string> = display === null ? "none" : display.textTransform;
+  const caseMixed = textTransform === "mixed";
 
   return (
     <div
@@ -241,6 +327,7 @@ function TextQuickControls({
       data-opub-keep-text-edit="true"
       className="flex items-center gap-3"
     >
+      <FormatPainterButton />
       <label className="flex items-center gap-1">
         <span className="sr-only">Font family</span>
         <select
@@ -290,6 +377,64 @@ function TextQuickControls({
         />
       </label>
 
+      <label className="flex items-center gap-1">
+        <span className="sr-only">Letter spacing in points</span>
+        <input
+          data-testid="quick-format-tracking"
+          aria-label="Letter spacing in points"
+          type="number"
+          min={LETTER_SPACING_MIN_PT}
+          max={LETTER_SPACING_MAX_PT}
+          step={0.1}
+          data-mixed={trackingMixed ? "true" : undefined}
+          placeholder={trackingMixed ? "Mixed" : undefined}
+          title={
+            trackingMixed
+              ? "Letter spacing (mixed) — points"
+              : "Letter spacing in points: extra space between glyphs, negative tightens"
+          }
+          value={trackingMixed ? "" : String(tracking)}
+          onChange={(event) => {
+            const parsed = parseNumber(event.target.value);
+            if (parsed === null) return;
+            const next = normalizeLetterSpacingPt(parsed);
+            if (!trackingMixed && tracking === next) return;
+            applyRun({ letterSpacingPt: next });
+          }}
+          className={NUMBER_INPUT}
+        />
+      </label>
+
+      {/* Compact case select (#482): the four schema cases, mixed-safe, one `UpdateText` a pick. */}
+      <label className="flex items-center gap-1">
+        <span className="sr-only">Text case</span>
+        <select
+          data-testid="quick-format-case"
+          aria-label="Text case"
+          data-mixed={caseMixed ? "true" : undefined}
+          title={caseMixed ? "Text case (mixed)" : "Text case"}
+          value={caseMixed ? "" : textTransform}
+          onChange={(event) => {
+            const next = normalizeTextTransform(event.target.value);
+            if (next === null) return;
+            if (!caseMixed && textTransform === next) return;
+            applyRun({ textTransform: next });
+          }}
+          className={`${INPUT} w-20`}
+        >
+          {caseMixed ? (
+            <option value="" disabled>
+              Mixed
+            </option>
+          ) : null}
+          {TEXT_TRANSFORM_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
       <div data-testid="quick-format-character-toggles" className="flex items-center gap-1">
         {CHARACTER_TOGGLES.map((option) => {
           const active = activeKeys[option.key];
@@ -334,6 +479,12 @@ function TextQuickControls({
             if (normalized !== null) applyRun({ color: normalized });
           }}
           className="h-6 w-8 rounded border border-neutral-600 bg-neutral-900"
+        />
+        {/* The sampled #rrggbb lands in the same `UpdateText` the colour wheel issues. */}
+        <EyeDropperButton
+          label="text colour"
+          testId="quick-format-color-pick"
+          onPick={(hex) => applyRun({ color: hex })}
         />
       </label>
 
@@ -512,6 +663,7 @@ function ObjectQuickControls({
   return (
     <div data-testid="quick-format-object" className="flex items-center gap-3">
       <span className="text-neutral-400">{object.type === "image" ? "Image" : "Shape"}</span>
+      <FormatPainterButton />
 
       {object.type === "shape" && supportsFill(object) && (
         <label className="flex items-center gap-1">
@@ -523,6 +675,12 @@ function ObjectQuickControls({
             value={object.fillColor?.slice(0, 7) ?? "#ffffff"}
             onChange={(event) => apply({ fillColor: event.target.value })}
             className="h-6 w-8 rounded border border-neutral-600 bg-neutral-900"
+          />
+          {/* Sampled colour is applied through the same `SetObjectStyle` as the wheel. */}
+          <EyeDropperButton
+            label="fill colour"
+            testId="quick-format-fill-pick"
+            onPick={(hex) => apply({ fillColor: hex })}
           />
         </label>
       )}
@@ -536,6 +694,11 @@ function ObjectQuickControls({
           value={object.strokeColor?.slice(0, 7) ?? "#000000"}
           onChange={(event) => apply(strokeColourPatch(object, event.target.value))}
           className="h-6 w-8 rounded border border-neutral-600 bg-neutral-900"
+        />
+        <EyeDropperButton
+          label="stroke colour"
+          testId="quick-format-stroke-pick"
+          onPick={(hex) => apply(strokeColourPatch(object, hex))}
         />
         <input
           data-testid="quick-format-stroke-width"

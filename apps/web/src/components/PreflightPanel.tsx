@@ -101,6 +101,14 @@ export function PreflightPanel({ open, onClose, onExport }: PreflightPanelProps)
                   <span className="min-w-0">
                     <span className="block font-medium text-neutral-100">
                       Page {finding.pageIndex + 1} · {finding.objectName}
+                      {finding.dpi === undefined ? null : (
+                        <span
+                          data-testid="preflight-dpi"
+                          className="ml-1 font-normal text-amber-300"
+                        >
+                          · {formatDpi(finding.dpi)} DPI
+                        </span>
+                      )}
                     </span>
                     <span className="block text-neutral-400">{finding.message}</span>
                   </span>
@@ -152,4 +160,10 @@ function selectFinding(pageIndex: number, objectId: string): void {
   // Page switch clears the selection, so it must come first.
   store.setActivePage(pageIndex);
   store.setSelection([objectId]);
+}
+
+/** The finding's DPI as the message renders it: whole numbers, one decimal below 10. */
+function formatDpi(value: number): string {
+  if (value >= 10) return String(Math.round(value));
+  return String(Math.round(value * 10) / 10);
 }

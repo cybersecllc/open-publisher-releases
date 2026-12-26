@@ -21,6 +21,7 @@ import {
   expectedPageCount,
   ExportRequestError,
   exportFileName,
+  imageOptimizationFor,
   parsePageRange,
   selectPages,
   type ExportDialogState,
@@ -141,6 +142,13 @@ describe("buildExportRequest", () => {
     expect(() => buildExportRequest(state({ mode: "nup", rows: 0 }))).toThrow(/whole number/);
     expect(() => buildExportRequest(state({ pageRange: "abc" }))).toThrow(ExportRequestError);
   });
+
+  it("carries the image quality, defaulting to press quality (M9.2)", () => {
+    expect(buildExportRequest(state()).imageQuality).toBe("print");
+    expect(buildExportRequest(state({ imageQuality: "compact" })).imageQuality).toBe("compact");
+    expect(imageOptimizationFor("print")).toEqual({ maxDpi: 300, jpegQuality: 90 });
+    expect(imageOptimizationFor("compact")).toEqual({ maxDpi: 150, jpegQuality: 80 });
+  });
 });
 
 describe("expectedPageCount", () => {
@@ -153,6 +161,7 @@ describe("expectedPageCount", () => {
       bleedPt: 9,
       rows,
       cols,
+      imageQuality: "print",
       fileName: "x.pdf",
     }) satisfies ExportRequest;
 

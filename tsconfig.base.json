@@ -25,6 +25,8 @@
       "@opub/pdf": ["./packages/pdf/src/index.ts"],
       "@opub/pdf/raster": ["./packages/pdf/src/raster.ts"],
       "@opub/pdf/raster-browser": ["./packages/pdf/src/rasterBrowser.ts"],
+      "@opub/pdf/image-optimize-node": ["./packages/pdf/src/imageOptimizeNode.ts"],
+      "@opub/pdf/image-optimize-browser": ["./packages/pdf/src/imageOptimizeBrowser.ts"],
       "@opub/templates": ["./packages/templates/src/index.ts"]
     }
   }

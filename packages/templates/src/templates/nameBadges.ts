@@ -7,7 +7,15 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins, type TemplateObject } from "./shared.js";
+import {
+  linkStyleTwins,
+  page,
+  paragraph,
+  rect,
+  textFrame,
+  uniformMargins,
+  type TemplateObject,
+} from "./shared.js";
 
 export const NAME_BADGES_ID = "name-badges";
 
@@ -55,7 +63,7 @@ export function buildNameBadges(): DocumentInput {
       bleedPt: 0,
       columns: { count: 2, gutterPt: 36 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-nb-name": { id: "ps-nb-name", name: "Name", lineHeight: 1.15, spaceAfterPt: 3 },
         "ps-nb-org": { id: "ps-nb-org", name: "Organization", lineHeight: 1.2, spaceAfterPt: 2 },
@@ -85,7 +93,7 @@ export function buildNameBadges(): DocumentInput {
           color: "#5a6b78",
         },
       },
-    },
+    }),
     stories: {
       "s-nb-badge": {
         id: "s-nb-badge",

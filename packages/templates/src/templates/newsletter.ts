@@ -8,7 +8,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, type TemplateObject } from "./shared.js";
+import { linkStyleTwins, page, paragraph, rect, textFrame, type TemplateObject } from "./shared.js";
 
 export const NEWSLETTER_ID = "newsletter";
 
@@ -44,7 +44,7 @@ export function buildNewsletter(): DocumentInput {
       bleedPt: 0,
       columns: { count: 2, gutterPt: 18 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-news-title": {
           id: "ps-news-title",
@@ -117,7 +117,7 @@ export function buildNewsletter(): DocumentInput {
           color: "#6b6b6b",
         },
       },
-    },
+    }),
     stories: {
       "s-news-running-head": {
         id: "s-news-running-head",

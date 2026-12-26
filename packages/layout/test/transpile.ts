@@ -30,6 +30,7 @@ export const LAYOUT_RUNTIME_SOURCES = [
   path.join(srcDir, "tokens.ts"),
   path.join(srcDir, "decorate.ts"),
   path.join(srcDir, "wrap.ts"),
+  path.join(srcDir, "text.ts"),
   path.join(srcDir, "layout.ts"),
   path.resolve(here, "..", "..", "templates", "src", "fontRegistry.ts"),
   // The calibration reference workload the child times before the guarded runs (perfReference.ts).

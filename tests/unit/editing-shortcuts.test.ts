@@ -158,6 +158,8 @@ describe("SHORTCUT_TABLE", () => {
       "paste",
       "duplicate",
       "selectAll",
+      "find",
+      "replace",
       "group",
       "ungroup",
       "delete",
@@ -197,9 +199,10 @@ describe("shortcut tables (#470)", () => {
     expect(new Set(actions).size).toBe(actions.length);
   });
 
-  it("gives the zoom chords one row each", () => {
+  it("gives every view action one row each", () => {
     const actions = VIEW_SHORTCUT_TABLE.map((row) => row.action);
-    expect(actions).toEqual(["zoomIn", "zoomOut", "zoomReset"]);
+    // `togglePreview` (Preview Mode, W) lives in the view table beside the zoom chords (#479).
+    expect(actions).toEqual(["zoomIn", "zoomOut", "zoomReset", "togglePreview"]);
     expect(new Set(actions).size).toBe(actions.length);
   });
 
@@ -207,7 +210,12 @@ describe("shortcut tables (#470)", () => {
     const groups = shortcutGroups();
     const view = groups.find((group) => group.id === "view");
     expect(view, "the in-app sheet has no View group").toBeDefined();
-    expect(view?.rows.map((row) => row.id)).toEqual(["zoomIn", "zoomOut", "zoomReset"]);
+    expect(view?.rows.map((row) => row.id)).toEqual([
+      "zoomIn",
+      "zoomOut",
+      "zoomReset",
+      "togglePreview",
+    ]);
 
     // Every live action appears in exactly one group, so the dialog advertises each binding once.
     const ids = groups.flatMap((group) => group.rows.map((row) => row.id));

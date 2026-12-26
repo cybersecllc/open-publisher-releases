@@ -15,6 +15,7 @@ import {
   PDFName,
   PDFRawStream,
   PDFRef,
+  PDFString,
   decodePDFRawStream,
 } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -293,5 +294,73 @@ describe("exportToPdf", () => {
     await expect(exportToPdf(doc, layout)).rejects.toThrow(
       /needs font bytes for "Inter-Regular.ttf"/,
     );
+  });
+});
+
+describe("document metadata in the PDF (#494)", () => {
+  let registry: FontRegistry;
+
+  beforeAll(async () => {
+    registry = await (await import("./helpers.js")).loadTestRegistry();
+  });
+
+  function docWith(metadata: Record<string, unknown> | undefined) {
+    const base = letterDoc({ paragraphs: [{ id: "p1", text: "Hello" }] });
+    return parseDocument(metadata === undefined ? { ...base } : { ...base, metadata });
+  }
+
+  it("writes authored metadata into the Info dictionary and /Lang on the catalog", async () => {
+    const withMetadata = docWith({
+      title: "Accessible report",
+      author: "Ada Lovelace",
+      subject: "Q4 finances",
+      keywords: ["budget", "q4"],
+      language: "en-GB",
+    });
+    const bytes = await exportToPdf(
+      withMetadata,
+      layoutDocument(withMetadata, registry),
+      FONT_OPTIONS,
+    );
+    // updateMetadata:false — loading must not rewrite ModDate with the loader's clock.
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+
+    expect(pdf.getTitle()).toBe("Accessible report");
+    expect(pdf.getAuthor()).toBe("Ada Lovelace");
+    expect(pdf.getSubject()).toBe("Q4 finances");
+    expect(pdf.getKeywords()).toBe("budget q4");
+    const lang = pdf.catalog.lookup(PDFName.of("Lang"));
+    expect(lang).toBeInstanceOf(PDFString);
+    expect((lang as PDFString).decodeText()).toBe("en-GB");
+
+    // Byte-deterministic: metadata carries no wall clock, so two exports match exactly.
+    const again = await exportToPdf(
+      withMetadata,
+      layoutDocument(withMetadata, registry),
+      FONT_OPTIONS,
+    );
+    expect(sha256(again)).toBe(sha256(bytes));
+    expect(pdf.getCreationDate()?.toISOString()).toBe("2000-01-01T00:00:00.000Z");
+  });
+
+  it("applies schema defaults when the metadata block is empty", async () => {
+    const defaults = docWith({});
+    const bytes = await exportToPdf(defaults, layoutDocument(defaults, registry), FONT_OPTIONS);
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+
+    // Empty metadata title falls back to the document title; empty author/subject are omitted.
+    expect(pdf.getTitle()).toBe(defaults.title);
+    expect(pdf.getAuthor()).toBeUndefined();
+    expect(pdf.getSubject()).toBeUndefined();
+    expect((pdf.catalog.lookup(PDFName.of("Lang")) as PDFString).decodeText()).toBe("en-US");
+  });
+
+  it("writes no /Lang when the document has no metadata", async () => {
+    const plain = docWith(undefined);
+    const bytes = await exportToPdf(plain, layoutDocument(plain, registry), FONT_OPTIONS);
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+
+    expect(pdf.getTitle()).toBe(plain.title);
+    expect(pdf.catalog.get(PDFName.of("Lang"))).toBeUndefined();
   });
 });

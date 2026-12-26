@@ -340,6 +340,13 @@ export function Pasteboard() {
       if (isTextEntryTarget(event.target)) return;
       const store = useDocumentStore.getState();
       if (event.key === "Escape") {
+        // The Format painter leaves first: it is armed over an existing selection, so falling
+        // through to `clearSelection` would both disarm it and drop the user's selection.
+        if (store.formatPainter !== null) {
+          store.cancelFormatPainter();
+          event.preventDefault();
+          return;
+        }
         // Draw mode owns Escape: cancel the armed tool (and any drag in flight) without creating.
         // This runs before the guide guard below on purpose: the insert menu's own Escape handler
         // can have called `preventDefault` already, and swallowing the press there would leave the
@@ -350,6 +357,15 @@ export function Pasteboard() {
           event.preventDefault();
           return;
         }
+        // Preview Mode (#479) owns Escape while it is on: `EditingLayer`'s window listener leaves
+        // the mode, and the selection that the mode must give back survives this press untouched.
+        if (store.previewMode) return;
+        // …and when that listener has already run, the mode is off by the time this one sees the
+        // press, so the flag above no longer proves anything. `EditingLayer` marks every action it
+        // runs with `preventDefault`; a consumed Escape is therefore not this listener's to act on,
+        // or leaving Preview Mode would also clear the selection it just restored (the regression
+        // `tests/e2e/preview-mode.spec.ts` caught).
+        if (event.defaultPrevented) return;
         if (store.selectedObjectIds.length > 0) store.clearSelection();
         return;
       }
@@ -507,6 +523,34 @@ export function Pasteboard() {
       // A previous gesture's readout never outlives its gesture: the fresh press starts with none,
       // and the first pointer move of a resize/rotate draws the new one (#272).
       store.setTransformHud(null);
+
+      // Format painter (#484) owns the next left press: the armed capture is painted onto whatever
+      // object sits under it through the store's ONE command (`SetObjectStyle` or a single
+      // `UpdateText`), so applying it is one undo step. The press never starts a move or a marquee;
+      // an empty press, a locked target or an incompatible one simply leaves Select mode.
+      if (store.formatPainter !== null && event.button === 0) {
+        const painterPageElement = target.closest<HTMLElement>("[data-page-index]");
+        const painterPageIndex =
+          painterPageElement === null ? Number.NaN : Number(painterPageElement.dataset.pageIndex);
+        const painterPage = store.document.pages[painterPageIndex];
+        if (painterPageElement === null || painterPage === undefined) {
+          store.cancelFormatPainter();
+          event.preventDefault();
+          return;
+        }
+        const painterPoint = clientToPage(event, painterPageElement, widthPt, heightPt);
+        const painted = objectUnderPoint(painterPage, painterPoint);
+        event.preventDefault();
+        if (painted === null) {
+          // Nothing to paint: the painter returns to Select mode rather than staying armed over a
+          // click that could never have applied it.
+          store.cancelFormatPainter();
+          return;
+        }
+        if (painterPageIndex !== store.activePageIndex) store.setActivePage(painterPageIndex);
+        store.applyFormatPainter(painted.id);
+        return;
+      }
 
       // Space+left-drag pans (#217), before draw mode, guides, handles, objects and the marquee: it
       // is a view gesture, so it must not start a marquee or move whatever sits under the pointer.

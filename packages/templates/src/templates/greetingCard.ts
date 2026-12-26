@@ -7,7 +7,15 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { guide, page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
+import {
+  linkStyleTwins,
+  guide,
+  page,
+  paragraph,
+  rect,
+  textFrame,
+  uniformMargins,
+} from "./shared.js";
 
 export const GREETING_CARD_ID = "greeting-card";
 
@@ -35,7 +43,7 @@ export function buildGreetingCard(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-gc-title": {
           id: "ps-gc-title",
@@ -107,7 +115,7 @@ export function buildGreetingCard(): DocumentInput {
           color: "#8a8a8a",
         },
       },
-    },
+    }),
     stories: {
       "s-gc-front": {
         id: "s-gc-front",

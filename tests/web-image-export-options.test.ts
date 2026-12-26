@@ -1,7 +1,7 @@
 /**
  * Unit tests for the export dialog's output/resolution model (`apps/web/src/export/imageOptions.ts`).
  *
- * The model exists so the dialog can offer **PDF | PNG | JPEG** and **72 / 150 / 300 dpi** without
+ * The model exists so the dialog can offer **PDF | PNG | JPEG** and **72 / 96 / 150 / 300 dpi** without
  * re-deciding validation, defaults or control visibility at every call site. These tests pin the
  * four things that would otherwise drift: the option set equals the rasteriser's, an unsupported
  * resolution is refused by name, the control groups follow from the output, and a stored preference
@@ -65,21 +65,24 @@ describe("export output options", () => {
 });
 
 describe("image resolution options", () => {
-  it("offers exactly 72, 150 and 300 dpi — the rasteriser's list, not a copy", () => {
-    expect(IMAGE_DPIS).toEqual([72, 150, 300]);
+  it("offers exactly 72, 96, 150 and 300 dpi — the rasteriser's list, not a copy", () => {
+    expect(IMAGE_DPIS).toEqual([72, 96, 150, 300]);
     expect(IMAGE_DPIS).toBe(RASTER_DPIS);
   });
 
   it("accepts each offered resolution as the number and as the select's string", () => {
-    expect(IMAGE_DPIS.map((dpi) => parseImageDpi(dpi))).toEqual([72, 150, 300]);
-    expect(IMAGE_DPIS.map((dpi) => parseImageDpi(String(dpi)))).toEqual([72, 150, 300]);
+    expect(IMAGE_DPIS.map((dpi) => parseImageDpi(dpi))).toEqual([72, 96, 150, 300]);
+    expect(IMAGE_DPIS.map((dpi) => parseImageDpi(String(dpi)))).toEqual([72, 96, 150, 300]);
     expect(parseImageDpi(" 150 ")).toBe(150);
+    // 96 dpi is the CSS pixel canvas the social presets are authored against — accepted by name.
+    expect(parseImageDpi(96)).toBe(96);
+    expect(parseImageDpi("96")).toBe(96);
   });
 
-  it("refuses 96 dpi and any other resolution by name", () => {
-    expect(() => parseImageDpi(96)).toThrow(ImageOptionError);
-    expect(() => parseImageDpi(96)).toThrow(/72, 150, 300/);
-    for (const dpi of [0, 71, 73, 299, 301, 600, -72]) {
+  it("refuses any resolution outside the rasteriser's set, and names the set", () => {
+    expect(() => parseImageDpi(75)).toThrow(ImageOptionError);
+    expect(() => parseImageDpi(75)).toThrow(/72, 96, 150, 300/);
+    for (const dpi of [0, 71, 75, 73, 299, 301, 600, -72]) {
       expect(() => parseImageDpi(dpi)).toThrow(ImageOptionError);
     }
   });
@@ -153,8 +156,13 @@ describe("remembering the choice", () => {
   });
 
   it("keeps a recognisable output and repairs an unrecognisable dpi", () => {
-    const raw = JSON.stringify({ output: "jpeg", dpi: 96 });
+    const raw = JSON.stringify({ output: "jpeg", dpi: 75 });
     expect(parseStoredImageOptions(raw)).toEqual({ output: "jpeg", dpi: 300 });
+    // 96 is now a real offer, so a preference stored at 96 dpi survives the round trip.
+    expect(parseStoredImageOptions(JSON.stringify({ output: "png", dpi: 96 }))).toEqual({
+      output: "png",
+      dpi: 96,
+    });
   });
 
   it("never throws, whatever is in storage", () => {

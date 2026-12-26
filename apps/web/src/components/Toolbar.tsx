@@ -6,12 +6,17 @@ import { useFontRegistry } from "../hooks/useBundledFonts.js";
 import { useAssetStore } from "../io/assetStore.js";
 import { readImageAsset } from "../io/imageAsset.js";
 import {
+  importPubFile,
+  openRecentDocument,
+  registerPubImportPicker,
   requestOpenFilePicker,
+  requestPubImport,
   replaceDocumentWhenClean,
   saveDocument,
   saveDocumentAs,
   useIoStore,
 } from "../io/index.js";
+import { clearRecentDocumentsEverywhere, useRecentDocuments } from "../io/recentDocuments.js";
 import type { MergeExportKind } from "../mailmerge/index.js";
 import { printDocument } from "../print/index.js";
 import { createObjectCommand } from "../selection/objectActions.js";
@@ -22,13 +27,16 @@ import { shouldShowTemplatePickerOnStartup, startupLaunch } from "../state/start
 import { focusStudioIconPicker } from "../state/studioRailStore.js";
 import { BrandKitLauncher } from "./BrandKitLauncher";
 import { ExportDialog } from "./ExportDialog";
+import { FindReplaceDialog } from "./FindReplaceDialog";
 import { menuRovingTabIndex } from "./fileMenuKeyboard.js";
+import { recentDocumentMenuItems } from "./RecentDocumentsMenu.js";
 import { useMenuButton } from "./useMenuButton.js";
 import { MailMergePanel } from "./MailMergePanel";
 import { PageBorderDialog } from "./PageBorderDialog";
 import { PagePartsDialog } from "./PagePartsDialog";
 import { PageSetupDialog } from "./PageSetupDialog";
 import { PreflightPanel } from "./PreflightPanel";
+import { SpellCheckPanel } from "./SpellCheckPanel";
 import { QrCodeDialog } from "./QrCodeDialog";
 import { SaveTemplateDialog, TemplatePickerDialog } from "./TemplatePicker";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -44,11 +52,16 @@ const MENU_ITEM =
   "block w-full rounded px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-700 disabled:cursor-not-allowed disabled:text-neutral-500";
 
 /**
- * How many `role="menuitem"` buttons the File menu renders, in the order the roving index counts
- * them (separators are not items). While the menu is closed those buttons are not in the DOM, so
- * this is what `useMenuButton` uses to know which indices exist before it opens.
+ * The File menu's item order, as counts rather than one literal.
+ *
+ * The roving index (`useMenuButton`) counts `role="menuitem"` buttons in DOM order, and the recent
+ * block (issue #478) sits between them, so the total is: the items before the block, the block's
+ * own count (which depends on how many documents are recent) and the items after it. Keeping the
+ * three parts named is what stops the closed-menu availability table from drifting away from the
+ * rendered buttons — the bug this used to be a single `= 8` against.
  */
-const FILE_MENU_ITEM_COUNT = 8;
+const FILE_MENU_LEADING_ITEMS = 4; // New blank, New from template, Open, Import .pub
+const FILE_MENU_TRAILING_ITEMS = 5; // Save, Save As, Save as template, Page Setup, Print
 
 /**
  * One `role="menuitem"` button, shared by every menu in the toolbar.
@@ -116,6 +129,27 @@ function FileMenu({
   onPageSetup: () => void;
 }) {
   const busy = useIoStore((state) => state.busy);
+  /**
+   * The `.pub` picker (issue #497). It lives here, outside the `open &&` block, so the input stays
+   * mounted while the menu closes: `requestPubImport` clicks it, and a Playwright `setInputFiles`
+   * needs the element after the menu is gone. The menu only triggers, `io/session.ts` does the work.
+   */
+  const pubInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => registerPubImportPicker(() => pubInputRef.current?.click()), []);
+  // The recent documents (issue #478). Every mutation of this list goes through
+  // `io/recentDocuments.ts`, which persists it; the menu only renders and asks.
+  const recent = useRecentDocuments((state) => state.entries);
+  /** File → Open Recent, as menu items. Indices start after Import, which is item 3. */
+  const recentItems = recentDocumentMenuItems({
+    entries: recent,
+    startIndex: FILE_MENU_LEADING_ITEMS,
+    busy,
+    onOpen: (entry) => openRecentDocument(entry.path),
+    onClear: () => void clearRecentDocumentsEverywhere(),
+  });
+  /** Index of the first item after the recent block. */
+  const afterRecent = FILE_MENU_LEADING_ITEMS + recentItems.length;
+
   const {
     open,
     activeIndex,
@@ -127,7 +161,7 @@ function FileMenu({
     onTriggerKeyDown,
     onTriggerClick,
   } = useMenuButton({
-    itemCount: FILE_MENU_ITEM_COUNT,
+    itemCount: afterRecent + FILE_MENU_TRAILING_ITEMS,
     // While the menu is closed the buttons are not in the DOM, so the same `busy` gate that
     // disables them decides what an open may focus.
     itemEnabled: () => !busy,
@@ -184,8 +218,39 @@ function FileMenu({
           >
             Open .opub…<span className="ml-2 text-neutral-400">{shortcutLabel("O")}</span>
           </MenuItemButton>
+          {/* Import Microsoft Publisher (#497): the legacy `.pub` converter in `@opub/core`, routed
+              through the same unsaved-changes guard as Open, so choosing a `.pub` over a dirty
+              document prompts first. The report dialog lists whatever could not be carried across. */}
           <MenuItemButton
             index={3}
+            activeIndex={activeIndex}
+            testId="file-import-pub"
+            disabled={busy}
+            onSelect={() => selectItem(requestPubImport)}
+          >
+            Import Microsoft Publisher (.pub)…
+          </MenuItemButton>
+          {/* Open Recent (#478): flat menu items, numbered after `Open`, so the File menu's roving
+              focus stays one list (`useMenuButton`, #436) instead of needing a second keyboard
+              implementation for a nested menu. */}
+          <div className="my-1 border-t border-neutral-700" role="separator" />
+          {recentItems.map((item) => (
+            <MenuItemButton
+              key={
+                item.testId === "recent-document-item" ? `recent:${item.path ?? ""}` : item.testId
+              }
+              index={item.index}
+              activeIndex={activeIndex}
+              testId={item.testId}
+              disabled={item.disabled}
+              onSelect={() => selectItem(item.action)}
+            >
+              {item.label}
+            </MenuItemButton>
+          ))}
+          <div className="my-1 border-t border-neutral-700" role="separator" />
+          <MenuItemButton
+            index={afterRecent}
             activeIndex={activeIndex}
             testId="file-save"
             disabled={busy}
@@ -194,7 +259,7 @@ function FileMenu({
             Save .opub<span className="ml-2 text-neutral-400">{shortcutLabel("S")}</span>
           </MenuItemButton>
           <MenuItemButton
-            index={4}
+            index={afterRecent + 1}
             activeIndex={activeIndex}
             testId="file-save-as"
             disabled={busy}
@@ -203,7 +268,7 @@ function FileMenu({
             Save As…
           </MenuItemButton>
           <MenuItemButton
-            index={5}
+            index={afterRecent + 2}
             activeIndex={activeIndex}
             testId="file-save-template"
             disabled={busy}
@@ -214,7 +279,7 @@ function FileMenu({
           <div className="my-1 border-t border-neutral-700" role="separator" />
           {/* Page Setup (#193): size, orientation, margins and the document title. */}
           <MenuItemButton
-            index={6}
+            index={afterRecent + 3}
             activeIndex={activeIndex}
             testId="page-setup-open"
             disabled={busy}
@@ -228,7 +293,7 @@ function FileMenu({
             `apps/web/src/print/printDocument.ts`. Ctrl/Cmd+P does the same from `OpubIo`.
           */}
           <MenuItemButton
-            index={7}
+            index={afterRecent + 4}
             activeIndex={activeIndex}
             testId="file-print"
             disabled={busy}
@@ -242,6 +307,24 @@ function FileMenu({
           </MenuItemButton>
         </div>
       )}
+      {/*
+        The `.pub` picker (#497). Deliberately outside the `open &&` block: the input must stay in
+        the DOM while the menu is closed, because `requestPubImport` clicks it after the menu has
+        closed itself and Playwright sets files on it directly.
+      */}
+      <input
+        ref={pubInputRef}
+        type="file"
+        accept=".pub,application/x-mspublisher"
+        data-testid="pub-import-input"
+        hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          // Reset first: choosing the same file twice must fire `change` again.
+          event.currentTarget.value = "";
+          if (file) void importPubFile(file);
+        }}
+      />
     </div>
   );
 }
@@ -399,7 +482,7 @@ function InsertMenu({
         ref={fileInputRef}
         data-testid="insert-image-input"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -439,6 +522,10 @@ export function Toolbar() {
   // the document — toggling it records no history entry and never marks the file dirty.
   const showFlow = useDocumentStore((state) => state.showFlow);
   const setShowFlow = useDocumentStore((state) => state.setShowFlow);
+  // Preview Mode (#479) sits beside the other view flags: a session boolean, so the button and the
+  // `W` chord read the same state and toggling it records no history entry.
+  const previewMode = useDocumentStore((state) => state.previewMode);
+  const setPreviewMode = useDocumentStore((state) => state.setPreviewMode);
   const drawTool = useDocumentStore((state) => state.drawTool);
   const [exportOpen, setExportOpen] = useState(false);
   const [insertError, setInsertError] = useState<string | null>(null);
@@ -448,12 +535,18 @@ export function Toolbar() {
   const [mailMergeOpen, setMailMergeOpen] = useState(false);
   // Preflight (#169) is its own panel; its Export button opens the export dialog on top of it.
   const [preflightOpen, setPreflightOpen] = useState(false);
+  // Spell check (#491) is a peer panel: read-only until the user replaces or ignores a word.
+  const [spellCheckOpen, setSpellCheckOpen] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [qrCodeOpen, setQrCodeOpen] = useState(false);
   const [pageBorderOpen, setPageBorderOpen] = useState(false);
   const [pagePartsOpen, setPagePartsOpen] = useState(false);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
+  // Find & Replace lives on the one document store (#480) rather than in local state: the
+  // `Ctrl/Cmd+F` and `Ctrl/Cmd+H` chords open the same dialog the toolbar button does.
+  const findReplaceOpen = useDocumentStore((state) => state.findReplace.open);
+  const openFindReplace = useDocumentStore((state) => state.openFindReplace);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const fontState = useFontRegistry();
   // One-shot: the picker may open by itself at startup (#220) but never again — closing it is the
@@ -761,9 +854,38 @@ export function Toolbar() {
           >
             Flow
           </button>
+          {/* Preview Mode (#479): view state only — one store boolean, no command, no history
+              entry, nothing written to the document. The bar hides itself with the rest of the
+              chrome, so `W` and `Escape` are the way back out (see `EditingLayer`). */}
+          <button
+            type="button"
+            data-testid="toggle-preview"
+            aria-pressed={previewMode}
+            title="Preview Mode (W): show only the page"
+            onClick={() => setPreviewMode(!previewMode)}
+            className={`rounded border px-2 py-0.5 text-xs ${
+              previewMode
+                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
+                : "border-neutral-600 hover:bg-neutral-700"
+            }`}
+          >
+            Preview
+          </button>
         </div>
 
         <BrandKitLauncher />
+
+        <button
+          type="button"
+          data-testid="find-replace-open"
+          aria-haspopup="dialog"
+          aria-expanded={findReplaceOpen}
+          title="Find and replace (Ctrl/Cmd+F)"
+          onClick={() => openFindReplace("find")}
+          className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
+        >
+          Find…
+        </button>
 
         <button
           type="button"
@@ -791,10 +913,22 @@ export function Toolbar() {
           type="button"
           data-testid="preflight-open"
           onClick={() => setPreflightOpen(true)}
-          title="Check this document before exporting (#169)"
+          title="Check this document before exporting"
           className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
         >
           Preflight…
+        </button>
+
+        <button
+          type="button"
+          data-testid="spellcheck-open"
+          aria-haspopup="dialog"
+          aria-expanded={spellCheckOpen}
+          title="Check spelling in document stories (offline)"
+          onClick={() => setSpellCheckOpen(true)}
+          className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
+        >
+          Check spelling…
         </button>
 
         <button
@@ -830,6 +964,7 @@ export function Toolbar() {
           setExportOpen(true);
         }}
       />
+      <SpellCheckPanel open={spellCheckOpen} onClose={() => setSpellCheckOpen(false)} />
       <ExportDialog
         open={exportOpen}
         initialMergeKind={mergeExportKind}
@@ -852,6 +987,7 @@ export function Toolbar() {
       <PagePartsDialog open={pagePartsOpen} onClose={() => setPagePartsOpen(false)} />
       <PageSetupDialog open={pageSetupOpen} onClose={() => setPageSetupOpen(false)} />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <FindReplaceDialog />
     </header>
   );
 }

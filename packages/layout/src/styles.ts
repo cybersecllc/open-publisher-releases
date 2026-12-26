@@ -34,6 +34,7 @@ import {
   type ResolvedCharacterStyle as CoreResolvedCharacterStyle,
   type Story,
   type StyleWarning as CoreStyleWarning,
+  type TextTransform,
 } from "@opub/core";
 
 /** Alignment values the model allows. */
@@ -105,6 +106,8 @@ interface EngineDefaultValues {
   italic: boolean;
   underline: boolean;
   strikethrough: boolean;
+  letterSpacingPt: number;
+  textTransform: TextTransform;
   color: string;
   lineHeight: number;
   align: TextAlign;
@@ -131,6 +134,8 @@ export const ENGINE_DEFAULTS = Object.freeze({
   italic: false,
   underline: false,
   strikethrough: false,
+  letterSpacingPt: 0,
+  textTransform: "none",
   color: "#000000",
   lineHeight: 1.2,
   align: "left",

@@ -88,7 +88,7 @@ Run on any elevated Windows 10/11 prompt, against the `opub-desktop-msi` artifac
 ```powershell
 # from the repository root, with the downloaded MSI beside you
 powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/verify-msi-install.ps1 `
-  -MsiPath .\open-publisher_0.1.0_x64_en-US.msi -AllowUnavailableEnvironment
+  -MsiPath .\open-publisher_0.3.1_x64_en-US.msi -AllowUnavailableEnvironment
 ```
 
 Same script, same assertions, same exit codes as CI. `-KeepInstalled` leaves the product on the
@@ -105,7 +105,7 @@ The NSIS setup exe takes the same shape and needs **no elevation** (it is a per-
 ```powershell
 # from the repository root, with the downloaded *-setup.exe beside you
 powershell -NoProfile -ExecutionPolicy Bypass -File apps/desktop/scripts/verify-nsis-install.ps1 `
-  -SetupPath .\open-publisher_0.1.0_x64-setup.exe -AllowUnavailableEnvironment
+  -SetupPath .\open-publisher_0.3.1_x64-setup.exe -AllowUnavailableEnvironment
 ```
 
 Same three exit codes; `-KeepInstalled` and `-LogDir` behave as in the MSI script.
@@ -123,6 +123,6 @@ Same three exit codes; `-KeepInstalled` and `-LogDir` behave as in the MSI scrip
 - **The MSI itself, on the per-user path.** The NSIS install passing says nothing about the WiX
   package: the two installers share a binary and a `.opub` association but not an install mechanism.
   The MSI stays an exit-3 warning on this runner until it is installed on an elevated machine.
-- **The released v0.1.0 artifact on a clean machine.** CI verifies the setup exe it built in that
+- **The released v0.3.1 artifact on a clean machine.** CI verifies the setup exe it built in that
   run; the published release asset is the same build by construction, but nothing has installed that
   exact file on a fresh VM. The one-command check above on a clean VM is what closes it.

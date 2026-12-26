@@ -301,10 +301,15 @@ export async function exportNupPdf(
   const tilesPerSheet = layout.tiles.length;
   const sheetCount = pageCount === 0 ? 0 : Math.ceil(pageCount / tilesPerSheet);
 
-  // The intermediate PDF is a normal 1-up export; tiling embeds its pages as-is.
-  const source = await PDFDocument.load(await exportToPdf(doc, layoutResult, options), {
-    updateMetadata: false,
-  });
+  // The intermediate PDF is a normal 1-up export; tiling embeds its pages as-is. Tagging is off
+  // because `copyPages` drops the structure tree and would leave each copied page's
+  // `/StructParents` pointing at a `/ParentTree` the imposed file does not have.
+  const source = await PDFDocument.load(
+    await exportToPdf(doc, layoutResult, { ...options, tagged: false }),
+    {
+      updateMetadata: false,
+    },
+  );
   const sourcePages = source.getPages();
   if (sourcePages.length !== pageCount) {
     throw new Error(

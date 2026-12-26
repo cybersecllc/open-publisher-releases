@@ -235,16 +235,31 @@ describe("FileMenu wires the pattern to the rendered elements (#40 A14)", () => 
     expect(menuButton).toMatch(/menuRef\.current\?\.querySelectorAll[\s\S]*\.focus\(\)/);
   });
 
-  it("applies the roving tabIndex to every one of the eight items", () => {
+  it("applies the roving tabIndex to every File menu item, recent rows included", () => {
     const source = fileMenuSource();
     expect(toolbar).toContain("tabIndex={menuRovingTabIndex(index, activeIndex)}");
-    for (let index = 0; index < 8; index += 1) {
+    // The four fixed items before Open Recent keep literal indices — New blank, New from
+    // template, Open, Import Microsoft Publisher (#497) — and the recent block starts right after
+    // them.
+    for (let index = 0; index < 4; index += 1) {
       expect(source).toContain(`index={${index}}`);
     }
-    // The closed-menu availability table is built from this count, so a ninth item that does not
+    expect(source).toContain("startIndex: FILE_MENU_LEADING_ITEMS");
+    // The recent block's own rows are numbered by `recentDocumentMenuItems`, so the items after it
+    // take their index from how many rows that block rendered; a literal here would collide with
+    // a recent row as soon as the list is non-empty.
+    for (const offset of ["", " + 1", " + 2", " + 3", " + 4"]) {
+      expect(source).toContain(`index={afterRecent${offset}}`);
+    }
+    // The closed-menu availability table is built from these counts, so an item that does not
     // update it would let `ArrowUp` open on an index no button occupies. Keep them in one place.
-    expect(toolbar).toContain("const FILE_MENU_ITEM_COUNT = 8;");
-    expect(source.match(/<MenuItemButton\b/g) ?? []).toHaveLength(8);
+    expect(toolbar).toContain("const FILE_MENU_LEADING_ITEMS = 4;");
+    expect(toolbar).toContain("const FILE_MENU_TRAILING_ITEMS = 5;");
+    expect(source).toContain("itemCount: afterRecent + FILE_MENU_TRAILING_ITEMS");
+    // Ten literal buttons: four leading (#497 added the `.pub` import), five trailing, plus the
+    // mapped recent row. The recent rows are one mapped `MenuItemButton`, which is why they are not
+    // counted as literals.
+    expect(source.match(/<MenuItemButton\b/g) ?? []).toHaveLength(10);
   });
 
   it("returns focus to the trigger on a close, before the menu unmounts", () => {

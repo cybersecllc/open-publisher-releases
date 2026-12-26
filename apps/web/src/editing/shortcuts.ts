@@ -13,6 +13,10 @@
  * `Mod+A` selects the page's unlocked objects (#470) and still yields to a text field, which owns
  * it — as do the zoom chords `Mod+=`/`Mod++`, `Mod+-` and `Mod+0`, which never reach the document.
  *
+ * `W` (#479) is the one plain-key *view* toggle: Preview Mode, which hides the editor's chrome and
+ * shows only the page. It yields to a text field too, and `Escape` leaves the mode (see
+ * `EditingLayer`); neither touches the document, the command engine or the undo history.
+ *
  * `apps/web/src/editing/editor.ts` executes the action; `EditingLayer` installs the listener.
  */
 
@@ -28,13 +32,20 @@ export type EditingAction =
 export type GroupingAction = "group" | "ungroup";
 
 /**
- * View actions (#470): zoom, which is session state rather than a document edit. `EditingLayer`
- * runs them against `useDocumentStore`'s zoom actions, the same ones the status bar's buttons call.
+ * View actions (#470, #479): zoom and Preview Mode — session state rather than a document edit.
+ * `EditingLayer` runs them against `useDocumentStore`'s view actions, the same ones the status bar's
+ * and toolbar's buttons call.
  */
-export type ViewAction = "zoomIn" | "zoomOut" | "zoomReset";
+export type ViewAction = "zoomIn" | "zoomOut" | "zoomReset" | "togglePreview";
 
-/** Every action the keyboard layer can trigger: the editor's, plus grouping and view. */
-export type ShortcutAction = EditingAction | GroupingAction | ViewAction;
+/**
+ * Find & Replace (#480): opening the dialog in one of its two halves. Session state like zoom —
+ * nothing here reaches the command engine until the dialog runs a replacement.
+ */
+export type FindShortcutAction = "find" | "replace";
+
+/** Every action the keyboard layer can trigger: the editor's, plus grouping, view and find. */
+export type ShortcutAction = EditingAction | GroupingAction | ViewAction | FindShortcutAction;
 
 /** The key fields of a `KeyboardEvent` the matcher needs — plain data, so tests need no DOM. */
 export interface ShortcutEventLike {
@@ -63,6 +74,8 @@ export const SHORTCUT_TABLE: readonly ShortcutDefinition[] = [
   { keys: "Ctrl/Cmd+V", action: "paste", description: "Paste" },
   { keys: "Ctrl/Cmd+D", action: "duplicate", description: "Duplicate selection" },
   { keys: "Ctrl/Cmd+A", action: "selectAll", description: "Select all objects on the page" },
+  { keys: "Ctrl/Cmd+F", action: "find", description: "Find in the document" },
+  { keys: "Ctrl/Cmd+H", action: "replace", description: "Find and replace in the document" },
   { keys: "Ctrl/Cmd+G", action: "group", description: "Group selection" },
   { keys: "Ctrl/Cmd+Shift+G", action: "ungroup", description: "Ungroup selection" },
   { keys: "Delete, Backspace", action: "delete", description: "Delete selection" },
@@ -117,6 +130,11 @@ export const VIEW_SHORTCUT_TABLE: readonly ViewShortcutDefinition[] = [
   { keys: "Ctrl/Cmd+=, Ctrl/Cmd++", action: "zoomIn", description: "Zoom in" },
   { keys: "Ctrl/Cmd+-", action: "zoomOut", description: "Zoom out" },
   { keys: "Ctrl/Cmd+0", action: "zoomReset", description: "Reset zoom to 100%" },
+  {
+    keys: "W",
+    action: "togglePreview",
+    description: "Preview Mode: show only the page, with the editor's chrome hidden",
+  },
 ];
 
 /**
@@ -368,6 +386,18 @@ export function matchEditingShortcut(event: ShortcutEventLike): ShortcutAction |
 
   if (TEXT_ENTRY_OWNED_KEYS.includes(key) && isTextEntryTarget(event.target)) return null;
 
+  // Find & Replace (#480) yields to any text field as well: inside a frame (or the dialog's own
+  // inputs) the browser's find and the field's own text keep `Mod+F` / `Mod+H`.
+  if (mod && (key === "f" || key === "h") && isTextEntryTarget(event.target)) return null;
+
+  // Preview Mode (#479): `W` is a plain-key view toggle, not a chord, so it is matched here — before
+  // the `mod` block — and it yields to a text field like every other command: typing "w" into a
+  // title, a font size or a text frame must never blank the chrome out from under the caret. It is
+  // deliberately not `Mod+W`, which is the browser's and the desktop shell's close-window chord.
+  if (!mod && !shift && key === "w") {
+    return isTextEntryTarget(event.target) ? null : "togglePreview";
+  }
+
   if (mod) {
     // View chords (#470), matched before the Shift branches because `+` *is* `Shift+=` on a US
     // layout and `_` is `Shift+-`: the chord is the same gesture either way.
@@ -411,6 +441,10 @@ export function matchEditingShortcut(event: ShortcutEventLike): ShortcutAction |
         return "selectAll";
       case "g":
         return "group";
+      case "f":
+        return "find";
+      case "h":
+        return "replace";
       default:
         return null;
     }

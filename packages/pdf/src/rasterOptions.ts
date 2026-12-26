@@ -8,14 +8,21 @@
  * is one function rather than two that happen to match today.
  */
 
-/** Output resolution in dots per inch. 72 = screen proof, 150 = draft print, 300 = press. */
-export type RasterDpi = 72 | 150 | 300;
+/**
+ * Output resolution in dots per inch.
+ *
+ * 72 = screen proof, 96 = CSS pixel canvas (the density a platform's social/mail canvas is
+ * published at, so `pt · 96/72` reproduces its advertised pixels exactly), 150 = draft print,
+ * 300 = press. 96 is not a paper density: points stay canonical (`1 in = 72 pt`) and the
+ * px ↔ pt mapping (`1 px = 0.75 pt`) is a UI-boundary conversion, never a document measurement.
+ */
+export type RasterDpi = 72 | 96 | 150 | 300;
 
 /** Raster image formats the exporter can encode. */
 export type RasterFormat = "png" | "jpeg";
 
-/** The DPI values a rasteriser accepts. */
-export const RASTER_DPIS: readonly RasterDpi[] = [72, 150, 300] as const;
+/** The DPI values a rasteriser accepts, ascending. */
+export const RASTER_DPIS: readonly RasterDpi[] = [72, 96, 150, 300] as const;
 
 /**
  * JPEG quality used when the caller does not choose one: visually clean for photographic pages and
@@ -53,7 +60,7 @@ export interface RasterPage {
 /**
  * Thrown for an unsupported `dpi`/`format`/`quality` or a page index outside the document.
  *
- * Thrown before any backend is loaded, so a caller hears "96 dpi is not offered" rather than a
+ * Thrown before any backend is loaded, so a caller hears "600 dpi is not offered" rather than a
  * canvas or pdf.js failure caused by a request that was never valid.
  */
 export class RasterOptionError extends Error {
@@ -142,8 +149,10 @@ export interface RasterPixelSize {
 /**
  * Pixel size of a `widthPt × heightPt` page at `dpi`: `round(pt · dpi/72)` per axis.
  *
- * US Letter (612 × 792 pt) is therefore 612 × 792 at 72 dpi, 1275 × 1650 at 150 and 2550 × 3300 at
- * 300 — the numbers the export issue names. A `/Rotate 90` or `/Rotate 270` page swaps the axes,
+ * US Letter (612 × 792 pt) is therefore 612 × 792 at 72 dpi, 816 × 1056 at 96, 1275 × 1650 at 150
+ * and 2550 × 3300 at 300 — the numbers the export issue names. An 810 × 810 pt social-square page
+ * is 1080 × 1080 px at 96, its advertised platform size. A `/Rotate 90` or `/Rotate 270` page swaps
+ * the axes,
  * because that is the page as it is displayed and printed; `rotateDegrees` is rounded to the nearest
  * quarter turn, so the same page and the same dpi always produce the same pixels.
  */

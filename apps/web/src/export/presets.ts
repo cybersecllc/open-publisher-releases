@@ -38,7 +38,7 @@ export const EXPORT_PRESET_DESCRIPTIONS: Readonly<Record<ExportPreset, string>> 
   "print-shop": "Standard PDF with 0.125 in bleed and crop marks, for a commercial printer.",
   booklet: "Two pages per landscape side, saddle-stitched — pages 1–4 become one folded sheet.",
   cards: "Repeats the pages 2 × 2 on one sheet, for cutting into cards or postcards.",
-  "web-image": "One PNG per page at 150 dpi, for a web page or a social post.",
+  "web-image": "One PNG per page at 96 dpi — a social canvas exports at its advertised pixels.",
 };
 
 /** The form state a preset sets. Every field is an option the dialog already exposes. */
@@ -95,7 +95,9 @@ export const EXPORT_PRESET_SETTINGS: Readonly<Record<ExportPreset, ExportPresetS
   },
   "web-image": {
     output: "png",
-    dpi: 150,
+    // 96 dpi is the CSS pixel canvas: an 810 × 810 pt social-square page is 1080 × 1080 px,
+    // exactly the size the platform advertises (1 px = 0.75 pt, so 810 · 96/72 = 1080).
+    dpi: 96,
     mode: "standard",
     bleed: false,
     crop: false,

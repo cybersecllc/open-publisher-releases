@@ -40,7 +40,7 @@ Result: **Pixel-accurate 1:1 parity between canvas and exported PDF**, and the l
 | `monospace`, Courier, Consolas, Mono, Menlo | JetBrains Mono |
 | everything else, including `sans-serif` | Inter |
 
-Embedded `font/ttf` / `font/otf` assets are registered under the family, weight and style read from the font's own tables; an embedded face takes precedence over a bundled face of the same family. A corrupt font asset produces a `font-invalid` warning and falls back to this table instead of failing the document.
+Embedded `font/ttf` / `font/otf` assets are registered under the family, weight and style read from the font's own tables; an embedded face takes precedence over a bundled face of the same family. A corrupt font asset produces a `font-invalid` warning and falls back to this table instead of failing the document. Importing one is an editor action (#477): `apps/web/src/io/documentFonts.ts` declares the picked file as a font asset of the open document and builds the registry from the document's own assets, and `apps/web/src/components/BrandKitPanel.tsx` is where the user picks it. Because the binary travels inside the `.opub`, the font a document was laid out with is the font it opens with on another machine.
 
 ---
 
@@ -54,7 +54,7 @@ open-publisher/
 │   ├── ARCHITECTURE.md     # this document
 │   ├── DOCUMENT_SCHEMA.md  # .opub format and model invariants
 │   ├── LAYOUT_CONTRACT.md  # exact LayoutResult fields, units and invariants
-│   ├── MILESTONES.md       # M0..M6 with hard gates
+│   ├── MILESTONES.md       # M0..M10 with hard gates
 │   ├── CONTEXT.md          # one-page orientation: read this before touching the repo
 │   ├── SHORTCUTS.md        # key map, each row marked implemented / not implemented
 │   ├── ACCESSIBILITY.md    # the editor's accessibility audit, open items and contrast ledger
@@ -85,15 +85,16 @@ open-publisher/
 The editor UI exists: `apps/web` is a working React editor (M4). `apps/desktop` is a Tauri v2 shell
 (window, `.opub` association, native open/save/PDF-save dialogs, desktop open path and print bridge)
 whose Rust half is compiled and bundled in Windows CI, and gated on desktop-relevant changes (#124);
-`cargo check`/`cargo test` run on every Windows PR. The v0.1 MSI has passed the build, association
-and `--smoke-test` checks but has never been installed on a real desktop, and no macOS or Linux
-bundle has been produced (per-platform config and a double-gated workflow exist, #167). Shipped:
+`cargo check`/`cargo test` run on every Windows PR. The released v0.3.0 MSI was installed, launched, associated and uninstalled on a clean Windows
+machine by the operator on 2026-12-25 (#170), and Windows x64 is the only desktop target in scope:
+macOS and Linux bundles are not planned (#473). Shipped:
 object creation with z-order/lock/grouping (#27), the caret overlay
-(#28), the mail-merge UI (#36), named style editing and the star shape (#51), tables painted on the
-canvas (#168 slices 1-2), the editor print trigger (#163), and the raster export path — the option
-model, request builder and run loop in `apps/web/src/export/`, over the browser rasteriser — which
-the export dialog now offers as a control: an output select (PDF/PNG/JPEG) and a resolution select
-(72/150/300 dpi), executed by `runPlannedExport` (#166).
+(#28), the mail-merge UI (#36), named style editing and the star shape (#51), tables painted and their cells edited on the
+canvas (#168 slices 1-3), the editor print trigger (#163), the export presets and the raster export
+path — the option model, request builder and run loop in `apps/web/src/export/`, over the browser
+rasteriser — which the export dialog offers as controls: a preset selector, an output select
+(PDF/PNG/JPEG), a resolution select (72/96/150/300 dpi) and, for PDF output, an image-quality select
+(print / compact), executed by `runPlannedExport` (#166, #221).
 
 ### 3.1 Walkthrough for a new contributor
 
@@ -189,15 +190,20 @@ The engine and the editor UI are built: `apps/web/src/mailmerge/` wraps `parseCs
 `CsvError`-to-message result type), previews one record via `expandDocument` on a one-row table
 (keeping the record's `-rN` suffix) and exports every record as one combined PDF or a ZIP of
 per-record PDFs ([#36](https://github.com/cybersecllc/open-publisher/issues/36)). The export path in
-§5.4 consumes already-expanded documents and never binds fields itself. Still open from #36's
-acceptance comment: one record per N-up label-sheet tile, which belongs to the tiling exporter
-(`packages/pdf/src/nup.ts` today cycles source pages across tiles).
+§5.4 consumes already-expanded documents and never binds fields itself. The last piece of #36's
+acceptance comment landed as #467: `packSheets` (`packages/core/src/sheetPacking.ts`) is a pure
+`(document, records, slotCount)` function that copies consecutive CSV records into consecutive
+tiles, so 30 address-label records make one 30-up sheet and 35 make two with the trailing slots
+blank. It is idempotent and non-mutating, and both the merged PDF/ZIP export and the record
+preview call it.
 
 #### Raster export (`@opub/pdf/raster`)
 
-`rasterisePdf(bytes, { dpi, format })` in `packages/pdf/src/raster.ts:315` renders a PDF to PNG or
-JPEG at 72, 150 or 300 dpi. It rasterises the PDF that `exportToPdf()` produced, so it re-flows
-nothing: one `LayoutResult` at three resolutions is the same text geometry at three scales. Pixel
+`rasterisePdf(bytes, { dpi, format })` in `packages/pdf/src/raster.ts:258` renders a PDF to PNG or
+JPEG at 72, 96, 150 or 300 dpi. It rasterises the PDF that `exportToPdf()` produced, so it re-flows
+nothing: one `LayoutResult` at four resolutions is the same text geometry at four scales. 96 dpi is
+there because the social presets are authored on the CSS pixel grid (1 px = 0.75 pt), so an
+810 × 810 pt page exports at exactly 1080 × 1080 px (#460). Pixel
 dimensions come from the MediaBox (`round(w · dpi / 72)`), and the encoder is deterministic — the
 same PDF and options produce byte-identical files.
 
@@ -208,8 +214,13 @@ off the barrel keeps the native dependency out of the bundle `apps/web` builds, 
 module stays importable from the editor and the tests. A missing backend throws
 `NoCanvasError` at call time rather than returning empty pages. `apps/web/src/export/raster.ts` builds
 and runs an image export through the browser module, and `apps/web/src/export/imageOptions.ts` models
-the dialog's PDF | PNG | JPEG and 72/150/300 dpi choice; `ExportDialog` renders neither select yet
-(#166), so no user can reach the path from the UI.
+the dialog's PDF | PNG | JPEG and 72/96/150/300 dpi choice. `apps/web/src/export/presets.ts` holds the
+five named presets (`home`, `print-shop`, `booklet`, `cards`, `web-image`) as plain combinations of
+that same form state, with no second export path. `ExportDialog` renders the preset selector, an
+output select (PDF/PNG/JPEG), a resolution select (72/96/150/300 dpi) and, for PDF output, an
+image-quality select (`print`, up to 300 dpi, or `compact`, 150 dpi, which re-encodes only opaque
+rasters placed smaller than the cap), then runs the plan through `runPlannedExport`, so the path is
+reachable from the UI (#166, #221).
 
 **Where a change belongs.** Find the row that matches the question you are answering, not the file you
 happen to have open:
@@ -223,7 +234,7 @@ happen to have open:
 | Text style, cascade or named styles | `packages/core/src/styles.ts` | A style test that pins the resolution order |
 | Measurement, wrapping, chains, wrap-around | `packages/layout/src/` | A layout test; update `docs/LAYOUT_CONTRACT.md` if the output shape moves |
 | What a PDF page looks like | `packages/pdf/src/render.ts`, `marks.ts`, `impose.ts` | Structural test + raster parity |
-| Font substitution or a bundled face | `packages/templates/src/fontRegistry.ts`, `fonts.ts` | Manifest hash (`pnpm fonts:verify`) |
+| Font substitution, a bundled face or a font embedded in a document | `packages/templates/src/fontRegistry.ts`, `fonts.ts` | Manifest hash (`pnpm fonts:verify`); an embedded-face test for the `.opub` asset path |
 | A starter template | `packages/templates/src/templates/` | Layout and PDF export of the built document |
 | Editor interaction, key binding | `apps/web/src/` | Playwright E2E; update `docs/SHORTCUTS.md` in the same PR |
 | `.opub` read/write or format version | `packages/core/src/opub.ts` | Round-trip test; `docs/DOCUMENT_SCHEMA.md` in the same PR |
@@ -285,11 +296,21 @@ Algorithm:
   `apps/web/src/editing/textEdit.ts`. The painted caret and selection therefore use the same
   geometry as the canvas, so they cannot drift from the exported PDF. [`SHORTCUTS.md`](./SHORTCUTS.md)
   documents the caret keys and marks each one implemented.
-- **Tables paint, cells do not edit yet** (#168). `PageCanvas.tsx` paints a table's fills, borders and
-  the cell text the engine placed (`LayoutResult.tables`), the canvas twin of the PDF exporter's
-  table renderer, so a table is no longer blank on screen. `apps/web/src/editing/tableEdit.ts` holds
-  the pure cell hit-test/box model and the `SetTableCellText` command exists in `@opub/core`, but no
-  component imports the editing model, and row/column insert/remove is still open (#179, #229).
+- **Tables paint and their cells edit** (#168, slices 1-3). `PageCanvas.tsx` paints a table's fills,
+  borders and the cell text the engine placed (`LayoutResult.tables`), the canvas twin of the PDF
+  table renderer. `apps/web/src/editing/tableCellEdit.ts` holds the pure cell hit-test/box model and
+  `TableCellOverlay.tsx`, mounted by `TextEditingOverlay`, edits a cell through the same
+  `TextEditSession` union a frame uses and emits `SetTableCellText` inside the engine's coalescing
+  window, so undo collapses a typing burst to one step. Structure is editable too: grid size
+  (row/column count), add and remove on the last row or column, row/column reordering, and cell
+  merge/split are commands in `@opub/core` driven from
+  `apps/web/src/components/TableInspector.tsx` (#179, #229); a pasted block or a `.csv`/`.tsv`
+  import lands at the selected cell as one `executeBatch`, so the whole block is a single undo step
+  (#490). Appearance is a command
+  too: `SetTableAppearance` (#469) sets the cell padding, the grid-rule colour and width, and the
+  header / alternating row fills as one undoable intent, `@opub/layout` clamps the padding to half a
+  cell so text can never be pushed outside its box, and
+  `packages/pdf/test/table-padding-parity.test.ts` pins canvas and PDF to the same insets.
 
 ### 5.4 PDF Export & Imposition (`@opub/pdf`)
 1. Runs `layoutDocument(doc, fontRegistry)`. A mail merge is exported by expanding first — `expandDocument()` in `packages/core/src/mailmerge.ts` returns one bound `Document` per CSV record — and then exporting each; the exporter never binds fields itself.
@@ -297,16 +318,20 @@ Algorithm:
 3. Supports three output modes:
    - **Standard:** 1 logical page per PDF page, optional bleed box + crop marks.
    - **Booklet (Saddle-Stitch):** Pads page count to multiple of 4, pairs sheets `[N, 1], [2, N-1], ...` onto 2-up landscape sheets ready for duplex printing.
-   - **N-up Sheet:** Tiles small pages (e.g., 10-up business cards on Letter) with configurable rows, cols, gutters, and cut marks.
+   - **N-up Sheet:** Tiles small pages (e.g., 10-up business cards on Letter) with configurable rows, cols, gutters, and cut marks. It tiles the pages it is given, so a mail-merge label or badge sheet arrives already packed one CSV record per tile by `packSheets` rather than being tiled again here.
 
-   A fourth mode is **not** a PDF output: `rasterisePdf()` in `packages/pdf/src/raster.ts` takes the bytes any of the three produces and encodes PNG or JPEG at 72/150/300 dpi. The editor reaches the same contract through `@opub/pdf/raster-browser`, so the native canvas backend stays behind `@opub/pdf/raster` and never reaches the browser bundle (§3.1).
+   A fourth mode is **not** a PDF output: `rasterisePdf()` in `packages/pdf/src/raster.ts` takes the bytes any of the three produces and encodes PNG or JPEG at 72/96/150/300 dpi (the `web-image` preset uses 96 dpi so a social preset exports at its advertised pixel size). The editor reaches the same contract through `@opub/pdf/raster-browser`, so the native canvas backend stays behind `@opub/pdf/raster` and never reaches the browser bundle (§3.1).
+
+**Structure tagging.** `exportToPdf()` writes a basic tagged PDF by default (`packages/pdf/src/tags.ts`, #494): `/MarkInfo << /Marked true >>` on the catalog, a `/StructTreeRoot` holding one `/Document` whose children are a `/P` per text block and a `/Figure` with `/Alt` per image that carries alt text, plus a `/ParentTree` and each page's `/StructParents`. The tree is derived from the marked content the painter produced, so it cannot disagree with the render and nothing re-measures. It is deliberately not PDF/UA conformance — no table, list or heading elements, and table cell text and shapes stay unmarked; `tagged: false` restores the untagged byte stream.
+
+**Print-shop package.** `packPrintPackage()` (`packages/core/src/printPackage.ts`, #560) writes one deterministic ZIP — `manifest.json` with a sha256 per entry, `document.json`, `README.txt` and every declared asset under `assets/` — and refuses missing, undeclared or digest-mismatched asset bytes. The export dialog's `Package for print shop (.zip)` action (#565, `apps/web/src/export/printPackage.ts`) adds the print-ready PDF (bleed and crop marks on, produced by the same `runExport` path), the `.opub` source, the bundled fonts the layout actually used with their OFL notices, and `PRINT-INSTRUCTIONS.txt`. A blocking preflight finding refuses the package with the same gate that disables the PDF button.
 
 ### 5.5 Thin Desktop Shell (`apps/desktop`)
 
-The desktop build is the same `apps/web` bundle inside a Tauri v2 window. It adds no UI, no layout and no document logic: Rust is **1236 lines** (`apps/desktop/src-tauri/src/lib.rs` 1230, `apps/desktop/src-tauri/src/main.rs` 6) and does four things — create the window, forward `.opub` paths, expose native dialogs, trigger print. The hardening of those four (navigation scope, dialog extensions, argv handling) is why the file grew from the ~400 lines that first shipped.
+The desktop build is the same `apps/web` bundle inside a Tauri v2 window. It adds no UI, no layout and no document logic: Rust is **2616 lines** (`apps/desktop/src-tauri/src/lib.rs` 2610, `apps/desktop/src-tauri/src/main.rs` 6) and does four things — create the window, forward `.opub` paths, expose native dialogs, trigger print. The hardening of those four (navigation scope, dialog extensions, argv handling) is why the file grew from the ~400 lines that first shipped.
 
 - **One integration point.** `apps/desktop/scripts/sync-web.mjs` builds `apps/web`, copies the output to `apps/desktop/dist` (Tauri's `frontendDist`) and appends exactly one tag before `</body>`:
-  `<script type="module" src="/bridge.js"></script>`. `apps/desktop/frontend/bridge.js` (179 lines) is the only desktop JavaScript: it forwards open requests and invokes commands, and never parses, lays out or writes a document. `apps/web` is not edited.
+  `<script type="module" src="/bridge.js"></script>`. `apps/desktop/frontend/bridge.js` (616 lines) is the only desktop JavaScript: it forwards open requests and invokes commands, and never parses, lays out or writes a document. `apps/web` is not edited.
 - **Open path.** A `.opub` path from `argv` (Windows file association, Linux) or from `RunEvent::Opened` (macOS; the variant is Apple-only and compiles behind `cfg(any(target_os = "macos", target_os = "ios"))`) is queued and emitted as the Tauri event `opub://open-path`, so a cold start cannot drop it. `apps/web/src/io/desktop.ts` subscribes through `installDesktopOpenHandling` and opens the queued document (#142).
 - **Dialogs and print.** `pick_document`, `pick_save_path` (`.opub`), `pick_pdf_save_path` (`.pdf`) and `print_window` are `async` commands that await the dialog callback rather than calling the blocking variants, so an open dialog never parks a runtime worker. `@opub/pdf` produces the PDF bytes in the web layer; the shell only returns the chosen path. The print trigger lives in `apps/web/src/print/printDocument.ts`: on desktop it calls `window.opubDesktop.print()` → `print_window`, which evaluates `window.print()` in the shell's own webview; in a browser it calls `window.print()` directly. Both routes paginate through the `@media print` block in `apps/web/src/styles.css` (#163).
 - **Supported desktop target.** Windows 10/11 x64 only. macOS and Linux desktop bundles are not planned.

@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { parseDocument, type Document, type PageObjectInput } from "@opub/core";
+import { parseDocument, type AssetEntry, type Document, type PageObjectInput } from "@opub/core";
 import { layoutDocument, type LayoutResult } from "@opub/layout";
 
 import {
@@ -192,6 +192,98 @@ describe("runPreflight — geometry outside the page and bleed box", () => {
       height: 40,
     });
     expect(find(document)).toEqual([]);
+  });
+});
+
+describe("runPreflight — low-resolution images (#468)", () => {
+  const SHA = "a".repeat(64);
+
+  function asset(overrides: Partial<AssetEntry> & Pick<AssetEntry, "id">): AssetEntry {
+    return {
+      filename: `${overrides.id}.png`,
+      mimeType: "image/png",
+      sha256: SHA,
+      ...overrides,
+    };
+  }
+
+  /** Starter document plus one asset entry (the document's own metadata, not the byte side-car). */
+  function withAsset(entry: AssetEntry, document = createStarterDocument()): Document {
+    return parseDocument({ ...document, assets: { ...document.assets, [entry.id]: entry } });
+  }
+
+  const IMAGE_FRAME = {
+    id: "frame_photo",
+    type: "image",
+    name: "Cover photo",
+    x: 100,
+    y: 100,
+    width: 144,
+    height: 90,
+    assetId: "img_photo",
+    fit: "contain",
+  } satisfies PageObjectInput;
+
+  it("stays quiet for a raster image placed above 150 DPI", () => {
+    const document = withAsset(asset({ id: "img_photo", widthPx: 1200, heightPx: 800 }));
+    expect(find(withObject(IMAGE_FRAME, document), new Set(["img_photo"]))).toEqual([]);
+  });
+
+  it("warns, with the effective DPI, for an image placed below 150 DPI", () => {
+    const document = withAsset(asset({ id: "img_photo", widthPx: 96, heightPx: 60 }));
+    const findings = find(withObject(IMAGE_FRAME, document), new Set(["img_photo"]));
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      code: "low-res-image",
+      severity: "warning",
+      pageIndex: 0,
+      objectId: "frame_photo",
+      objectName: "Cover photo",
+      dpi: 48,
+    });
+    expect(findings[0]!.message).toMatch(/48 DPI/);
+    expect(findings[0]!.message).toMatch(/150 DPI/);
+  });
+
+  it("measures a cover fit at its cropped, zoomed placement, not the frame's aspect", () => {
+    // 1000 × 100 px in a 200 × 100 pt frame: contain fits the width (0.2 pt/px → 360 DPI),
+    // cover fills the height (1 pt/px) and a 2× zoom doubles it → 36 DPI.
+    const document = withAsset(asset({ id: "img_photo", widthPx: 1000, heightPx: 100 }));
+    const frame = { ...IMAGE_FRAME, width: 200, height: 100, assetId: "img_photo" } as const;
+
+    const contained = find(
+      withObject({ ...frame, fit: "contain" } as PageObjectInput, document),
+      new Set(["img_photo"]),
+    );
+    expect(contained).toEqual([]);
+
+    const covered = find(
+      withObject(
+        { ...frame, fit: "cover", cropOffsetX: 0.4, scale: 2 } as PageObjectInput,
+        document,
+      ),
+      new Set(["img_photo"]),
+    );
+    expect(covered).toHaveLength(1);
+    expect(covered[0]).toMatchObject({ code: "low-res-image", dpi: 36 });
+  });
+
+  it("exempts SVG and any asset without pixel dimensions: there is no resolution to judge", () => {
+    const svg = withAsset(
+      asset({
+        id: "img_photo",
+        filename: "logo.svg",
+        mimeType: "image/svg+xml",
+        widthPx: 96,
+        heightPx: 60,
+      }),
+    );
+    expect(find(withObject(IMAGE_FRAME, svg), new Set(["img_photo"]))).toEqual([]);
+
+    // A raster whose dimensions were never measured is not evidence of a low resolution.
+    const unmeasured = withAsset(asset({ id: "img_photo" }));
+    expect(find(withObject(IMAGE_FRAME, unmeasured), new Set(["img_photo"]))).toEqual([]);
   });
 });
 

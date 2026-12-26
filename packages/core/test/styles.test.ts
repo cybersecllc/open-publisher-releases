@@ -92,6 +92,8 @@ describe("resolveRunStyle — resolution order matrix", () => {
       underline: false, // set by nobody → default
       strikethrough: false,
       color: "#222222", // para-char beats #111111
+      letterSpacingPt: 0, // set by nobody → default
+      textTransform: "none", // set by nobody → default
     });
   });
 
@@ -176,6 +178,8 @@ describe("resolveRunStyle — resolution order matrix", () => {
       underline: true, // 4 > 2
       strikethrough: true, // 3 (only layer setting it)
       color: "#222222", // 3 > 2 (run-char sets no colour, so para-char still contributes)
+      letterSpacingPt: 0, // set by no layer → default
+      textTransform: "none", // set by no layer → default
     });
 
     // Layer 5 on top of all four: the run's own fields win outright.
@@ -196,7 +200,44 @@ describe("resolveRunStyle — resolution order matrix", () => {
       underline: true, // untouched by the run → 4 still wins
       strikethrough: true, // untouched by the run → 3 still wins
       color: "#444444", // 5 > 3
+      letterSpacingPt: 0, // set by no layer → default
+      textTransform: "none", // set by no layer → default
     });
+  });
+
+  it("the two tracking/case fields ride the same cascade, one winner per field (#481)", () => {
+    // Every layer sets a distinguishable value; each field's winner is named in the comment so a
+    // resolver that drops one of the new fields fails here instead of in the layout.
+    const doc = baseDoc({
+      styles: {
+        paragraph: {
+          body: { id: "body", name: "Body", characterStyleId: "para-char", letterSpacingPt: 1 },
+        },
+        character: {
+          "para-char": {
+            id: "para-char",
+            name: "Paragraph character",
+            letterSpacingPt: 2,
+            textTransform: "capitalize",
+          },
+          "run-char": { id: "run-char", name: "Run character", letterSpacingPt: 4 },
+        },
+      },
+      stories: { s1: { id: "s1", paragraphs: [{ id: "p1", styleId: "body", runs: [] }] } },
+    });
+
+    const styled = stripWarnings(doc, { text: "styled", styleId: "run-char" });
+    expect(styled.letterSpacingPt).toBe(4); // run-char > para-char > paragraph
+    expect(styled.textTransform).toBe("capitalize"); // only para-char sets it
+
+    const overridden = stripWarnings(doc, {
+      text: "run override",
+      styleId: "run-char",
+      letterSpacingPt: 6,
+      textTransform: "uppercase",
+    });
+    expect(overridden.letterSpacingPt).toBe(6); // the run's own field wins outright
+    expect(overridden.textTransform).toBe("uppercase");
   });
 
   it("run overrides with no run character style sit above the paragraph cascade", () => {

@@ -194,10 +194,27 @@ export interface RasterSavedFile extends RasterFile {
   readonly heightPx: number;
 }
 
+/**
+ * Where a raster file goes: one call per page, in page order.
+ *
+ * May be async — the desktop build opens a native Save dialog per image, and the next page must
+ * not be prompted for until the previous one is answered. Resolving `false` means the user
+ * cancelled: the run stops there, without throwing and without writing the remaining pages
+ * (#463). Anything else (including `undefined`, or a `save` that returns nothing) means written.
+ */
+export type RasterSavePort = (file: RasterSavedFile) => void | boolean | Promise<void | boolean>;
+
 export interface RasterExportResult {
   readonly files: readonly RasterSavedFile[];
   readonly dpi: RasterDpi;
   readonly format: RasterFormat;
+  /** How many files the save port actually wrote (all of them unless the user cancelled). */
+  readonly saved: number;
+  /**
+   * True when the save port declined a file — on desktop the user cancelled the native Save image
+   * dialog (#463). The remaining pages were not written and nothing was thrown.
+   */
+  readonly cancelled: boolean;
 }
 
 export interface RunRasterExportOptions {
@@ -210,8 +227,8 @@ export interface RunRasterExportOptions {
   readonly producePdf: () => Promise<Uint8Array>;
   /** Defaults to the browser rasteriser (`@opub/pdf/raster-browser`). */
   readonly rasterise?: RasterEngine;
-  /** Defaults to a per-file image download. */
-  readonly save?: (file: RasterSavedFile) => void;
+  /** Defaults to a native-or-download save per file. */
+  readonly save?: RasterSavePort;
   /** Called for each stage, in order. Never called after the promise settles. */
   readonly onProgress?: (progress: RasterProgress) => void;
 }
@@ -224,12 +241,13 @@ export interface RunRasterExportOptions {
  * images and no explanation.
  *
  * Nothing is saved until every page has been rasterised, so a failure part-way through leaves no
- * half-written set of files behind.
+ * half-written set of files behind. Saving itself is sequential and awaited: a desktop run opens
+ * one native dialog per page, and a cancelled dialog stops the loop instead of throwing (#463).
  */
 export async function runRasterExport(input: RunRasterExportOptions): Promise<RasterExportResult> {
   const { request, producePdf, onProgress } = input;
   const rasterise = input.rasterise ?? rasterisePdf;
-  const save = input.save ?? saveImageFile;
+  const save: RasterSavePort = input.save ?? saveImageFile;
   const report = (progress: RasterProgress): void => onProgress?.(progress);
   const count = request.files.length;
 
@@ -247,14 +265,34 @@ export async function runRasterExport(input: RunRasterExportOptions): Promise<Ra
   const files = matchPages(pages, request);
 
   report({ stage: "saving", message: `Saving ${count} image${count === 1 ? "" : "s"}…` });
-  for (const file of files) save(file);
+  // One file at a time, awaited: each native Save dialog is answered before the next is raised,
+  // and `false` from the port means the user cancelled — stop quietly, keep what was written.
+  let saved = 0;
+  let cancelled = false;
+  for (const file of files) {
+    const outcome = await save(file);
+    if (outcome === false) {
+      cancelled = true;
+      break;
+    }
+    saved += 1;
+  }
+
+  const noun = request.format === "png" ? "PNG" : "JPEG";
+  if (cancelled) {
+    report({
+      stage: "saving",
+      message: `Stopped after ${saved} of ${count} ${noun} image${count === 1 ? "" : "s"}; the rest were not saved.`,
+    });
+    return { files, dpi: request.dpi, format: request.format, saved, cancelled };
+  }
 
   report({
     stage: "done",
-    message: `Saved ${count} ${request.format === "png" ? "PNG" : "JPEG"} image${count === 1 ? "" : "s"}.`,
+    message: `Saved ${count} ${noun} image${count === 1 ? "" : "s"}.`,
   });
 
-  return { files, dpi: request.dpi, format: request.format };
+  return { files, dpi: request.dpi, format: request.format, saved, cancelled };
 }
 
 /** Pairs each rasterised page with the file the request named for it, in page order. */
@@ -296,7 +334,11 @@ async function rasterisePdf(
   return rasterisePdfInBrowser(pdfBytes, options);
 }
 
-/** The default save port: an object URL and a hidden link, per file. */
-function saveImageFile(file: RasterSavedFile): void {
-  saveImage(file.bytes, file.mimeType, file.fileName);
+/**
+ * The default save port: the native dialog on desktop, an object URL and a hidden link in the
+ * browser (both inside `saveImage`). A cancelled native dialog resolves `false`, which stops the
+ * per-page loop.
+ */
+async function saveImageFile(file: RasterSavedFile): Promise<boolean> {
+  return (await saveImage(file.bytes, file.mimeType, file.fileName)) !== "cancelled";
 }

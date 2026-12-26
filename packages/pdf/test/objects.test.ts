@@ -501,6 +501,55 @@ describe("page objects", () => {
     expect(sha256(changed)).not.toBe(sha256(bytes));
   });
 
+  it("wraps an image with alt text in a /Figure marked-content sequence (#494)", async () => {
+    const png = makePng(255, 0, 0);
+    const image = (altText?: string) =>
+      makeDoc({
+        pages: [
+          [
+            {
+              id: "photo",
+              type: "image",
+              x: 100,
+              y: 200,
+              width: 100,
+              height: 50,
+              assetId: "img1",
+              fit: "stretch",
+              ...(altText === undefined ? {} : { altText }),
+            },
+          ],
+        ],
+        assets: { img1: pngAsset("img1") },
+      });
+
+    const withAlt = await (async () => {
+      const doc = image("A red square");
+      const bytes = await exportToPdf(doc, layoutDocument(doc, registry), {
+        ...FONT_OPTIONS,
+        images: { img1: png },
+      });
+      return contentStream(await PDFDocument.load(bytes));
+    })();
+    const withoutAlt = await (async () => {
+      const doc = image();
+      const bytes = await exportToPdf(doc, layoutDocument(doc, registry), {
+        ...FONT_OPTIONS,
+        images: { img1: png },
+      });
+      return contentStream(await PDFDocument.load(bytes));
+    })();
+
+    // Tagging is on by default (#494 M10.1c), so the figure sequence also carries its MCID; the
+    // alt text is what #494 originally pinned and must still be present and escaped.
+    expect(withAlt).toMatch(/\/Figure\s*<<\s*\/MCID\s+\d+\s*\/Alt\s*\(A red square\)\s*>>\s*BDC/);
+    expect(withAlt).toContain("EMC");
+    // The image paint sits inside the marked-content sequence, not outside it.
+    expect(withAlt.indexOf("BDC")).toBeLessThan(withAlt.indexOf(" cm"));
+    expect(withoutAlt).not.toContain("/Alt");
+    expect(withoutAlt).not.toContain("BDC");
+  });
+
   it("erases the image overflow on a cover fit and honours rotation", async () => {
     const png = makePng(255, 255, 255);
     const coverDoc = makeDoc({

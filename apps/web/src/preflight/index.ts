@@ -1,5 +1,6 @@
 /** Preflight for #169: the checks (`./checks.js`) and the hook that runs them. */
 export {
+  MIN_PRINT_DPI,
   PREFLIGHT_CODES,
   preflightHeadline,
   runPreflight,

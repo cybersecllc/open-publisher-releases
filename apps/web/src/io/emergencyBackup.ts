@@ -2,8 +2,9 @@ import { serializeOpub } from "@opub/core";
 
 import { createBlankDocument } from "../state/newDocument.js";
 import { useDocumentStore } from "../state/documentStore.js";
-import { assetsForDocument, currentAssets, useAssetStore } from "./assetStore.js";
+import { useAssetStore } from "./assetStore.js";
 import { downloadBytes, opubFileName, type DownloadOptions } from "./files.js";
+import { saveInputWithPreview } from "./preview.js";
 import { cancelPendingAutosave, flushAutosaveNow, OPUB_APP_VERSION } from "./session.js";
 
 /**
@@ -36,14 +37,17 @@ export interface EmergencyBackup {
  * Serialises the current store state. Throws when the document cannot be written (a declared asset
  * whose bytes are missing, an invalid document) — the caller shows the failure instead of handing
  * the user a corrupt download.
+ *
+ * The thumbnail takes the same route as a normal save ({@link saveInputWithPreview}): the cached
+ * page-1 render is declared with its digest and carried in the bytes map, or the declaration is
+ * stripped when nothing is cached. A rescue never depends on a render having finished.
  */
 export function buildEmergencyBackup(): EmergencyBackup {
   const document = useDocumentStore.getState().document;
   const fileName = emergencyBackupFileName(document.title);
   const bytes = serializeOpub({
-    document,
     // Same filter as a save: undeclared asset bytes would make the archive unusable.
-    assets: assetsForDocument(document, currentAssets()),
+    ...saveInputWithPreview(document),
     appVersion: OPUB_APP_VERSION,
     now: () => new Date(),
   });

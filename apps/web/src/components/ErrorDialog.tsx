@@ -30,7 +30,12 @@ interface ModalProps {
   onEscape: () => void;
 }
 
-function Modal({ testId, titleId, title, children, actions, onEscape }: ModalProps) {
+/**
+ * The one modal shell the file layer uses: backdrop, `role="alertdialog"`, a focus trap and Escape
+ * handling. Exported so `ImportReportDialog` (#497) shares it instead of growing a second copy of
+ * the a11y contract.
+ */
+export function Modal({ testId, titleId, title, children, actions, onEscape }: ModalProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Move focus to the action marked `data-autofocus`, trap Tab inside, restore on unmount.
@@ -187,12 +192,17 @@ export interface UnsavedChangesPromptProps {
 }
 
 /**
- * The unsaved-changes prompt (issue #203, `docs/SPEC.md` §3.7).
+ * The unsaved-changes prompt (issue #203, `docs/SPEC.md` §3.7), in two variants that share one
+ * three-way answer.
  *
  * It is deliberately the plain three-way question the spec asks for, so the answer is a decision
  * rather than a trap: Cancel is listed first (and is what Escape does), Save is focused, and the
  * destructive choice names exactly what it destroys. Nothing is written and no store is touched
  * until a button is pressed — raising this dialog only arms the replacement.
+ *
+ * `dialog.close` (issue #464) is the same question about the native window: the shell refused a
+ * close and the affirmative answers close the window instead of opening something else. Only the
+ * copy differs, so the three answers keep exactly one implementation.
  */
 export function UnsavedChangesPrompt({
   dialog,
@@ -201,11 +211,12 @@ export function UnsavedChangesPrompt({
   onCancel,
 }: UnsavedChangesPromptProps) {
   const titleId = useId();
+  const closing = dialog.close === true;
   return (
     <Modal
       testId="unsaved-dialog"
       titleId={titleId}
-      title="Save your changes?"
+      title={closing ? "Save your changes before closing?" : "Save your changes?"}
       onEscape={onCancel}
       actions={
         <>
@@ -232,16 +243,23 @@ export function UnsavedChangesPrompt({
             className={PRIMARY_BUTTON}
             onClick={onSave}
           >
-            Save, then continue
+            {closing ? "Save, then close" : "Save, then continue"}
           </button>
         </>
       }
     >
-      <p data-testid="unsaved-dialog-message" className="leading-relaxed text-neutral-300">
-        This document has changes that are not in an `.opub` file. Opening{" "}
-        <span className="font-medium text-neutral-100">{dialog.target}</span> replaces it, and those
-        changes would be lost. Save first, discard them, or cancel and stay here?
-      </p>
+      {closing ? (
+        <p data-testid="unsaved-dialog-message" className="leading-relaxed text-neutral-300">
+          This document has changes that are not in an `.opub` file. Closing the window would lose
+          them. Save first, discard them, or cancel and keep working?
+        </p>
+      ) : (
+        <p data-testid="unsaved-dialog-message" className="leading-relaxed text-neutral-300">
+          This document has changes that are not in an `.opub` file. Opening{" "}
+          <span className="font-medium text-neutral-100">{dialog.target}</span> replaces it, and
+          those changes would be lost. Save first, discard them, or cancel and stay here?
+        </p>
+      )}
     </Modal>
   );
 }

@@ -101,6 +101,10 @@ describe("buildExportPlan — image branch", () => {
       widthPx: 612,
       heightPx: 792,
     });
+    expect(image({ output: "png", dpi: 96 }).request).toMatchObject({
+      widthPx: 816,
+      heightPx: 1056,
+    });
     expect(image({ output: "png", dpi: 150 }).request).toMatchObject({
       widthPx: 1275,
       heightPx: 1650,
@@ -111,7 +115,7 @@ describe("buildExportPlan — image branch", () => {
     });
     // Every resolution the option model offers is accepted, none is invented here.
     expect(IMAGE_DPIS.map((dpi) => image({ output: "png", dpi }).request.widthPx)).toEqual([
-      612, 1275, 2550,
+      612, 816, 1275, 2550,
     ]);
   });
 
@@ -181,7 +185,7 @@ describe("buildExportPlan — image branch", () => {
   });
 
   it("still refuses a resolution the option model cannot produce", () => {
-    const hostile = { output: "png", dpi: 96 } as unknown as ImageOptions;
+    const hostile = { output: "png", dpi: 75 } as unknown as ImageOptions;
     expect(() => image(hostile)).toThrow(ImageOptionError);
   });
 

@@ -15,6 +15,8 @@ import type { LayoutResult } from "@opub/layout";
 import type { FontRegistry } from "@opub/templates";
 
 import { clipOutline } from "../canvas/clipShape.js";
+import { pdfPreviewKey } from "../canvas/pdfPreview.js";
+import { usePdfPageUrls } from "../canvas/usePdfPageUrls.js";
 import {
   layoutToSvgModel,
   registryAdvanceAtUnitSize,
@@ -142,6 +144,7 @@ function renderText(model: SvgTextModel, key: string) {
               fontWeight={run.fontWeight}
               fontStyle={run.fontStyle}
               fontSize={run.fontSizePt}
+              letterSpacing={run.letterSpacingPt === 0 ? undefined : run.letterSpacingPt}
               fill={run.fill}
               fillOpacity={model.opacity}
               xmlSpace="preserve"
@@ -233,6 +236,7 @@ function renderTable(model: SvgTableModel, key: string) {
             fontWeight={run.fontWeight}
             fontStyle={run.fontStyle}
             fontSize={run.fontSizePt}
+            letterSpacing={run.letterSpacingPt === 0 ? undefined : run.letterSpacingPt}
             fill={run.fill}
             fillOpacity={model.opacity}
             xmlSpace="preserve"
@@ -245,8 +249,18 @@ function renderTable(model: SvgTableModel, key: string) {
   );
 }
 
-function renderImage(model: SvgImageModel, key: string, assets?: Readonly<Record<string, string>>) {
-  const href = assets?.[model.assetId];
+function renderImage(
+  model: SvgImageModel,
+  key: string,
+  assets?: Readonly<Record<string, string>>,
+  pdfUrls?: Readonly<Record<string, string>>,
+) {
+  // Same rule as the pasteboard canvas (#492): a PDF frame shows its rasterised page, a raster
+  // frame its blob URL. Without this the rail would paint nothing for a placed PDF.
+  const href =
+    model.pdfPage === null
+      ? assets?.[model.assetId]
+      : pdfUrls?.[pdfPreviewKey(model.assetId, model.pdfPage.index)];
   const clipId = `thumb-clip-${model.id}`;
   // Same core geometry the pasteboard paints: this miniature never derives its own outline.
   const outline =
@@ -293,6 +307,7 @@ function renderObject(
   object: SvgPageModel["objects"][number],
   index: number,
   assets?: Readonly<Record<string, string>>,
+  pdfUrls?: Readonly<Record<string, string>>,
 ) {
   const key = `object-${index}`;
 
@@ -302,7 +317,7 @@ function renderObject(
     case "table":
       return renderTable(object, key);
     case "image":
-      return renderImage(object, key, assets);
+      return renderImage(object, key, assets, pdfUrls);
     case "rect":
       return (
         <rect
@@ -433,6 +448,9 @@ export function PageThumbnail({
 }: PageThumbnailProps) {
   const { width, height } = thumbnailPixelSize(page.widthPt, page.heightPt, widthPx);
   const css = thumbnailFontCss(page, fonts);
+  // A placed PDF paints its rasterised page here too (#492), so the rail's miniature matches the
+  // pasteboard instead of showing an empty frame.
+  const pdfUrls = usePdfPageUrls(page.objects);
 
   return (
     <svg
@@ -456,7 +474,7 @@ export function PageThumbnail({
         height={page.trimBox.height}
         fill="#ffffff"
       />
-      {page.objects.map((object, index) => renderObject(object, index, assets))}
+      {page.objects.map((object, index) => renderObject(object, index, assets, pdfUrls))}
     </svg>
   );
 }

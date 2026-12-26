@@ -14,13 +14,22 @@
  * 1-based selectors in the panel: their target is local UI state (never document state), clamped
  * into the current grid so a resize underneath the panel cannot strand it.
  *
- * Cell padding stays the fixed `TABLE_CELL_PADDING_PT` the layout engine applies — v1 has no
- * per-table inset, so no control here pretends otherwise.
+ * Cell padding (#469) is per-table now: the value here is `table.cellPaddingPt`, which the schema
+ * defaults to `DEFAULT_TABLE_CELL_PADDING_PT` and `@opub/layout` clamps to half a cell. The same
+ * panel also exposes the grid border and the header/alternating row fills; all four are style
+ * fields, so each edit is one undoable `SetTableAppearance` command.
  */
-import { useState } from "react";
-import { MAX_TABLE_DIMENSION, type Command, type TableObject } from "@opub/core";
+import { useRef, useState } from "react";
+import {
+  DEFAULT_TABLE_CELL_PADDING_PT,
+  MAX_TABLE_DIMENSION,
+  type Command,
+  type SetTableAppearance,
+  type TableObject,
+} from "@opub/core";
 
 import { useDocumentStore } from "../state/documentStore.js";
+import { planTablePaste } from "../editing/tablePaste.js";
 
 /** A table always keeps one row and one column (`TableObjectSchema`'s floor). */
 export const MIN_TABLE_DIMENSION = 1;
@@ -56,6 +65,8 @@ function parseNumber(value: string): number | null {
 const NUMBER_INPUT =
   "w-14 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-right " +
   "text-neutral-200 tabular-nums disabled:opacity-50";
+const COLOUR_INPUT =
+  "h-6 w-14 rounded border border-neutral-600 bg-neutral-900 disabled:opacity-50";
 const SELECT =
   "w-14 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-right " +
   "text-neutral-200 tabular-nums disabled:opacity-50";
@@ -143,7 +154,14 @@ export interface TableInspectorActions {
   moveColumn(fromIndex: number, toIndex: number): void;
   mergeCells(anchor: TableCellAddress, span: TableSpanExtent): void;
   splitCell(row: number, column: number): void;
+  setAppearance(patch: TableAppearancePatch): void;
 }
+
+/**
+ * The appearance fields one control may set (#469): everything `SetTableAppearance` takes except
+ * the identity fields, which the actions close over.
+ */
+export type TableAppearancePatch = Omit<SetTableAppearance, "type" | "pageId" | "objectId">;
 
 /**
  * Binds the table id and page id once so every control dispatches the exact `MoveTableRow` /
@@ -171,6 +189,7 @@ export function createTableInspectorActions(options: {
       }),
     splitCell: (row, column) =>
       executeCommand({ type: "SplitTableCell", ...target(), row, column }),
+    setAppearance: (patch) => executeCommand({ type: "SetTableAppearance", ...target(), ...patch }),
   };
 }
 
@@ -203,6 +222,57 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
   const selectedCell = table.cells[selectedRow]?.[selectedColumn];
   const selectionIsMerged = selectedCell?.span !== undefined;
   const mergeAllowed = canMergeCells(table, { row: selectedRow, column: selectedColumn }, span);
+
+  // #490: paste / CSV import. One batch, so a whole block is one Ctrl+Z.
+  const executeBatch = useDocumentStore((state) => state.executeBatch);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pasteStatus, setPasteStatus] = useState<string | null>(null);
+
+  const applyTablePaste = (text: string): void => {
+    try {
+      const plan = planTablePaste({
+        pageId,
+        table,
+        text,
+        anchor: { row: selectedRow, column: selectedColumn },
+      });
+      if (plan.commands.length === 0) {
+        setPasteStatus("Nothing to paste: the block is empty or already there.");
+        return;
+      }
+      executeBatch(plan.commands);
+      const size = `${String(plan.sourceRows)} row(s) x ${String(plan.sourceColumns)} column(s)`;
+      setPasteStatus(
+        plan.clamped
+          ? `Pasted ${size} at the selected cell; ${String(plan.droppedRows)} row(s) and ` +
+              `${String(plan.droppedColumns)} column(s) were dropped at the ` +
+              `${String(MAX_TABLE_DIMENSION)}-row/column limit.`
+          : `Pasted ${size} at the selected cell.`,
+      );
+    } catch (error) {
+      setPasteStatus(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const pasteFromClipboard = (): void => {
+    const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+    if (clipboard === undefined) {
+      setPasteStatus("The clipboard is not available in this browser.");
+      return;
+    }
+    clipboard
+      .readText()
+      .then(applyTablePaste)
+      .catch(() => setPasteStatus("The clipboard could not be read."));
+  };
+
+  const importFile = (file: File | undefined): void => {
+    if (file === undefined) return;
+    file
+      .text()
+      .then(applyTablePaste)
+      .catch(() => setPasteStatus("The file could not be read."));
+  };
 
   const resize = (rows: number, cols: number) => {
     const nextRows = clampGridCount(rows);
@@ -333,6 +403,56 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
           Remove column
         </button>
       </div>
+
+      {/* #490: a pasted block or a `.csv`/`.tsv` import lands at the selected cell as ONE
+          `executeBatch`, so the whole block is a single undo step. The file is read here and
+          handed to the same pure planner the clipboard path uses. */}
+      <fieldset data-testid="table-paste" className="flex flex-col gap-1">
+        <legend className="text-neutral-400">Paste data</legend>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            data-testid="table-paste-clipboard"
+            aria-label="Paste clipboard data into the table"
+            disabled={locked}
+            onClick={pasteFromClipboard}
+            className={BUTTON}
+          >
+            Paste
+          </button>
+          <button
+            type="button"
+            data-testid="table-import-csv"
+            aria-label="Import a CSV or TSV file into the table"
+            disabled={locked}
+            onClick={() => fileInputRef.current?.click()}
+            className={BUTTON}
+          >
+            Import CSV...
+          </button>
+        </div>
+        <input
+          ref={fileInputRef}
+          data-testid="table-import-file"
+          type="file"
+          accept=".csv,.tsv,text/csv,text/tab-separated-values"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            // Clear first, so importing the same file twice still fires `change`.
+            event.target.value = "";
+            importFile(file);
+          }}
+        />
+        <p className="text-[11px] text-neutral-400">
+          Tab-separated or comma-separated, starting at the selected cell. One undo takes it back.
+        </p>
+        {pasteStatus !== null && (
+          <p data-testid="table-paste-status" role="status" className="text-xs text-neutral-300">
+            {pasteStatus}
+          </p>
+        )}
+      </fieldset>
 
       {/* #168 slice 3: the row/column a reorder or merge acts on. Local UI state, 1-based labels. */}
       <div className="grid grid-cols-2 gap-1.5">
@@ -474,6 +594,123 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
           Split cell
         </button>
       </div>
+
+      {/* #469: appearance. Every control dispatches one `SetTableAppearance`, so each edit is its
+          own undo step and the canvas re-renders from the document. */}
+      <fieldset data-testid="table-appearance" className="flex flex-col gap-1">
+        <legend className="text-neutral-400">Appearance</legend>
+
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Cell padding (pt)</span>
+          <input
+            data-testid="table-cell-padding"
+            aria-label="Table cell padding in points"
+            type="number"
+            min={0}
+            step={0.5}
+            disabled={locked}
+            value={table.cellPaddingPt ?? DEFAULT_TABLE_CELL_PADDING_PT}
+            onChange={(event) => {
+              const parsed = parseNumber(event.target.value);
+              if (parsed === null) return;
+              actions.setAppearance({ cellPaddingPt: Math.max(0, parsed) });
+            }}
+            className={NUMBER_INPUT}
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Border width (pt)</span>
+          <input
+            data-testid="table-border-width"
+            aria-label="Table border width in points"
+            type="number"
+            min={0}
+            step={0.5}
+            disabled={locked}
+            value={table.borderWidthPt}
+            onChange={(event) => {
+              const parsed = parseNumber(event.target.value);
+              if (parsed === null) return;
+              actions.setAppearance({ borderWidthPt: Math.max(0, parsed) });
+            }}
+            className={NUMBER_INPUT}
+          />
+        </label>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Border colour</span>
+          <input
+            data-testid="table-border-colour"
+            aria-label="Table border colour"
+            type="color"
+            disabled={locked}
+            value={table.borderColor.slice(0, 7)}
+            onChange={(event) => actions.setAppearance({ borderColor: event.target.value })}
+            className={COLOUR_INPUT}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Header fill</span>
+          <div className="flex items-center gap-1">
+            <input
+              data-testid="table-header-fill"
+              aria-label="Header row fill colour"
+              type="color"
+              disabled={locked}
+              value={table.headerRowFill?.slice(0, 7) ?? "#ffffff"}
+              onChange={(event) => actions.setAppearance({ headerRowFill: event.target.value })}
+              className={COLOUR_INPUT}
+            />
+            <button
+              type="button"
+              data-testid="table-header-fill-none"
+              aria-label="No header row fill"
+              aria-pressed={table.headerRowFill === null || table.headerRowFill === undefined}
+              disabled={locked || table.headerRowFill === null || table.headerRowFill === undefined}
+              onClick={() => actions.setAppearance({ headerRowFill: null })}
+              className={BUTTON}
+            >
+              None
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-neutral-400">Alternating fill</span>
+          <div className="flex items-center gap-1">
+            <input
+              data-testid="table-alternating-fill"
+              aria-label="Alternating row fill colour"
+              type="color"
+              disabled={locked}
+              value={table.alternatingRowFill?.slice(0, 7) ?? "#ffffff"}
+              onChange={(event) =>
+                actions.setAppearance({ alternatingRowFill: event.target.value })
+              }
+              className={COLOUR_INPUT}
+            />
+            <button
+              type="button"
+              data-testid="table-alternating-fill-none"
+              aria-label="No alternating row fill"
+              aria-pressed={
+                table.alternatingRowFill === null || table.alternatingRowFill === undefined
+              }
+              disabled={
+                locked ||
+                table.alternatingRowFill === null ||
+                table.alternatingRowFill === undefined
+              }
+              onClick={() => actions.setAppearance({ alternatingRowFill: null })}
+              className={BUTTON}
+            >
+              None
+            </button>
+          </div>
+        </div>
+      </fieldset>
     </fieldset>
   );
 }

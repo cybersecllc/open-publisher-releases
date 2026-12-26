@@ -90,7 +90,7 @@ test("'Multiple per sheet' sets the 2 × 2 N-up grid", async ({ page }) => {
   expect((await inspectDownload(await downloadPromise)).pageCount).toBe(2);
 });
 
-test("'Web / social image' switches to PNG at 150 dpi and hides the PDF arrangement", async ({
+test("'Web / social image' switches to PNG at 96 dpi and hides the PDF arrangement", async ({
   page,
 }) => {
   await openEditor(page);
@@ -98,17 +98,17 @@ test("'Web / social image' switches to PNG at 150 dpi and hides the PDF arrangem
 
   await page.getByTestId("export-preset").selectOption("web-image");
   await expect(page.getByTestId("export-output")).toHaveValue("png");
-  await expect(page.getByTestId("export-dpi")).toHaveValue("150");
+  await expect(page.getByTestId("export-dpi")).toHaveValue("96");
   await expect(page.getByTestId("export-mode")).toHaveCount(0);
   await expect(page.getByTestId("export-summary")).toContainText("1 PNG image");
-  await expect(page.getByTestId("export-summary")).toContainText("150 dpi");
+  await expect(page.getByTestId("export-summary")).toContainText("96 dpi");
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByTestId("export-submit").click();
   const download = await downloadPromise;
 
   expect(download.suggestedFilename()).toMatch(/\.png$/);
-  await expect(page.getByTestId("export-done")).toContainText("PNG image at 150 dpi");
+  await expect(page.getByTestId("export-done")).toContainText("PNG image at 96 dpi");
 });
 
 test("a preset does not bypass validation: an invalid page range still blocks Export", async ({

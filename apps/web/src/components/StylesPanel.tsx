@@ -4,6 +4,7 @@ import type { Command, Document, NamedStyleKind } from "@opub/core";
 
 import { frameTextEditSession, useDocumentStore } from "../state/documentStore.js";
 import { useBrandKitStore } from "../state/brandKit.js";
+import { TEXT_TRANSFORM_OPTIONS } from "../editing/textEdit.js";
 import { ColorThemeLauncher } from "./ColorThemeLauncher.js";
 import {
   appliedStyleId,
@@ -24,6 +25,8 @@ import {
   STYLE_KIND_LABELS,
   STYLE_LINE_HEIGHT_MAX,
   STYLE_LINE_HEIGHT_MIN,
+  STYLE_LETTER_SPACING_MAX,
+  STYLE_LETTER_SPACING_MIN,
   styleEditorIssue,
   styleEditorValues,
   styleFieldCommand,
@@ -47,18 +50,61 @@ const NUMBER_INPUT = `${TEXT_INPUT} w-full`;
 const KINDS: readonly NamedStyleKind[] = ["paragraph", "character"];
 
 /** The fields the drawer types into a text box; selects and toggles commit like any other edit. */
-type DraftField = "fontSizePt" | "lineHeight" | "spaceBeforePt" | "spaceAfterPt" | "color";
+type DraftField =
+  "fontSizePt" | "letterSpacingPt" | "lineHeight" | "spaceBeforePt" | "spaceAfterPt" | "color";
 
 /** `data-testid` suffix per drafted field, so the DOM names stay kebab-case and stable. */
 const FIELD_TEST_IDS: Record<DraftField, string> = {
   fontSizePt: "font-size",
+  letterSpacingPt: "tracking",
   lineHeight: "line-height",
   spaceBeforePt: "space-before",
   spaceAfterPt: "space-after",
   color: "color",
 };
 
-/** One option rendered in the style's real family, weight, slant, underline and colour. */
+/** WCAG 2.1 relative luminance of an opaque `#rrggbb` colour. */
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((offset) => {
+    const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.1 contrast ratio between two opaque `#rrggbb` colours (1 … 21). */
+export function contrastRatio(a: string, b: string): number {
+  const [light, dark] = [relativeLuminance(a), relativeLuminance(b)].sort(
+    (left, right) => right - left,
+  ) as [number, number];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/**
+ * The swatch every style preview is painted on: a fixed neutral paper, opaque, so a preview is
+ * measured against one known surface instead of the panel chrome (which flips between Dark and
+ * Light themes). The label ink is derived from it, never taken from the document (#462).
+ */
+export const PREVIEW_SWATCH_BG = "#e5e5e5";
+
+/** The swatch's hairline border, visible on the dark panel and on the light one. */
+export const PREVIEW_SWATCH_BORDER = "#737373";
+
+/** Black or white: whichever reads on `background` with the higher WCAG ratio (always >= 4.5). */
+export function contrastTextOn(background: string): "#111111" | "#ffffff" {
+  return contrastRatio(background, "#111111") >= contrastRatio(background, "#ffffff")
+    ? "#111111"
+    : "#ffffff";
+}
+
+/**
+ * One option rendered in the style's real family, weight and slant — on the neutral preview
+ * swatch, with a contrast-derived label ink.
+ *
+ * The document's raw ink used to be painted straight onto the chrome button, so a white `Headline`
+ * on the light theme and a black `Body` on the dark one both landed at ~1.09:1 (#462). The ink is
+ * now shown as a swatch dot (`swatchCss`) and the label keeps its own readable colour.
+ */
 function previewCss(preview: StyleCharacterValues | null) {
   if (preview === null) return undefined;
   return {
@@ -66,7 +112,18 @@ function previewCss(preview: StyleCharacterValues | null) {
     fontWeight: preview.fontWeight,
     fontStyle: preview.italic ? "italic" : "normal",
     textDecoration: preview.underline ? "underline" : "none",
-    color: preview.color,
+    backgroundColor: PREVIEW_SWATCH_BG,
+    color: contrastTextOn(PREVIEW_SWATCH_BG),
+    borderColor: PREVIEW_SWATCH_BORDER,
+  };
+}
+
+/** The style's own ink as a bordered dot — colour fidelity without painting the chrome with it. */
+function swatchCss(preview: StyleCharacterValues | null) {
+  if (preview === null) return undefined;
+  return {
+    backgroundColor: preview.color,
+    borderColor: PREVIEW_SWATCH_BORDER,
   };
 }
 
@@ -167,14 +224,19 @@ function StylePicker({
         }}
         className={`${TEXT_INPUT} flex w-full items-center gap-1 text-left disabled:text-neutral-400`}
       >
-        <span className="min-w-0 flex-1 truncate" style={previewCss(selectedPreview)}>
+        <span
+          className="shrink-0 rounded-full border"
+          style={{ ...swatchCss(selectedPreview), width: 8, height: 8 }}
+          aria-hidden="true"
+          data-testid="style-picker-swatch"
+        />
+        <span
+          className="min-w-0 flex-1 truncate rounded-sm border px-1"
+          style={previewCss(selectedPreview)}
+          data-testid="style-picker-preview"
+        >
           {selected === undefined ? emptyLabel : optionLabel(selected, selectedPreview)}
         </span>
-        {selectedPreview !== null && (
-          <span className="shrink-0 text-[10px] text-neutral-400">
-            {selectedPreview.fontSizePt} pt
-          </span>
-        )}
         <span aria-hidden="true" className="shrink-0 text-[10px] text-neutral-400">
           {open ? "▴" : "▾"}
         </span>
@@ -200,16 +262,25 @@ function StylePicker({
               aria-selected={isSelected}
               data-testid={`${testIdPrefix}-option`}
               data-style-id={style.id}
-              style={previewCss(preview)}
               onClick={() => {
                 close(false);
                 onPick(style.id);
               }}
-              className={`flex w-full items-baseline gap-1 px-1 py-0.5 text-left text-[11px] hover:bg-neutral-700 ${
+              className={`flex w-full items-center gap-1 px-1 py-0.5 text-left text-[11px] hover:bg-neutral-700 ${
                 isSelected ? "bg-neutral-700/60" : ""
               }`}
             >
-              <span className="min-w-0 flex-1 truncate">{style.name}</span>
+              <span
+                className="shrink-0 rounded-full border"
+                style={{ ...swatchCss(preview), width: 8, height: 8 }}
+                aria-hidden="true"
+              />
+              <span
+                className="min-w-0 flex-1 truncate rounded-sm border px-1"
+                style={previewCss(preview)}
+              >
+                {style.name}
+              </span>
               {preview !== null && (
                 <span className="shrink-0 text-[10px] opacity-70">{preview.fontSizePt} pt</span>
               )}
@@ -581,6 +652,37 @@ export function StylesPanelView({
               max: STYLE_FONT_SIZE_MAX,
               step: 0.5,
             })}
+          </div>
+
+          {/* Tracking and case (#482): the same two character fields the Inspector exposes, one
+              `UpdateNamedStyle` per commit, so a style's tracking is editable where the style is. */}
+          <div className="grid grid-cols-2 gap-1">
+            {numberField("letterSpacingPt", "Tracking (pt)", {
+              min: STYLE_LETTER_SPACING_MIN,
+              max: STYLE_LETTER_SPACING_MAX,
+              step: 0.1,
+            })}
+            <label className="flex flex-col gap-0.5 text-[10px] text-neutral-400">
+              Case
+              <select
+                data-testid="style-editor-case"
+                aria-label="Text case"
+                value={live.textTransform}
+                onChange={(event) =>
+                  commitValue(
+                    "textTransform",
+                    event.target.value as StyleEditorValues["textTransform"],
+                  )
+                }
+                className={`${TEXT_INPUT} w-full`}
+              >
+                {TEXT_TRANSFORM_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="flex items-center gap-1">

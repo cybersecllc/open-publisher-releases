@@ -7,9 +7,9 @@
  * the notice). It is pure — no DOM, no timers, no storage — so every branch is unit-tested in
  * `notice.test.ts` rather than through a browser.
  *
- * The notice is a NOTICE. Nothing here resumes, downloads or installs an update: the install
- * half is phase 2 and stays out of the web layer, because installing on Windows exits the
- * process and must never happen while a document may be unsaved.
+ * The notice is a NOTICE that can *ask* to install (#458). It never starts one by itself: the
+ * Install action is behind {@link installGuard}, which refuses while the document is unsaved,
+ * because installing on Windows exits the process. The download itself stays in Rust.
  */
 
 /** What `check_for_updates` / the bridge resolves to; every field is untrusted input. */
@@ -83,6 +83,46 @@ export function releaseNotesUrl(version: string): string {
  */
 export function availabilityMessage(version: string): string {
   return `Open Publisher ${version} is available`;
+}
+
+/** Why the Install action is unavailable, when it is. `null` means "go ahead". */
+export const INSTALL_BLOCKED_UNSUPPORTED =
+  "This build cannot install updates: use the installer from the release page.";
+export const INSTALL_BLOCKED_INSTALLING = "Installing the update…";
+export const INSTALL_BLOCKED_DIRTY =
+  "Save the document first: the app closes to finish installing.";
+
+/** What the notice knows when it decides whether Install may run (#458). */
+export interface InstallGuardInput {
+  /** True while the open document has edits no `.opub` file holds. */
+  readonly dirty: boolean;
+  /** True once the user confirmed and the download is running. */
+  readonly installing: boolean;
+  /** True when the shell exposes `updates.install` (a browser preview does not). */
+  readonly supported: boolean;
+}
+
+export interface InstallGuard {
+  readonly enabled: boolean;
+  readonly reason: string | null;
+}
+
+/**
+ * Decides whether the Install action may run, and says why not.
+ *
+ * Installing on Windows **exits the process** so the MSI can replace it, so an unsaved document is
+ * the one blocking state that matters: losing an edit to an update the user did not save for is
+ * the failure this guard exists to prevent. A running install wins over everything (the button
+ * becomes a progress label), and a shell without the command is told plainly instead of offering a
+ * button that would throw.
+ *
+ * Pure — no DOM, no store, no bridge — so every branch is unit-tested in `notice.test.ts`.
+ */
+export function installGuard(input: InstallGuardInput): InstallGuard {
+  if (input.installing) return { enabled: false, reason: INSTALL_BLOCKED_INSTALLING };
+  if (!input.supported) return { enabled: false, reason: INSTALL_BLOCKED_UNSUPPORTED };
+  if (input.dirty) return { enabled: false, reason: INSTALL_BLOCKED_DIRTY };
+  return { enabled: true, reason: null };
 }
 
 /**

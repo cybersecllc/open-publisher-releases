@@ -29,7 +29,14 @@
  * defaults; when that package adopts this resolver the copy should collapse into one export. This
  * module is browser-safe: no DOM, no node: APIs, and no mutation of its inputs.
  */
-import type { CharacterStyle, Document, Paragraph, ParagraphStyle, TextRun } from "./schema.js";
+import type {
+  CharacterStyle,
+  Document,
+  Paragraph,
+  ParagraphStyle,
+  TextRun,
+  TextTransform,
+} from "./schema.js";
 
 /** The concrete character values after the cascade. */
 export interface ResolvedCharacterStyle {
@@ -39,6 +46,13 @@ export interface ResolvedCharacterStyle {
   readonly italic: boolean;
   readonly underline: boolean;
   readonly strikethrough: boolean;
+  /**
+   * Tracking in points (#481): extra space after every glyph but the last of a run. `0` is the
+   * resolved default, so a document written before tracking existed measures exactly as before.
+   */
+  readonly letterSpacingPt: number;
+  /** Non-destructive text case (#481); `"none"` is the resolved default. */
+  readonly textTransform: TextTransform;
   readonly color: string;
 }
 
@@ -67,6 +81,8 @@ export const CHARACTER_STYLE_DEFAULTS = Object.freeze({
   italic: false,
   underline: false,
   strikethrough: false,
+  letterSpacingPt: 0,
+  textTransform: "none",
   color: "#000000",
 } as const satisfies ResolvedCharacterStyle);
 
@@ -163,6 +179,8 @@ export function resolveRunStyle(
     italic: resolveField("italic"),
     underline: resolveField("underline"),
     strikethrough: resolveField("strikethrough"),
+    letterSpacingPt: resolveField("letterSpacingPt"),
+    textTransform: resolveField("textTransform"),
     color: resolveField("color"),
     warnings,
   };

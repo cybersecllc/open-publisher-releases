@@ -9,6 +9,12 @@
  *   - `missing-image`   an image frame whose `assetId` has no bytes in the asset side-car: the
  *                       exporter throws on it (`runExport` / `assetsForDocument`), so blocking it
  *                       here turns a mid-export error into a panel entry. **Blocking**.
+ *   - `low-res-image`   a raster image frame whose effective placed resolution is below
+ *                       {@link MIN_PRINT_DPI} on either axis: it will print soft. **Warning** —
+ *                       a small image can be an intentional design choice, but the user should
+ *                       know before the press. SVG and any asset without pixel dimensions are
+ *                       exempt: vector art has no print resolution, and a missing measurement is
+ *                       not evidence of a low one.
  *   - `outside-page`    an object whose (rotation-aware) bounds do not touch the page at all.
  *                       **Warning**.
  *   - `outside-bleed`   an object that sits on the page but crosses the trim edge by more than the
@@ -28,7 +34,13 @@
  * `layout` is `null` until the bundled fonts load — the overflow flag does not exist before then,
  * so no overflow finding is claimed either way.
  */
-import type { Document, PageObject } from "@opub/core";
+import {
+  imageFitScale,
+  type AssetEntry,
+  type Document,
+  type ImageFrameObject,
+  type PageObject,
+} from "@opub/core";
 import type { LayoutResult } from "@opub/layout";
 
 import { objectBounds } from "../selection/objects.js";
@@ -36,6 +48,7 @@ import { unionBoxes, type Box } from "../selection/geometry.js";
 
 export const PREFLIGHT_CODES = [
   "missing-image",
+  "low-res-image",
   "text-overflow",
   "outside-page",
   "outside-bleed",
@@ -58,6 +71,11 @@ export interface PreflightFinding {
   /** What the panel shows as the object's name: its `name`, else `type id`. */
   readonly objectName: string;
   readonly message: string;
+  /**
+   * Effective placed resolution, DPI — set only by `low-res-image`, so the panel can show the
+   * number next to the object name without re-deriving the placement.
+   */
+  readonly dpi?: number;
 }
 
 /** The whole run: every finding, split by severity, plus the two gate answers. */
@@ -86,12 +104,19 @@ const EPSILON = 1e-6;
 /** Bleed-band tolerance, points — a rect drawn flush to the trim edge must not warn. */
 const TRIM_TOLERANCE_PT = 0.01;
 
+/**
+ * The print floor for a placed raster image, DPI (docs/SPEC.md §3.6). Advisory: a deliberate
+ * small image is a design choice, not an export blocker.
+ */
+export const MIN_PRINT_DPI = 150;
+
 const SEVERITY_RANK: Record<PreflightSeverity, number> = { blocking: 0, warning: 1 };
 const CODE_RANK: Record<PreflightCode, number> = {
   "missing-image": 0,
-  "text-overflow": 1,
-  "outside-page": 2,
-  "outside-bleed": 3,
+  "low-res-image": 1,
+  "text-overflow": 2,
+  "outside-page": 3,
+  "outside-bleed": 4,
 };
 
 /** Runs every check over the document and returns the report, ordered and split. */
@@ -170,7 +195,7 @@ function plural(count: number, word: string): string {
   return count === 1 ? word : `${word}s`;
 }
 
-/** The findings for one object: image bytes, then geometry. Text overflow comes from the layout. */
+/** The findings for one object: image bytes, resolution, then geometry. Text overflow comes from the layout. */
 function objectFindings(
   document: Document,
   pageIndex: number,
@@ -194,17 +219,85 @@ function objectFindings(
     break;
   }
 
+  const lowRes = lowResImageFinding(document, pageIndex, object);
+  if (lowRes !== null) findings.push(lowRes);
+
   const geometry = geometryFinding(document, pageIndex, object);
   if (geometry !== null) findings.push(geometry);
 
   return findings;
 }
 
-/** The image frames `object` contains — itself when it is one, its children when it is a group. */
-function imageFrames(object: PageObject): readonly { readonly assetId: string }[] {
+/**
+ * The image frames `object` contains — itself when it is one, its children when it is a group.
+ *
+ * Callers report at most one finding per object, so a group holding two images is one entry to
+ * select, not two — the same rule `missing-image` already follows.
+ */
+function imageFrames(object: PageObject): readonly ImageFrameObject[] {
   if (object.type === "image") return [object];
   if (object.type === "group") return object.children.flatMap(imageFrames);
   return [];
+}
+
+/**
+ * Effective placed resolution of a raster image, DPI, on each axis.
+ *
+ * The image is painted at `intrinsic × imageFitScale`, so `contain`/`cover` scale both axes by the
+ * same factor and one number is enough (cover's zoom and cropping change which pixels show, not how
+ * many points each pixel covers). `stretch` is the exception: it distorts, so the two axes scale
+ * independently and each is measured against the frame. Vector assets and assets without pixel
+ * dimensions return `null` — there is no resolution to judge (#468).
+ */
+function placedDpi(
+  image: ImageFrameObject,
+  asset: AssetEntry | undefined,
+): { readonly dpiX: number; readonly dpiY: number } | null {
+  if (asset === undefined) return null;
+  if (asset.mimeType === "image/svg+xml") return null;
+  const { widthPx, heightPx } = asset;
+  if (widthPx === undefined || heightPx === undefined) return null;
+
+  if (image.fit === "stretch") {
+    const dpiX = widthPx / (image.width / 72);
+    const dpiY = heightPx / (image.height / 72);
+    return Number.isFinite(dpiX) && Number.isFinite(dpiY) ? { dpiX, dpiY } : null;
+  }
+
+  const scale = imageFitScale(
+    { width: widthPx, height: heightPx },
+    { width: image.width, height: image.height },
+    { fit: image.fit, scale: image.scale },
+  );
+  if (!(scale > 0)) return null;
+  // Same factor on both axes, so the placed density is 72 / (pt per px).
+  const dpi = 72 / scale;
+  return Number.isFinite(dpi) ? { dpiX: dpi, dpiY: dpi } : null;
+}
+
+/** One warning per object whose worst placed axis is below {@link MIN_PRINT_DPI}. */
+function lowResImageFinding(
+  document: Document,
+  pageIndex: number,
+  object: PageObject,
+): PreflightFinding | null {
+  for (const image of imageFrames(object)) {
+    const dpi = placedDpi(image, document.assets[image.assetId]);
+    if (dpi === null) continue;
+    const worst = Math.min(dpi.dpiX, dpi.dpiY);
+    if (worst >= MIN_PRINT_DPI - EPSILON) continue;
+    return {
+      id: `low-res-image:${pageIndex}:${object.id}`,
+      code: "low-res-image",
+      severity: "warning",
+      pageIndex,
+      objectId: object.id,
+      objectName: objectName(object),
+      message: `Placed at ${formatDpi(worst)} DPI (${formatPt(image.width)} × ${formatPt(image.height)} pt frame); print needs at least ${MIN_PRINT_DPI} DPI.`,
+      dpi: worst,
+    };
+  }
+  return null;
 }
 
 /** The object's own bounds unioned with its descendants', so a child off the page is caught. */
@@ -299,5 +392,11 @@ function objectName(object: PageObject): string {
 
 /** Trimmed, one-decimal point formatting, so messages read `18.5` and not `18.500000001`. */
 function formatPt(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+/** DPI as a whole number unless it is under 10, where a decimal still carries information. */
+function formatDpi(value: number): string {
+  if (value >= 10) return String(Math.round(value));
   return String(Math.round(value * 10) / 10);
 }

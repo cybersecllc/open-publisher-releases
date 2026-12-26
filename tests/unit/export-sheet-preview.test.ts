@@ -145,6 +145,7 @@ describe("previewModel: booklet imposition", () => {
           pageIndices: Array.from({ length: pageCount }, (_unused, index) => index),
           marks: { bleed: false, crop: false, registration: false },
           bleedPt: 9,
+          imageQuality: "print",
           fileName: "document-booklet.pdf",
         }),
       );
@@ -241,6 +242,7 @@ describe("previewModel: N-up grids", () => {
           bleedPt: 9,
           rows: 5,
           cols: 2,
+          imageQuality: "print",
           fileName: "document-nup.pdf",
         }),
       );

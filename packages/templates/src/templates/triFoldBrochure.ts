@@ -20,6 +20,7 @@ import {
   rect,
   textFrame,
   uniformMargins,
+  linkStyleTwins,
   type TemplateObject,
 } from "./shared.js";
 
@@ -62,7 +63,7 @@ export function buildTriFoldBrochure(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-tri-title": {
           id: "ps-tri-title",
@@ -127,7 +128,7 @@ export function buildTriFoldBrochure(): DocumentInput {
           color: "#7c8a95",
         },
       },
-    },
+    }),
     stories: {
       "s-tri-front": {
         id: "s-tri-front",

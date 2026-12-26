@@ -5,8 +5,20 @@
  * `expandDocument` on a single-row table and keeps the record's 1-based id suffix. The result is a
  * fresh `Document` plus the binding warnings for that record; the caller lays it out with the same
  * `layoutDocument` pipeline the editor uses.
+ *
+ * On a multi-up sheet (30-up Address Labels, 6-up Name Badges) a single expanded record would show
+ * the same address in every slot, which is not what the export prints. There the preview packs the
+ * whole sheet the record sits on with `packSheets`, so the user sees its neighbours and the sheet
+ * matches the PDF: consecutive records in consecutive slots.
  */
-import { expandDocument, type CsvTable, type Document, type MergeWarning } from "@opub/core";
+import {
+  detectNupSheetPlan,
+  expandDocument,
+  packSheets,
+  type CsvTable,
+  type Document,
+  type MergeWarning,
+} from "@opub/core";
 
 /** One record's document plus the warnings raised while binding it. */
 export interface RecordPreview {
@@ -68,7 +80,8 @@ export function recordLabel(index: number, total: number): string {
  *
  * `expandDocument` normally returns one document per row; passing a one-row table keeps that
  * contract and the id suffix (`-r<index + 1>`) the full export would use, without expanding every
- * other record just to show one page.
+ * other record just to show one page. On a multi-up sheet the returned document is instead the
+ * packed sheet that contains the record, built from that sheet's records only.
  */
 export function previewRecord(document: Document, table: CsvTable, index: number): RecordPreview {
   const total = table.rows.length;
@@ -78,6 +91,17 @@ export function previewRecord(document: Document, table: CsvTable, index: number
   const clamped = clampRecordIndex(index, total);
   const record = table.rows[clamped];
   if (record === undefined) throw new Error("The CSV has no records to preview.");
+
+  const plan = detectNupSheetPlan(document);
+  if (plan !== null) {
+    const sheetNumber = Math.floor(clamped / plan.slotCount);
+    const { sheets, warnings } = packSheets(document, table.rows, plan.slotCount, {
+      sheetNumbers: [sheetNumber],
+    });
+    const sheet = sheets[0];
+    if (sheet === undefined) throw new Error("The engine returned no preview sheet.");
+    return { index: clamped, total, document: sheet, warnings };
+  }
 
   const { documents, warnings } = expandDocument(
     document,

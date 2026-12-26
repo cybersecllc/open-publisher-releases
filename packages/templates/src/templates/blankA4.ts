@@ -1,7 +1,7 @@
 /** Blank A4 — one A4 page (210 × 297 mm) with a full-width body frame ready for text. */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, textFrame, uniformMargins } from "./shared.js";
 
 export const BLANK_A4_ID = "blank-a4";
 
@@ -20,7 +20,7 @@ export function buildBlankA4(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-a4-body": { id: "ps-a4-body", name: "Body", lineHeight: 1.4, spaceAfterPt: 6 },
       },
@@ -33,7 +33,7 @@ export function buildBlankA4(): DocumentInput {
           color: "#1a1a1a",
         },
       },
-    },
+    }),
     stories: {
       "s-a4-body": {
         id: "s-a4-body",

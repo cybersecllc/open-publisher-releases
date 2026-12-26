@@ -8,13 +8,22 @@ An `.opub` file is a standard ZIP archive with the following layout:
 my-newsletter.opub (ZIP)
 ├── manifest.json        # Format version, app version, created/modified timestamps
 ├── document.json        # Canonical Document JSON validated against DocumentSchema
-├── preview.png          # Optional 400px-wide thumbnail of page 1
+├── preview.png          # Optional 400px-wide thumbnail of page 1 (a declared asset, see below)
 └── assets/
     ├── <assetId>.png    # Embedded images (PNG, JPEG, WebP, SVG)
     └── fonts/           # Optional embedded custom TTF/OTF fonts
 ```
 
 All internal references to images/fonts use `assetId` keys into `document.assets`, never absolute filesystem paths.
+
+`preview.png` is not a free-floating extra: the thumbnail is declared in `document.assets` with
+`role: "preview"` and mime type `image/png`, so its bytes are covered by the same `sha256` check
+every other stored asset gets on read (#472). At most one preview asset may exist
+(`duplicate-preview-asset`), it must be `image/png` (`preview-asset-mime`), and the editor strips it
+when it opens the archive so the document a user edits never carries derived data; save and
+emergency backup re-declare it. An archive whose `preview.png` carries no declaration (a legacy
+file) still opens: the entry is returned as a bare thumbnail with no digest to check it against,
+which is exactly the gap the declaration closes for new saves.
 
 ---
 
@@ -101,6 +110,7 @@ export interface BaseObject {
     mode: 'none' | 'bounding-box' | 'top-and-bottom';
     marginPt: number;                   // default 6 pt
   };
+  link?: Link;                          // Clickable target exported as a PDF /Link annotation
 }
 
 export interface TextFrameObject extends BaseObject {
@@ -219,8 +229,21 @@ export interface TextRun {
   underline?: boolean;
   strikethrough?: boolean;
   color?: string;                       // #RRGGBB
+  link?: Link;                          // Per-run hyperlink; exported over the run's own bounds
 }
 ```
+
+A link is a URL (external) or a page (an internal jump within the exported PDF):
+
+```ts
+export type Link =
+  | { kind: 'url'; href: string }       // scheme allowlist: https:, http:, mailto:
+  | { kind: 'page'; pageId: ID };        // must name an existing page
+```
+
+Only those three schemes are accepted; `javascript:`, `data:` and `file:` are rejected at validation
+time, and an `href` may not contain whitespace or control characters (a viewer would strip them
+before resolving the URI, which is how a disguised scheme slips past a prefix check).
 
 ### 2.3 Assets & Mail Merge
 
@@ -228,9 +251,18 @@ export interface TextRun {
 export interface AssetEntry {
   id: ID;
   filename: string;
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml' | 'font/ttf' | 'font/otf';
+  mimeType:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'image/webp'
+    | 'image/svg+xml'
+    | 'application/pdf'
+    | 'font/ttf'
+    | 'font/otf';
   widthPx?: number;
   heightPx?: number;
+  /** Page count of an `application/pdf` asset, so page indices can be range-checked. */
+  pdfPageCount?: number;
   sha256: string;
 }
 
@@ -241,6 +273,12 @@ export interface MailMergeConfig {
 }
 ```
 
+An `application/pdf` asset is placed artwork: `ImageFrameObject.pdfPageIndex` (zero-based, absent means
+page 1, read through `pdfPageIndexOf`) selects which page the frame shows, and `AssetEntry.pdfPageCount`
+lets `validateDocument` reject an out-of-range page without reading the bytes. A placed PDF is capped at
+`MAX_PDF_ASSET_BYTES` (25 MiB) and must start with the `%PDF-` signature on both write and read; the
+exporter embeds the page as a Form XObject rather than rasterising it, so it stays vector.
+
 ---
 
 ## 3. Document Invariants (Enforced by Validator & Tests)
@@ -248,5 +286,6 @@ export interface MailMergeConfig {
 1. **No linked-frame cycles:** Following `nextFrameId` from any `TextFrameObject` must terminate without revisiting a frame.
 2. **Symmetric doubly-linked pointers:** If `A.nextFrameId === B.id`, then `B.prevFrameId === A.id` and `A.storyId === B.storyId`.
 3. **Referential integrity:** Every `storyId`, `assetId`, and `masterPageId` referenced on a page must exist in the document's respective map.
-4. **Finite positive dimensions:** Page width/height `> 0`, object width/height `>= 1 pt` (except lines where one axis may be `0`), opacity in `[0, 1]`.
-5. **Strict Zod validation:** Loading any `.opub` file validates `document.json` via `DocumentSchema.parse(...)` and rejects corrupted or unknown schema versions with actionable error messages.
+4. **Link targets resolve:** A `{ kind: 'page' }` link's `pageId` must exist, and a `{ kind: 'url' }` link's scheme must be one of `https:`, `http:`, `mailto:`.
+5. **Finite positive dimensions:** Page width/height `> 0`, object width/height `>= 1 pt` (except lines where one axis may be `0`), opacity in `[0, 1]`.
+6. **Strict Zod validation:** Loading any `.opub` file validates `document.json` via `DocumentSchema.parse(...)` and rejects corrupted or unknown schema versions with actionable error messages.

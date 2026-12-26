@@ -33,7 +33,7 @@
  *     pure function of the painted pixels, so the same document + layout produce the same preview
  *     bytes; `serializeOpub`'s determinism is untouched (it stores the bytes verbatim).
  */
-import type { Document } from "@opub/core";
+import { PREVIEW_ASSET_ID, withPreviewAsset, withoutPreviewAsset, type Document } from "@opub/core";
 import type { LayoutResult } from "@opub/layout";
 import {
   exportToPdf,
@@ -88,7 +88,8 @@ export interface PreviewRenderInput extends PreviewTarget {
 }
 
 /**
- * Renders page 1 of `document` to PNG bytes, ready for `serializeOpub({ preview })`.
+ * Renders page 1 of `document` to PNG bytes, ready to be declared as the document's preview asset
+ * ({@link saveInputWithPreview} is what puts it into an archive).
  *
  * Throws when the document has no pages, when the PDF could not be produced, or when the rasteriser
  * refuses — {@link refreshPreviewPng} is the resilient wrapper the editor uses, and this one stays
@@ -99,6 +100,8 @@ export async function renderPreviewPng(input: PreviewRenderInput): Promise<Uint8
 
   const pdfBytes = await exportToPdf(firstPage.document, firstPage.layout, {
     title: input.document.title,
+    // A thumbnail is rasterised immediately, so a structure tree would only add bytes (#494).
+    tagged: false,
     // No print mark geometry: a thumbnail is the page, not a proof sheet.
     marks: {},
     ...(input.fonts === undefined ? {} : { fonts: input.fonts }),
@@ -150,6 +153,42 @@ let loggedFailure = false;
 /** The cached preview for exactly `document`, or `undefined` when there is none for it. */
 export function cachedPreviewPng(document: Document): Uint8Array | undefined {
   return cached !== undefined && cached.document === document ? cached.png : undefined;
+}
+
+/**
+ * Adopts the `preview.png` an archive was opened with as the cached thumbnail for `document`
+ * (issue #472), so re-saving an untouched document does not drop a preview it already had.
+ *
+ * Only `openOpubBytes` seeds the cache this way, and it seeds it with the *document it is about to
+ * install*: the cache is bound by identity, so the first edit invalidates the seeded thumbnail
+ * exactly like a rendered one and a stale preview is never written beside newer pages.
+ */
+export function seedPreviewPng(document: Document, png: Uint8Array): void {
+  cached = { document, png };
+}
+
+/**
+ * The document plus asset bytes `serializeOpub` should write, with the cached thumbnail folded in.
+ *
+ * `preview.png` is a declared asset on save (issue #472): `withPreviewAsset` stamps the entry's
+ * sha256 from the bytes and its pixel size from the PNG header, and the bytes travel in the same
+ * `assets` map every other asset comes from. When nothing is cached the preview declaration is
+ * stripped instead of written, so the archive is a normal, thumbnail-less one — a missing render
+ * never fails a save, and a declaration without bytes can never reach the writer.
+ *
+ * The input document is not mutated; both core helpers return copies.
+ */
+export function saveInputWithPreview(document: Document): {
+  document: Document;
+  assets: Record<string, Uint8Array>;
+} {
+  const preview = cachedPreviewPng(document);
+  const assets = assetsForDocument(document, currentAssets());
+  if (preview === undefined) return { document: withoutPreviewAsset(document), assets };
+  return {
+    document: withPreviewAsset(withoutPreviewAsset(document), preview),
+    assets: { ...assets, [PREVIEW_ASSET_ID]: preview },
+  };
 }
 
 /**

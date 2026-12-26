@@ -7,7 +7,15 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins, type TemplateObject } from "./shared.js";
+import {
+  linkStyleTwins,
+  page,
+  paragraph,
+  rect,
+  textFrame,
+  uniformMargins,
+  type TemplateObject,
+} from "./shared.js";
 
 export const BUSINESS_CARDS_ID = "business-cards";
 
@@ -52,7 +60,7 @@ export function buildBusinessCards(): DocumentInput {
       bleedPt: 0,
       columns: { count: 2, gutterPt: 18 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-bc-org": { id: "ps-bc-org", name: "Organization", lineHeight: 1.2, spaceAfterPt: 2 },
         "ps-bc-name": { id: "ps-bc-name", name: "Name", lineHeight: 1.2, spaceAfterPt: 2 },
@@ -91,7 +99,7 @@ export function buildBusinessCards(): DocumentInput {
           color: "#3a3a3a",
         },
       },
-    },
+    }),
     stories: {
       "s-bc-card": {
         id: "s-bc-card",

@@ -193,9 +193,10 @@ test("Ctrl/Cmd+wheel zooms and a plain wheel pans", async ({ page }) => {
   const panAfter = await stack.evaluate((element) => (element as HTMLElement).style.transform);
   expect(panAfter).not.toBe(panBefore);
 
-  const zoomBefore = await page.getByTestId("zoom-level").textContent();
+  // The preset select is the one zoom readout (#465): its selected option is the percentage.
+  const zoomBefore = await page.getByTestId("zoom-select").inputValue();
   await wheel(page, { deltaY: -120, ctrlKey: true });
-  await expect(page.getByTestId("zoom-level")).not.toHaveText(zoomBefore ?? "");
+  expect(await page.getByTestId("zoom-select").inputValue()).not.toBe(zoomBefore);
 
   expect(errors).toEqual([]);
 });
@@ -204,20 +205,22 @@ test("the status bar zoom controls are the documented pointer-only path", async 
   const errors = collectConsoleErrors(page);
   await openEditor(page);
 
+  const level = page.getByTestId("zoom-select");
+
   await page.getByTestId("zoom-100").click();
-  await expect(page.getByTestId("zoom-level")).toHaveText("100%");
+  expect(await level.inputValue()).toBe("100");
 
   await page.getByTestId("zoom-in").click();
-  await expect(page.getByTestId("zoom-level")).not.toHaveText("100%");
+  expect(await level.inputValue()).not.toBe("100");
   await page.getByTestId("zoom-out").click();
-  await expect(page.getByTestId("zoom-level")).toHaveText("100%");
+  expect(await level.inputValue()).toBe("100");
 
   await page.getByTestId("zoom-fit-page").click();
-  const fitted = await page.getByTestId("zoom-level").textContent();
-  expect(fitted).not.toBe("100%");
+  const fitted = await level.inputValue();
+  expect(fitted).not.toBe("100");
 
   await page.getByTestId("zoom-fit-width").click();
-  await expect(page.getByTestId("zoom-level")).not.toHaveText(fitted ?? "");
+  expect(await level.inputValue()).not.toBe(fitted);
 
   expect(errors).toEqual([]);
 });

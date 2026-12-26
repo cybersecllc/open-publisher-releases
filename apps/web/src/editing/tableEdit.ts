@@ -296,7 +296,13 @@ export function tableCellCaretBox(
   const start = clampCellOffset(text, offset);
   const end = clampCellOffset(text, Math.max(start, endOffset));
   const fontSizePt = run?.fontSizePt ?? TABLE_CELL_FONT_SIZE_PT;
-  const padding = Math.min(TABLE_CELL_PADDING_PT, box.width / 2, box.height / 2);
+  // The caret sits at the same inset the layout engine used for this table (#469), clamped the
+  // same way, so an empty cell's caret lands exactly where its first typed glyph will.
+  const padding = Math.min(
+    table.cellPaddingPt ?? TABLE_CELL_PADDING_PT,
+    box.width / 2,
+    box.height / 2,
+  );
 
   const xAt = (index: number): number => {
     if (run === undefined) return box.x + padding;

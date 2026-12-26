@@ -1,5 +1,5 @@
-import type { OpubErrorCode } from "@opub/core";
-import { OpubError } from "@opub/core";
+import type { OpubErrorCode, PubImportErrorCode } from "@opub/core";
+import { MAX_PUB_FILE_BYTES, OpubError, PubImportError } from "@opub/core";
 
 import type { ClipboardErrorCode } from "../editing/clipboard.js";
 
@@ -142,6 +142,11 @@ const CODE_COPY = {
     explain: (file) =>
       `${file} can’t be saved because the editor holds image or font data that the document doesn’t declare.`,
   },
+  "duplicate-preview-asset": {
+    title: "This document can’t be saved as-is",
+    explain: (file) =>
+      `${file} declares more than one preview thumbnail, but a document holds one — the page-1 image shown in file lists.`,
+  },
   // Portable `.opub-template` files (#198): the kind discriminant and the template container's own
   // manifest/payload gates. The copy names the right way to open the file, because an `.opub` and an
   // `.opub-template` are both valid — they are just different kinds of file.
@@ -184,6 +189,35 @@ const CODE_COPY = {
     title: "This template needs a name",
     explain: (file) =>
       `${file} can’t be exported as a template without a name; the Template Picker shows the name on its card.`,
+  },
+  // Word text import (#489): a `.docx` is opened by the same hardened ZIP reader as `.opub`, and
+  // the copy names the file the person actually chose rather than talking about containers.
+  "docx-unreadable": {
+    title: "This Word document could not be read",
+    explain: (file) =>
+      `${file} isn’t a Word document Open Publisher can read, or it is damaged. Only the article text, bold, italic, underline and lists can be imported.`,
+  },
+  "docx-too-large": {
+    title: "This Word document is too large to import",
+    explain: (file) =>
+      `${file} unpacks to more text or files than Open Publisher will import at once, so nothing was imported.`,
+  },
+  // Placed PDF artwork (#492). The bytes are refused before the asset enters the document, so the
+  // copy talks about the file the person chose — never about `embedPdf` or XObjects.
+  "pdf-asset-invalid": {
+    title: "This file is not a PDF",
+    explain: (file) =>
+      `${file} doesn’t look like a PDF file, so it can’t be placed as vector artwork.`,
+  },
+  "pdf-asset-too-large": {
+    title: "This PDF is too large to place",
+    explain: (file) =>
+      `${file} is bigger than the 25 MB Open Publisher allows for a placed PDF, so it was not added.`,
+  },
+  "invalid-extra-path": {
+    title: "A print package file has an unusable name",
+    explain: (file) =>
+      `The print package could not add ${file}: a package file name must be a plain path inside the archive, not an absolute path or one of the package's own entries.`,
   },
 } satisfies Record<OpubErrorCode, CodeCopy>;
 
@@ -283,5 +317,115 @@ export function describeOpubError(
         ? `Open Publisher hit an unexpected problem while packaging ${file}. Your document is unchanged.`
         : `Open Publisher hit an unexpected problem while reading ${file}. Your current document is unchanged.`,
     details: `${fileLine}Code: unknown\nDetails: ${technical}`,
+  };
+}
+
+/**
+ * Dialog copy for every refused legacy `.pub` (#497).
+ *
+ * `PubImportError` extends `OpubError` but carries its own code union (the importer does not own the
+ * `.opub` container's table), so `describeOpubError` cannot answer for it — the code is not in
+ * `CODE_COPY`. This table is the second half of the same promise: one plain sentence about the file
+ * the person chose, an everyday cause, and the technical message kept for the details section.
+ * Exhaustive by construction, so a new importer code without copy is a type error.
+ */
+const PUB_IMPORT_LIMIT_LABEL = `${Math.round(MAX_PUB_FILE_BYTES / (1024 * 1024))} MB`;
+
+const PUB_IMPORT_CODE_COPY = {
+  "pub-too-large": {
+    title: "This Publisher file is too large to import",
+    explain: (file) =>
+      `${file} is bigger than the ${PUB_IMPORT_LIMIT_LABEL} Open Publisher will convert at once, so nothing was imported.`,
+  },
+  "pub-not-compound-file": {
+    title: "This isn’t a Publisher file",
+    explain: (file) =>
+      `${file} isn’t a Microsoft Publisher document — its internal structure is missing, so nothing was imported. Renaming a file to .pub does not convert it.`,
+  },
+  "pub-truncated-header": {
+    title: "This Publisher file is incomplete",
+    explain: (file) =>
+      `${file} stops before its internal header, so it was probably cut off while being copied or downloaded. Nothing was imported.`,
+  },
+  "pub-unsupported-version": {
+    title: "This Publisher file is an unsupported version",
+    explain: (file) =>
+      `${file} was written in a variant of the Publisher file format that this importer does not read, so nothing was imported.`,
+  },
+  "pub-bad-sector-size": {
+    title: "This Publisher file is damaged",
+    explain: (file) =>
+      `${file} declares an internal block size no Publisher version uses, so it can’t be read. Nothing was imported.`,
+  },
+  "pub-too-many-sectors": {
+    title: "This Publisher file is too large to import",
+    explain: (file) =>
+      `${file} is spread over more internal blocks than Open Publisher will walk, so nothing was imported.`,
+  },
+  "pub-corrupt-fat": {
+    title: "This Publisher file is damaged",
+    explain: (file) =>
+      `${file} has an unreadable internal index — the list of where its parts live — so nothing was imported.`,
+  },
+  "pub-cyclic-sector-chain": {
+    title: "This Publisher file is damaged",
+    explain: (file) =>
+      `${file} points at its own data in a loop, so reading it could never finish. Nothing was imported.`,
+  },
+  "pub-corrupt-directory": {
+    title: "This Publisher file is damaged",
+    explain: (file) =>
+      `${file} has an unreadable internal directory, so its pages can’t be found. Nothing was imported.`,
+  },
+  "pub-stream-too-large": {
+    title: "A part of this Publisher file is too large",
+    explain: (file) =>
+      `${file} holds one internal part bigger than Open Publisher will read, so nothing was imported.`,
+  },
+  "pub-truncated-stream": {
+    title: "This Publisher file is incomplete",
+    explain: (file) =>
+      `${file} stops partway through one of its internal parts, so it was probably cut off while being copied. Nothing was imported.`,
+  },
+  "pub-missing-content-stream": {
+    title: "This Publisher file holds no pages",
+    explain: (file) =>
+      `${file} has none of the page data Open Publisher reads, so there is nothing to import. A Publisher file that was repaired or rebuilt by another program often loses it.`,
+  },
+  "pub-empty-content-stream": {
+    title: "This Publisher file has no content",
+    explain: (file) =>
+      `${file} has page data that is empty — no pages, text or pictures to convert — so nothing was imported.`,
+  },
+  "pub-invalid-document": {
+    title: "This Publisher file could not be converted",
+    explain: (file) =>
+      `${file} was read, but the converted pages did not pass Open Publisher’s document checks, so nothing was imported and your current document is unchanged.`,
+  },
+} satisfies Record<PubImportErrorCode, CodeCopy>;
+
+/** The dialog copy for one refused `.pub` — exported so tests can assert every entry. */
+export function pubImportErrorCopy(code: PubImportErrorCode): CodeCopy {
+  return PUB_IMPORT_CODE_COPY[code];
+}
+
+/**
+ * Turns anything thrown while importing a legacy `.pub` into dialog-ready copy (issue #497).
+ *
+ * A `PubImportError` has its own exhaustive table above; anything else (a read failure, a bug) falls
+ * back to the generic `.opub` wording, which already promises the working document is untouched.
+ */
+export function describePubImportError(
+  error: unknown,
+  context: DescribeOpubErrorContext = {},
+): OpubErrorSummary {
+  if (!(error instanceof PubImportError)) return describeOpubError(error, context);
+  const file = fileLabel(context.fileName);
+  const copy = PUB_IMPORT_CODE_COPY[error.pubCode];
+  return {
+    title: copy.title,
+    message: copy.explain(file),
+    details: `${context.fileName === undefined ? "" : `File: ${context.fileName}\n`}Code: ${error.pubCode}\nDetails: ${error.message}`,
+    code: error.code,
   };
 }

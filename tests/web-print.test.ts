@@ -146,6 +146,11 @@ describe("print stylesheet — chrome, sheets and page breaks", () => {
       "status-bar",
       "ruler-x",
       "ruler-y",
+      // v0.3.0 overlays that float above the canvas (#461).
+      "quick-format-bar",
+      "canvas-mode-banner",
+      "toast-host",
+      "ruler-corner",
     ]) {
       expect(block, `print CSS does not hide ${chrome}`).toContain(`[data-testid="${chrome}"]`);
     }

@@ -33,9 +33,11 @@ import {
   rectangle,
   rgb,
   rotateRadians,
+  scale,
   setDashPattern,
   translate,
   type PDFDocument,
+  type PDFEmbeddedPage,
   type PDFFont,
   type PDFImage,
   type PDFPage,
@@ -43,12 +45,18 @@ import {
 
 import {
   clampCornerRadiusPt,
+  flipGradientAxis,
+  flipScale,
+  flipShadowOffset,
   hasGradientFill,
   imageClipGeometry,
   imageFitPlacement,
   imageFrameClip,
   linearGradientAxis,
+  pdfPageIndexOf,
+  placeObjectPoint,
   rotateGradientAxis,
+  type FlipFlags,
   type Document,
   type GradientBox,
   type GradientFill,
@@ -64,6 +72,15 @@ import {
 import type { TableCellLayout, TableLayout } from "@opub/layout";
 
 import { toPdfY } from "./coords.js";
+import {
+  assertImageOptimization,
+  collectImageFrames,
+  optimizeImageAsset,
+  type ImageDownsampler,
+  type ImageOptimization,
+} from "./imageOptimize.js";
+import { resetTracking, runTracking } from "./tracking.js";
+import { endMarkedContent, figureMarkedContent } from "./tags.js";
 import { paintSvg, sanitizeSvg, SvgError, svgIntrinsicSize, type SvgScene } from "./svg.js";
 
 /** A raster image as carried by a `.opub` asset or read from disk by the caller. */
@@ -94,13 +111,43 @@ export interface PdfImageOptions {
   readonly images?: PdfImageSource;
   readonly loadImage?: PdfImageLoader;
   readonly onWarning?: PdfWarningHandler;
+  /**
+   * Optional export-time downsampling (M9.2). When set, an opaque raster whose placed size asks for
+   * fewer pixels than the file has is re-encoded as JPEG at `jpegQuality`; SVG and transparent PNG
+   * assets, and rasters already within `maxDpi`, embed exactly as they otherwise would.
+   */
+  readonly imageOptimization?: ImageOptimization;
+  /** The raster backend that performs the re-encode. Required for `imageOptimization` to act. */
+  readonly downsampleImage?: ImageDownsampler;
 }
 
-/** One embedded image asset: a raster, a vectorised SVG, or an SVG that was refused. */
+/**
+ * One embedded image asset: a raster, a vectorised SVG, a placed PDF page as a vector, or an SVG
+ * that was refused.
+ *
+ * A placed PDF keeps a per-page map keyed `${assetId}#${pageIndex}`: one `application/pdf` asset can
+ * be placed many times, each frame showing a different page, and each distinct (asset, page) pair is
+ * embedded once per export (`pdfDoc.embedPdf(bytes, [index])`). The bytes are parsed once and the
+ * pages are embedded in one call, so a document that places ten pages of one PDF does not parse and
+ * inflate that file ten times.
+ */
 export type EmbeddedImage =
   | { readonly kind: "raster"; readonly image: PDFImage }
   | { readonly kind: "svg"; readonly scene: SvgScene }
+  | {
+      readonly kind: "pdf";
+      /**
+       * Embedded pages keyed by {@link embeddedPdfPageKey} — the (asset, page) cache key, so two
+       * frames showing the same page of one asset share a single embedded Form XObject.
+       */
+      readonly pages: ReadonlyMap<string, PDFEmbeddedPage>;
+    }
   | { readonly kind: "refused" };
+
+/** The cache key for one placed PDF page: the asset plus the page it shows. */
+export function embeddedPdfPageKey(assetId: string, pageIndex: number): string {
+  return `${assetId}#${pageIndex}`;
+}
 
 /** Everything the object walk needs to paint one page. */
 export interface ObjectPaintDeps {
@@ -115,6 +162,11 @@ export interface ObjectPaintDeps {
   readonly tableLayouts: ReadonlyMap<string, TableLayout>;
   /** Paints one text frame at its position in the object array. */
   readonly drawTextFrame: (object: TextFrameObject, alpha: number) => void;
+  /**
+   * Registers a `/Figure` structure element for an image with alt text and returns its page-local
+   * MCID. Absent when tagging is off, which keeps the historical `/Alt`-only marked content.
+   */
+  readonly tagFigure?: (altText: string) => number;
 }
 
 /** A `line`/`arrow` shape with `strokeWidthPt: 0` is drawn as a hairline rather than vanishing. */
@@ -354,6 +406,11 @@ export interface GradientFillPaint {
   /** Page-convention rotation about the box centre; the axis rotates with the shape. */
   readonly rotationDeg?: number;
   /**
+   * The object's flip (#483). A gradient must mirror with the shape it fills, so the axis is
+   * mirrored about the box centre before it is rotated — the same order `placeObjectPoint` uses.
+   */
+  readonly flip?: FlipFlags;
+  /**
    * Pushes the object's own clip path in the current frame. Omitted → the box rectangle is the
    * clip, which is what a rectangular text frame needs.
    */
@@ -377,7 +434,8 @@ export function paintGradientFill(paint: GradientFillPaint): void {
 
   const unrotated = linearGradientAxis(box, gradient.angleDeg);
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const axis = rotateGradientAxis(unrotated, centre, paint.rotationDeg ?? 0);
+  const mirrored = flipGradientAxis(unrotated, box, paint.flip?.flipX, paint.flip?.flipY);
+  const axis = rotateGradientAxis(mirrored, centre, paint.rotationDeg ?? 0);
 
   const start = parseColor(gradient.startColor);
   const end = parseColor(gradient.endColor);
@@ -620,6 +678,7 @@ export function paintSoftShadow(
   shadow: Shadow | null | undefined,
   alpha: number,
   silhouette: ShadowSilhouette,
+  flip?: FlipFlags,
 ): void {
   if (shadow === null || shadow === undefined) return;
   const paint = parseColor(shadow.color);
@@ -630,7 +689,7 @@ export function paintSoftShadow(
   const passOpacity = opacity / passes;
   for (let pass = 0; pass < passes; pass += 1) {
     const grow = passes === 1 ? 0 : (blur / 2) * ((pass + 1) / passes);
-    paintShadowPass(deps, silhouette, shadow, grow, paint.color, passOpacity);
+    paintShadowPass(deps, silhouette, shadow, grow, paint.color, passOpacity, flip);
   }
 }
 
@@ -642,9 +701,12 @@ function paintShadowPass(
   grow: number,
   color: ParsedColor["color"],
   opacity: number,
+  flip: FlipFlags | undefined,
 ): void {
-  const dx = shadow.offsetXPt;
-  const dy = shadow.offsetYPt;
+  // The silhouette is already in its flipped place, so the offset crosses the frame centre with it.
+  const offset = flipShadowOffset(shadow.offsetXPt, shadow.offsetYPt, flip);
+  const dx = offset.x;
+  const dy = offset.y;
   switch (silhouette.kind) {
     case "rect": {
       const width = silhouette.width + grow * 2;
@@ -776,16 +838,23 @@ function drawRect(
   if (fill === undefined && gradient === undefined && !stroked) return;
   // A gradient takes precedence over `fillColor` (schema doc): never paint both.
   const solidFill = gradient === undefined ? fill : undefined;
-  // The shadow goes down first (#223), under the body it belongs to.
-  paintSoftShadow(deps, shape.shadow, alpha, {
-    kind: "rect",
-    x,
-    y,
-    width: shape.width,
-    height: shape.height,
-    radiusPt: shape.cornerRadiusPt ?? 0,
-    rotationDeg: rotation,
-  });
+  // The shadow goes down first (#223), under the body it belongs to. A flipped shape mirrors its
+  // shadow's offset with itself, so `shape` is passed as the flip flags.
+  paintSoftShadow(
+    deps,
+    shape.shadow,
+    alpha,
+    {
+      kind: "rect",
+      x,
+      y,
+      width: shape.width,
+      height: shape.height,
+      radiusPt: shape.cornerRadiusPt ?? 0,
+      rotationDeg: rotation,
+    },
+    shape,
+  );
 
   const radius = shape.cornerRadiusPt ?? 0;
   const bottom = toPdfY(deps.pageHeightPt, y + shape.height);
@@ -799,6 +868,7 @@ function drawRect(
       gradient,
       alpha,
       rotationDeg: rotation,
+      flip: shape,
       clip: (page) =>
         pushRoundedRectClip(
           page,
@@ -886,14 +956,20 @@ function drawEllipse(
   const centreY = toPdfY(deps.pageHeightPt, y + shape.height / 2);
   const rotation = shape.rotationDeg;
   const solidFill = gradient === undefined ? fill : undefined;
-  paintSoftShadow(deps, shape.shadow, alpha, {
-    kind: "ellipse",
-    x,
-    y,
-    width: shape.width,
-    height: shape.height,
-    rotationDeg: rotation,
-  });
+  paintSoftShadow(
+    deps,
+    shape.shadow,
+    alpha,
+    {
+      kind: "ellipse",
+      x,
+      y,
+      width: shape.width,
+      height: shape.height,
+      rotationDeg: rotation,
+    },
+    shape,
+  );
   if (gradient !== undefined) {
     paintGradientFill({
       page: deps.page,
@@ -902,6 +978,7 @@ function drawEllipse(
       gradient,
       alpha,
       rotationDeg: rotation,
+      flip: shape,
       clip: (page) =>
         pushEllipseClip(page, centreX, centreY, shape.width / 2, shape.height / 2, rotation),
     });
@@ -947,19 +1024,29 @@ function drawStraightLine(
   const colour = stroke ?? (shape.fillColor ? parseColor(shape.fillColor) : undefined);
   if (colour === undefined) return;
 
-  const centreX = x + shape.width / 2;
-  const centreY = y + shape.height / 2;
-  const start = rotatePoint(centreX, centreY, x, y, shape.rotationDeg);
-  const end = rotatePoint(centreX, centreY, x + shape.width, y + shape.height, shape.rotationDeg);
+  const frame = { x, y, width: shape.width, height: shape.height };
+  const start = placeObjectPoint(frame, { x, y }, shape.rotationDeg, shape);
+  const end = placeObjectPoint(
+    frame,
+    { x: x + shape.width, y: y + shape.height },
+    shape.rotationDeg,
+    shape,
+  );
   const startPdf = { x: start.x, y: toPdfY(deps.pageHeightPt, start.y) };
   const endPdf = { x: end.x, y: toPdfY(deps.pageHeightPt, end.y) };
   // A stroked line casts a stroked shadow, so its silhouette is the shaft, not a box.
-  paintSoftShadow(deps, shape.shadow, alpha, {
-    kind: "line",
-    start,
-    end,
-    thicknessPt: strokeWidth,
-  });
+  paintSoftShadow(
+    deps,
+    shape.shadow,
+    alpha,
+    {
+      kind: "line",
+      start,
+      end,
+      thicknessPt: strokeWidth,
+    },
+    shape,
+  );
 
   // pdf-lib's `drawLine` has no dash option; a dash array is a graphics-state operator. The arrow
   // head is drawn inside the same `q`/`Q` pair so it inherits the shaft's pattern.
@@ -1017,6 +1104,11 @@ function drawPolygon(
 
   const centreX = x + shape.width / 2;
   const centreY = y + shape.height / 2;
+  const frame = { x, y, width: shape.width, height: shape.height };
+  // Mirror-then-rotate in one place: the same helper the canvas uses, so a flipped polygon or star
+  // lands on identical vertices in the export (#483).
+  const vertex = (pointX: number, pointY: number): { x: number; y: number } =>
+    placeObjectPoint(frame, { x: pointX, y: pointY }, shape.rotationDeg, shape);
   const points: { x: number; y: number }[] = [];
   if (shape.shapeKind === "star") {
     const spikes = shape.starPoints ?? 5;
@@ -1025,12 +1117,9 @@ function drawPolygon(
       const angle = -Math.PI / 2 + (index * Math.PI) / spikes;
       const scale = index % 2 === 0 ? 1 : ratio;
       points.push(
-        rotatePoint(
-          centreX,
-          centreY,
+        vertex(
           centreX + (shape.width / 2) * scale * Math.cos(angle),
           centreY + (shape.height / 2) * scale * Math.sin(angle),
-          shape.rotationDeg,
         ),
       );
     }
@@ -1039,18 +1128,15 @@ function drawPolygon(
     for (let index = 0; index < sides; index += 1) {
       const angle = -Math.PI / 2 + (index * 2 * Math.PI) / sides;
       points.push(
-        rotatePoint(
-          centreX,
-          centreY,
+        vertex(
           centreX + (shape.width / 2) * Math.cos(angle),
           centreY + (shape.height / 2) * Math.sin(angle),
-          shape.rotationDeg,
         ),
       );
     }
   }
   if (points.length < 3) return;
-  paintSoftShadow(deps, shape.shadow, alpha, { kind: "polygon", points });
+  paintSoftShadow(deps, shape.shadow, alpha, { kind: "polygon", points }, shape);
 
   if (gradient !== undefined) {
     paintGradientFill({
@@ -1060,6 +1146,7 @@ function drawPolygon(
       gradient,
       alpha,
       rotationDeg: shape.rotationDeg,
+      flip: shape,
       clip: (page) =>
         pushPolygonClip(
           page,
@@ -1120,7 +1207,8 @@ function drawImage(
     object.maskShape,
     object.cornerRadiusPt ?? 0,
   );
-  // The frame's own outline casts the shadow, whatever the image inside it is clipped to.
+  // The frame's own outline casts the shadow, whatever the image inside it is clipped to. A flipped
+  // frame mirrors its shadow's offset with itself (#483).
   paintSoftShadow(
     deps,
     object.shadow,
@@ -1128,14 +1216,28 @@ function drawImage(
     frameGeometry.kind === "ellipse"
       ? { kind: "ellipse", ...frame, rotationDeg: rotation }
       : { kind: "rect", ...frame, radiusPt: frameGeometry.radiusPt, rotationDeg: rotation },
+    object,
   );
 
   // A refused SVG is a reported warning, not an error: everything else on the page still paints.
   if (entry.kind !== "refused") {
+    // Alt text (#494) wraps the painted image in `/Figure << /Alt (…) >> BDC … EMC`, so a
+    // screen reader announces the frame's alternative text. Absent alt text emits no marked
+    // content at all, keeping the historical content stream byte-for-byte. With tagging on, the
+    // caller's `tagFigure` registers the `/Figure` structure element and returns the page-local
+    // MCID that the same `BDC` carries, so the element and the content stream cannot disagree.
+    const altText = object.altText;
+    const hasAltText = altText !== undefined && altText.length > 0;
+    if (hasAltText) {
+      const mcid = deps.tagFigure?.(altText);
+      deps.page.pushOperators(figureMarkedContent(altText, mcid));
+    }
     const intrinsic =
       entry.kind === "raster"
         ? { width: entry.image.width, height: entry.image.height }
-        : svgIntrinsicSize(entry.scene);
+        : entry.kind === "svg"
+          ? svgIntrinsicSize(entry.scene)
+          : pdfPageIntrinsic(entry, object);
     const placed = imageFitPlacement(intrinsic, frame, {
       fit: object.fit,
       cropOffsetX: object.cropOffsetX,
@@ -1153,9 +1255,22 @@ function drawImage(
 
     if (entry.kind === "raster") {
       drawRaster(deps, entry.image, object, x, y, placed, alpha, rotation, clipGeometry);
-    } else {
+    } else if (entry.kind === "svg") {
       drawVectorSvg(deps, entry.scene, object, x, y, placed, alpha, rotation, clipGeometry);
+    } else {
+      drawVectorPdfPage(
+        deps,
+        pdfPageFor(entry, object),
+        object,
+        x,
+        y,
+        placed,
+        alpha,
+        rotation,
+        clipGeometry,
+      );
     }
+    if (hasAltText) deps.page.pushOperators(endMarkedContent());
   }
 
   const stroke =
@@ -1244,7 +1359,11 @@ function drawRaster(
   const centreX = x + object.width / 2;
   const centreY = toPdfY(deps.pageHeightPt, y + object.height / 2);
   const doClip = clipGeometry !== null;
-  const transformed = doClip || rotation !== 0;
+  // A flipped frame mirrors its own content about the frame centre, so the mirror is the innermost
+  // transform: mirror first, then rotate — the order `placeObjectPoint` bakes for point geometry.
+  const mirror = flipScale(object);
+  const mirrored = mirror.sx !== 1 || mirror.sy !== 1;
+  const transformed = doClip || rotation !== 0 || mirrored;
   // Inside the local frame the image is placed relative to the frame centre; with no transform
   // there is no CTM, so the same box is expressed in page space instead.
   const drawX = transformed ? placed.x - centreX : placed.x;
@@ -1257,6 +1376,7 @@ function drawRaster(
       pushGraphicsState(),
       translate(centreX, centreY),
       ...(rotation === 0 ? [] : [rotateRadians((-rotation * Math.PI) / 180)]),
+      ...(mirrored ? [scale(mirror.sx, mirror.sy)] : []),
     );
   }
   if (clipGeometry !== null) {
@@ -1264,6 +1384,91 @@ function drawRaster(
   }
 
   deps.page.drawImage(image, {
+    x: drawX,
+    y: drawY,
+    width: placed.width,
+    height: placed.height,
+    opacity: alpha,
+  });
+
+  if (transformed) deps.page.pushOperators(popGraphicsState());
+}
+
+/** The embedded page a frame shows, or a diagnostic naming the asset and the page. */
+function pdfPageFor(
+  entry: { readonly kind: "pdf"; readonly pages: ReadonlyMap<string, PDFEmbeddedPage> },
+  object: ImageFrameObject,
+): PDFEmbeddedPage {
+  const pageIndex = pdfPageIndexOf(object);
+  const page = entry.pages.get(embeddedPdfPageKey(object.assetId, pageIndex));
+  if (page === undefined) {
+    throw new Error(
+      `exportToPdf has no embedded page ${pageIndex} for PDF asset "${object.assetId}" (frame "${object.id}"): pass its bytes in options.images or options.loadImage`,
+    );
+  }
+  return page;
+}
+
+/**
+ * The intrinsic size of a placed PDF page, in points.
+ *
+ * Taken from the embedded page, which is the source PDF's own `/MediaBox` — the same number the
+ * importer records as the asset's `widthPx`/`heightPx` at 72 dpi (1 in = 72 pt). Reading it here
+ * rather than from the declared asset entry means the exporter's fit and the canvas's fit resolve
+ * to the same aspect even if a hand-written entry omits the pixel size.
+ */
+function pdfPageIntrinsic(
+  entry: { readonly kind: "pdf"; readonly pages: ReadonlyMap<string, PDFEmbeddedPage> },
+  object: ImageFrameObject,
+): { width: number; height: number } {
+  const page = pdfPageFor(entry, object);
+  return { width: page.width, height: page.height };
+}
+
+/**
+ * Paints one embedded PDF page as vector artwork — the twin of {@link drawRaster}.
+ *
+ * Same frame-centred local frame, same clip, same flip-then-rotate order, so a placed PDF composes
+ * with masks and rotation exactly like a raster does; only the primitive differs (`drawPage` emits
+ * a `Do` on a Form XObject instead of an `Do` on an Image XObject). The rect is converted through
+ * {@link toPdfY} — the one y-flip in this package — and never by subtracting from the page height
+ * here.
+ */
+function drawVectorPdfPage(
+  deps: ObjectPaintDeps,
+  imagePage: PDFEmbeddedPage,
+  object: ImageFrameObject,
+  x: number,
+  y: number,
+  placed: { x: number; y: number; width: number; height: number },
+  alpha: number,
+  rotation: number,
+  clipGeometry: ImageClipGeometry | null,
+): void {
+  const centreX = x + object.width / 2;
+  const centreY = toPdfY(deps.pageHeightPt, y + object.height / 2);
+  const doClip = clipGeometry !== null;
+  const mirror = flipScale(object);
+  const mirrored = mirror.sx !== 1 || mirror.sy !== 1;
+  const transformed = doClip || rotation !== 0 || mirrored;
+  const drawX = transformed ? placed.x - centreX : placed.x;
+  const drawY = transformed
+    ? y + object.height / 2 - (placed.y + placed.height)
+    : toPdfY(deps.pageHeightPt, placed.y + placed.height);
+
+  if (transformed) {
+    deps.page.pushOperators(
+      pushGraphicsState(),
+      translate(centreX, centreY),
+      ...(rotation === 0 ? [] : [rotateRadians((-rotation * Math.PI) / 180)]),
+      ...(mirrored ? [scale(mirror.sx, mirror.sy)] : []),
+    );
+  }
+  if (clipGeometry !== null) {
+    pushClipGeometry(deps.page, clipGeometry);
+  }
+
+  deps.page.drawPage(imagePage, {
     x: drawX,
     y: drawY,
     width: placed.width,
@@ -1296,11 +1501,15 @@ function drawVectorSvg(
   const centreY = toPdfY(deps.pageHeightPt, y + object.height / 2);
   const localX = placed.x - centreX;
   const localY = y + object.height / 2 - (placed.y + placed.height);
+  // Same innermost mirror as `drawRaster`: the SVG content flips with the frame (#483).
+  const mirror = flipScale(object);
+  const mirrored = mirror.sx !== 1 || mirror.sy !== 1;
 
   deps.page.pushOperators(
     pushGraphicsState(),
     translate(centreX, centreY),
     ...(rotation === 0 ? [] : [rotateRadians((-rotation * Math.PI) / 180)]),
+    ...(mirrored ? [scale(mirror.sx, mirror.sy)] : []),
   );
   if (clipGeometry !== null) {
     pushClipGeometry(deps.page, clipGeometry);
@@ -1342,23 +1551,6 @@ function placement(
     x: centreX - (halfWidth * cos - halfHeight * sin),
     y: centreY - (halfWidth * sin + halfHeight * cos),
   };
-}
-
-/** Rotates a point clockwise (page convention) about `centre` in top-left, +y-down space. */
-function rotatePoint(
-  centreX: number,
-  centreY: number,
-  pointX: number,
-  pointY: number,
-  rotationDeg: number,
-): { x: number; y: number } {
-  if (rotationDeg === 0) return { x: pointX, y: pointY };
-  const rad = (rotationDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const dx = pointX - centreX;
-  const dy = pointY - centreY;
-  return { x: centreX + dx * cos - dy * sin, y: centreY + dx * sin + dy * cos };
 }
 
 /**
@@ -1583,6 +1775,10 @@ function drawCellText(
         `exportToPdf needs the face "${run.resolvedFace.file}" for table cell text: it was not embedded`,
       );
     }
+    // Tracking is a text-state parameter, so it is set for this run and cleared right after it —
+    // the layout already reserved the tracked width, the exporter only paints what it reserved.
+    const tracking = runTracking(run.letterSpacingPt);
+    if (tracking !== undefined) deps.page.pushOperators(tracking);
     deps.page.drawText(run.text, {
       x: run.x,
       y: baselineY,
@@ -1591,6 +1787,7 @@ function drawCellText(
       color: parseColor(run.color).color,
       opacity: alpha,
     });
+    if (tracking !== undefined) deps.page.pushOperators(resetTracking());
   }
   deps.page.pushOperators(popGraphicsState());
 }
@@ -1717,15 +1914,64 @@ export async function embedImages(
   pageObjects: readonly (readonly PageObject[])[],
   options: PdfImageOptions,
 ): Promise<Map<string, EmbeddedImage>> {
-  const assetIds = new Set<string>();
-  for (const objects of pageObjects) collectImageAssets(objects, assetIds);
+  const requests = new Map<string, Set<number>>();
+  for (const objects of pageObjects) collectImageAssets(objects, requests);
+
+  // Optimisation is opt-in per export: `imageOptimization` alone does nothing without a raster
+  // backend, and silently embedding the originals would look like the option was honoured.
+  const optimization = options.imageOptimization;
+  if (optimization !== undefined && options.downsampleImage === undefined) {
+    throw new Error(
+      "exportToPdf needs options.downsampleImage when imageOptimization is set: pass " +
+        "createNodeImageDownsampler() or createBrowserImageDownsampler().",
+    );
+  }
+  if (optimization !== undefined) assertImageOptimization(optimization);
+  // Every placement of every image on the exported pages, so the dpi cap honours the largest use.
+  const frames =
+    optimization === undefined
+      ? null
+      : collectImageFrames(pageObjects.flatMap((objects) => [...objects]));
 
   const embedded = new Map<string, EmbeddedImage>();
-  for (const assetId of [...assetIds].sort()) {
-    const bytes = toUint8Array(await resolveImageBytes(assetId, options));
-    const mimeType = doc.assets[assetId]?.mimeType ?? sniffImageMime(bytes);
+  for (const assetId of [...requests.keys()].sort()) {
+    let bytes = toUint8Array(await resolveImageBytes(assetId, options));
+    let mimeType = doc.assets[assetId]?.mimeType ?? sniffImageMime(bytes);
+    // A placed PDF is vector artwork, not a raster: downsampling it would destroy the very page
+    // embedded just below, so the optimisation step applies to raster mimes only.
+    if (
+      optimization !== undefined &&
+      options.downsampleImage !== undefined &&
+      mimeType !== "application/pdf"
+    ) {
+      const optimized = await optimizeImageAsset({
+        bytes,
+        mimeType,
+        ...(frames === null ? {} : { frames: frames.get(assetId) ?? [] }),
+        optimization,
+        downsampler: options.downsampleImage,
+      });
+      if (optimized !== null) {
+        bytes = optimized.bytes;
+        mimeType = optimized.mimeType;
+      }
+    }
     if (mimeType === "image/svg+xml") {
       embedded.set(assetId, embedSvg(assetId, bytes, options.onWarning));
+      continue;
+    }
+    if (mimeType === "application/pdf") {
+      // One asset, one place per page: embed exactly the pages some visible frame names, once each.
+      // `embedPdf` takes the index list, so a document that places ten pages of one PDF parses that
+      // file once instead of ten times. The cache key is the (asset, page) pair, so two frames that
+      // show the same page share one embedded Form XObject.
+      const indices = [...requests.get(assetId)!].sort((a, b) => a - b);
+      const pages = await pdfDoc.embedPdf(bytes, indices);
+      const byPage = new Map<string, PDFEmbeddedPage>();
+      indices.forEach((index, position) => {
+        byPage.set(embeddedPdfPageKey(assetId, index), pages[position]!);
+      });
+      embedded.set(assetId, { kind: "pdf", pages: byPage });
       continue;
     }
     const image =
@@ -1736,7 +1982,7 @@ export async function embedImages(
           : undefined;
     if (image === undefined) {
       throw new Error(
-        `exportToPdf cannot embed asset "${assetId}" (${mimeType}): only PNG, JPEG and SVG images are supported`,
+        `exportToPdf cannot embed asset "${assetId}" (${mimeType}): only PNG, JPEG, SVG and PDF images are supported`,
       );
     }
     embedded.set(assetId, { kind: "raster", image });
@@ -1768,12 +2014,17 @@ function embedSvg(
   }
 }
 
-function collectImageAssets(objects: readonly PageObject[], out: Set<string>): void {
+function collectImageAssets(objects: readonly PageObject[], out: Map<string, Set<number>>): void {
   for (const object of objects) {
     // Hidden objects are never painted, so their bytes are never needed: embedding them would make
     // a hidden image demand bytes at export time for an edit the reader cannot see.
     if (!object.visible) continue;
-    if (object.type === "image") out.add(object.assetId);
+    if (object.type === "image") {
+      const pages = out.get(object.assetId) ?? new Set<number>();
+      // Only a placed PDF cares which page; recording it for every image keeps the walk one pass.
+      pages.add(pdfPageIndexOf(object));
+      out.set(object.assetId, pages);
+    }
     if (object.type === "group") collectImageAssets(object.children, out);
   }
 }

@@ -27,10 +27,48 @@ export interface OpubDesktopBridge {
   writeDocument: (path: string, bytes: Uint8Array) => Promise<void>;
   /** Native `.pdf` save dialog, for Export PDF. */
   savePdfAs?: (suggestedName?: string) => Promise<string | null>;
+  /**
+   * Native image save dialog, filtered to `format` (`"png"` or `"jpg"`/`"jpeg"`), for a raster
+   * export (#463). Resolves to the chosen path, or `null` when cancelled.
+   */
+  saveImageAs?: (suggestedName?: string, format?: string) => Promise<string | null>;
+  /**
+   * Native `.zip` save dialog, for a mail-merge or print-package bundle (#463). Resolves to the
+   * chosen path, or `null` when cancelled.
+   */
+  saveZipAs?: (suggestedName?: string) => Promise<string | null>;
   /** Native print trigger. */
   print?: () => Promise<void>;
   /** Registry for `opub://open-path` requests (file association, CLI argument). */
   onOpen?: (callback: (path: string) => void) => () => void;
+  /**
+   * Records whether the document has unsaved edits (issue #464). The shell keeps the flag so its
+   * synchronous `CloseRequested` callback can decide whether closing needs a prompt.
+   */
+  setDocumentDirty?: (dirty: boolean) => Promise<unknown> | unknown;
+  /**
+   * Answers a close request the shell refused in order to prompt (issue #464): `"close"` closes
+   * the window now (Save succeeded, or the user chose Discard), `"cancel"` keeps it open.
+   */
+  resolveClose?: (action: "close" | "cancel") => Promise<unknown> | unknown;
+  /** Registry for close requests the shell refused (`opub://close-requested`, issue #464). */
+  onCloseRequest?: (callback: () => void) => () => void;
+  /**
+   * Paths the *shell* remembers (issue #478): the bounded list it keeps on disk, already pruned of
+   * files that no longer exist. The web layer never builds this list — it can only be read — so a
+   * compromised page cannot put an arbitrary path into the recent menu, and anything it shows is
+   * still refused by `open_recent_document` unless the shell granted it.
+   */
+  listRecent?: () => Promise<string[] | null>;
+  /**
+   * Re-opens a path from the shell's recent list. Resolves to the canonical path when the shell
+   * re-authorized it as a regular `.opub` file, and rejects (or resolves `null`) when it did not.
+   */
+  openRecent?: (path: string) => Promise<string | null>;
+  /** Forgets one path in the shell's list (a file that no longer opens). */
+  forgetRecent?: (path: string) => Promise<unknown> | unknown;
+  /** Empties the shell's list, behind File → Open Recent → Clear. */
+  clearRecent?: () => Promise<unknown> | unknown;
 }
 
 /** The object under test: whatever the page put on `globalThis.opubDesktop`, unvalidated. */
@@ -60,6 +98,46 @@ export function desktopBridge(): OpubDesktopBridge | null {
     return null;
   }
   return bridge as OpubDesktopBridge;
+}
+
+/**
+ * The recent-documents half of the bridge (issue #478), normalized: a shell that predates the
+ * protocol yields `null`, and one that has the two read/write calls but not the two forget calls
+ * gets no-op wrappers rather than a second shape for callers to branch on.
+ *
+ * Reading and re-opening are the load-bearing pair; forgetting is bookkeeping, so a build that
+ * cannot forget is still a build that can show and open a recent document.
+ */
+export interface DesktopRecentBridge {
+  /** Paths the shell remembers, already pruned of files it could not stat. */
+  readonly listRecent: () => Promise<string[] | null>;
+  /** Re-authorizes one path; resolves to its canonical form, or `null` when refused. */
+  readonly openRecent: (path: string) => Promise<string | null>;
+  readonly forgetRecent: (path: string) => Promise<unknown>;
+  readonly clearRecent: () => Promise<unknown>;
+}
+
+/** `desktopRecentBridge()`, or `null` outside the shell or on a bridge without the protocol. */
+export function desktopRecentBridge(): DesktopRecentBridge | null {
+  const bridge = desktopBridge();
+  if (bridge === null) return null;
+  if (typeof bridge.listRecent !== "function" || typeof bridge.openRecent !== "function") {
+    return null;
+  }
+  const forgetRecent = bridge.forgetRecent;
+  const clearRecent = bridge.clearRecent;
+  return {
+    listRecent: bridge.listRecent.bind(bridge),
+    openRecent: bridge.openRecent.bind(bridge),
+    forgetRecent:
+      typeof forgetRecent === "function"
+        ? async (path: string) => Promise.resolve(forgetRecent.call(bridge, path))
+        : async () => undefined,
+    clearRecent:
+      typeof clearRecent === "function"
+        ? async () => Promise.resolve(clearRecent.call(bridge))
+        : async () => undefined,
+  };
 }
 
 /** Replaces the bridge (tests, or an explicit teardown). `null` restores the browser path. */
@@ -108,6 +186,22 @@ export function watchDesktopOpenRequests(
 /** The shell's payload is untrusted: only a non-blank string can name a file. */
 function isOpenablePath(path: unknown): path is string {
   return typeof path === "string" && path.trim().length > 0;
+}
+
+/**
+ * Subscribes to close requests the shell refused because the document has unsaved edits
+ * (issue #464). Returns the unsubscribe function.
+ *
+ * The shell cannot ask a question from inside the platform's `CloseRequested` callback, so it
+ * refuses the close and emits `opub://close-requested`; `bridge.js` forwards it to
+ * `onCloseRequest`, which is the only channel used here — no second, parallel subscription.
+ * Outside the shell, or with a bridge that predates #464, this is inert: a browser closes a tab
+ * through `beforeunload`, and a desktop build without the command simply keeps its old behaviour.
+ */
+export function watchDesktopCloseRequests(handler: () => void): () => void {
+  const bridge = desktopBridge();
+  if (bridge === null || typeof bridge.onCloseRequest !== "function") return () => {};
+  return bridge.onCloseRequest(handler);
 }
 
 /**

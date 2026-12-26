@@ -29,6 +29,7 @@ interface Harness {
       saveAs: (suggestedName?: string) => Promise<string | null>;
       savePdfAs: (suggestedName?: string) => Promise<string | null>;
       saveImageAs: (suggestedName?: string, format?: string) => Promise<string | null>;
+      saveZipAs: (suggestedName?: string) => Promise<string | null>;
       writeDocument: (path: string, bytes: Uint8Array) => Promise<unknown>;
       readDocument: (path: string) => Promise<Uint8Array>;
       onOpen: (callback: (path: string) => void) => () => void;
@@ -51,8 +52,10 @@ async function loadBridge(
   const invokes: Recorded[] = [];
   const dispatched: string[] = [];
   const titles: string[] = [];
-  let listener: ((event: { payload: unknown }) => void) | undefined;
-
+  // The bridge registers two listeners in boot() (open-path and close-requested). Keep them by
+  // name: a single `listener` slot let the second registration overwrite the first, so `deliver`
+  // stopped reaching the open-path handler.
+  const listeners = new Map<string, (event: { payload: unknown }) => void>();
   const documentStub = {
     createElement: () => ({ style: { cssText: "" }, textContent: "", remove: () => {} }),
     body: { appendChild: () => {} },
@@ -86,8 +89,8 @@ async function loadBridge(
         },
       },
       event: {
-        listen: async (_name: string, callback: (event: { payload: unknown }) => void) => {
-          listener = callback;
+        listen: async (name: string, callback: (event: { payload: unknown }) => void) => {
+          listeners.set(name, callback);
           return () => {};
         },
       },
@@ -120,7 +123,7 @@ async function loadBridge(
     invokes,
     dispatched,
     titles,
-    deliver: (payload) => listener?.({ payload }),
+    deliver: (payload) => listeners.get("opub://open-path")?.({ payload }),
   };
 }
 
@@ -206,6 +209,25 @@ describe("bridge.js asks the shell for the right save dialog (#215)", () => {
       suggestedName: "cover.jpeg",
       format: "jpeg",
     });
+  });
+
+  it("forwards saveZipAs to pick_zip_save_path (#463)", async () => {
+    const harness = await loadBridge({ pick_zip_save_path: "/docs/merge.zip" });
+
+    await expect(harness.window.opubDesktop.saveZipAs("merge.zip")).resolves.toBe(
+      "/docs/merge.zip",
+    );
+
+    // The archive is serialized in the web layer; only the destination crosses the boundary.
+    expect(callFor(harness, "pick_zip_save_path").args).toEqual({ suggestedName: "merge.zip" });
+  });
+
+  it("defaults to a ZIP name when the caller passes nothing", async () => {
+    const harness = await loadBridge({ pick_zip_save_path: null });
+
+    await expect(harness.window.opubDesktop.saveZipAs()).resolves.toBeNull();
+
+    expect(callFor(harness, "pick_zip_save_path").args).toEqual({ suggestedName: "export.zip" });
   });
 
   it("keeps the document, PDF and image dialogs on their own commands", async () => {

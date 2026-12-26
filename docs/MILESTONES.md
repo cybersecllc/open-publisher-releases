@@ -128,6 +128,8 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 
 **Goal:** Resolve every bug found in the live `v0.3.0` Windows desktop review and close the remaining v1.0/v1.1 `docs/SPEC.md` gaps. Gate issue: [#476](https://github.com/cybersecllc/open-publisher/issues/476).
 
+**Status (2026-12-26, later that day):** open on one deliverable — [#463](https://github.com/cybersecllc/open-publisher/issues/463), whose fix merged (PR #571) but which stays open until the desktop Save-dialog path is re-verified. [#460](https://github.com/cybersecllc/open-publisher/issues/460) closed with PR #570 (plus the 96 dpi docs note, PR #574) and [#466](https://github.com/cybersecllc/open-publisher/issues/466) with PR #569; every other item below is closed. The gate closes when #463 does. Read from `gh issue list -L 40` on this date.
+
 ### Deliverables
 - **Live `v0.3.0` desktop & UI fixes:**
   - Auto-updater endpoint (`cybersecllc/open-publisher-releases`), update notice UI, and user-confirmed install command ([#458](https://github.com/cybersecllc/open-publisher/issues/458)).
@@ -160,6 +162,8 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 
 **Goal:** Deliver high-impact authoring tools built directly on the existing single-layout-engine architecture, split into 1–2 deliverable factory slices with non-overlapping file ownership. Gate issue: [#485](https://github.com/cybersecllc/open-publisher/issues/485).
 
+**Status (2026-12-26):** every deliverable below ([#477](https://github.com/cybersecllc/open-publisher/issues/477)–[#484](https://github.com/cybersecllc/open-publisher/issues/484)) is closed on `main`; gate [#485](https://github.com/cybersecllc/open-publisher/issues/485) is open pending its closure review, not pending work. Read from `gh issue list -L 40` on this date.
+
 ### Deliverables
 - **M8.1** — Custom local font import UI (`.ttf`/`.otf` embedded in `.opub` and registered in `FontRegistry`) ([#477](https://github.com/cybersecllc/open-publisher/issues/477)).
 - **M8.2** — Recent Documents list in File menu and startup Template Picker ([#478](https://github.com/cybersecllc/open-publisher/issues/478)).
@@ -180,6 +184,8 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 
 **Goal:** Expand real-world newsletter, digital flyer, and print-prep workflows while keeping every parser offline, deterministic, and security-hardened. Gate issue: [#493](https://github.com/cybersecllc/open-publisher/issues/493).
 
+**Status (2026-12-26): closed — gate [#493](https://github.com/cybersecllc/open-publisher/issues/493) was closed by the operator on 2026-12-26.** Merged: M9.1a hyperlink core (PR #552) with its M9.1b Inspector/Character UI (PR #557), M9.3 article import core (PR #550), M9.5 spell-check engine (PR #551), M9.4 calendar date math (PR #554) and M9.6 external PDF page (PR #556); [#486](https://github.com/cybersecllc/open-publisher/issues/486), [#487](https://github.com/cybersecllc/open-publisher/issues/487), [#490](https://github.com/cybersecllc/open-publisher/issues/490) and [#492](https://github.com/cybersecllc/open-publisher/issues/492) are closed. Three children stay open with the remainder of each slice: [#488](https://github.com/cybersecllc/open-publisher/issues/488) (export-dialog quality selector), [#489](https://github.com/cybersecllc/open-publisher/issues/489) (import writer dialog) and [#491](https://github.com/cybersecllc/open-publisher/issues/491) (spell-check panel). Read from `gh issue list -L 40` and `gh pr list` on this date.
+
 ### Deliverables
 - **M9.1a / M9.1b** — Interactive PDF hyperlinks (`https:`/`http:`/`mailto:` and internal page links): Core/PDF slice ([#486](https://github.com/cybersecllc/open-publisher/issues/486)), then Inspector/Character UI slice ([#487](https://github.com/cybersecllc/open-publisher/issues/487)).
 - **M9.2** — Email-optimized PDF image compression and downsampling on export ([#488](https://github.com/cybersecllc/open-publisher/issues/488)).
@@ -198,6 +204,8 @@ Each milestone is a self-contained vertical slice with **hard verification gates
 ## M10 — v2.0 Accessibility, Migration & Print Packaging
 
 **Goal:** Deliver strategic v2.0 differentiators for schools, nonprofits, commercial print shops, and Microsoft Publisher migrations. Gate issue: [#498](https://github.com/cybersecllc/open-publisher/issues/498).
+
+**Status (2026-12-26, evening): substantially landed (PR #561, #563, #560, #565, #564, #566, #567, #569, #570, #571, #573); gate [#498](https://github.com/cybersecllc/open-publisher/issues/498) open on two operator items.** On `main` that day: M10.1 document metadata, image alt text and PDF structure tagging (#561, #563, #564); M10.2 `packPrintPackage` and the print-shop `.zip` export action (#560, #565); M10.3a `.pub` core conversion pipeline (#566) and M10.3b the File → Import Microsoft Publisher UI with its Import Report dialog (#573); the CycloneDX SBOM + `SHA256SUMS.txt` in the Windows release (#567). What keeps the gate open: [#496](https://github.com/cybersecllc/open-publisher/issues/496) still has no real-world `.pub` sample — everything is proven against the synthetic CFB fixture — and the SBOM workflow's `workflow_dispatch` dry-run rehearsal on the runner has not been run. Both need the operator, not code. Read from `gh issue list -L 40` and `gh pr list` on this date.
 
 ### Deliverables
 - **M10.1** — Accessible / Tagged PDF export, document metadata, and image alt text ([#494](https://github.com/cybersecllc/open-publisher/issues/494)).

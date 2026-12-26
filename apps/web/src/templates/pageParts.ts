@@ -21,6 +21,7 @@ import {
   pagePartCommand,
   pagePartSpec,
   type BuiltPagePart,
+  type CalendarMonth,
   type PagePartId,
   type PagePartSpec,
 } from "@opub/templates";
@@ -67,6 +68,8 @@ export interface PagePartInsertRequest {
   readonly idPrefix: string;
   /** Accent (`#RRGGBB`) driving `$accent`; defaults to the builder's accent. */
   readonly accentColor?: string;
+  /** The month the Monthly Calendar part draws (#490); ignored by every other part. */
+  readonly calendar?: CalendarMonth;
 }
 
 /** What the caller needs after building: the command to execute and the group to select. */
@@ -91,6 +94,7 @@ export function pagePartInsert(request: PagePartInsertRequest): PagePartInsert {
       pageSetup: request.pageSetup,
       ...(request.pageIndex === undefined ? {} : { pageIndex: request.pageIndex }),
       ...(request.accentColor === undefined ? {} : { accentColor: request.accentColor }),
+      ...(request.calendar === undefined ? {} : { calendar: request.calendar }),
     }),
     groupId: request.idPrefix,
   };
@@ -162,14 +166,16 @@ export interface PagePartPreview {
 export function pagePartPreview(
   partId: PagePartId,
   accentColor: string = DEFAULT_PART_ACCENT,
+  calendar?: CalendarMonth,
 ): PagePartPreview {
-  const spec = pagePartSpec(partId);
+  const spec = pagePartSpec(partId, calendar === undefined ? undefined : { calendar });
   if (spec === undefined) throw new Error(`Unknown page part id "${String(partId)}"`);
   const part = buildPagePart({
     partId,
     id: "preview",
     pageSetup: previewPageSetup(spec),
     accentColor,
+    ...(calendar === undefined ? {} : { calendar }),
   });
   return previewFrom(part, spec, accentColor);
 }

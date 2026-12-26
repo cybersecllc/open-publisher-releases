@@ -1,8 +1,8 @@
 /**
- * `imageOptions` — the export dialog's **PDF | PNG | JPEG** switch and the **72 / 150 / 300 dpi**
+ * `imageOptions` — the export dialog's **PDF | PNG | JPEG** switch and the **72 / 96 / 150 / 300 dpi**
  * choice behind it, with no canvas, no pdf.js, no React and no pdf-lib.
  *
- * `@opub/pdf` has rasterised pages at three resolutions since M6 (`rasterisePdf`, `RASTER_DPIS`,
+ * `@opub/pdf` has rasterised pages at four resolutions since M6 (`rasterisePdf`, `RASTER_DPIS`,
  * pinned by `packages/pdf/test/raster.test.ts`), but no user could reach it: `ExportDialog` offered
  * three *PDF* layouts and nothing else. The missing piece is not the renderer, it is the decision
  * that comes before it — what output the user asked for, and therefore which controls the dialog
@@ -58,6 +58,7 @@ export const EXPORT_OUTPUT_DESCRIPTIONS: Readonly<Record<ExportOutput, string>> 
 /** Human labels for the resolution select, in {@link IMAGE_DPIS} order. */
 export const IMAGE_DPI_LABELS: Readonly<Record<RasterDpi, string>> = {
   72: "72 dpi — screen proof",
+  96: "96 dpi — social / web pixels",
   150: "150 dpi — draft print",
   300: "300 dpi — press",
 };
@@ -80,7 +81,7 @@ export const IMAGE_OPTIONS_STORAGE_KEY = "opub.export.image-options";
 /**
  * The resolutions the dialog may offer — exactly the ones the rasteriser accepts.
  *
- * `RASTER_DPIS` is `[72, 150, 300]`; this alias exists so the dialog imports one name from the
+ * `RASTER_DPIS` is `[72, 96, 150, 300]`; this alias exists so the dialog imports one name from the
  * export feature, and so the pinning test has a single thing to compare against the package.
  */
 export const IMAGE_DPIS: readonly RasterDpi[] = RASTER_DPIS;
@@ -121,8 +122,9 @@ export function parseExportOutput(raw: string): ExportOutput {
  * Narrows a select value or a stored number to a {@link RasterDpi}.
  *
  * A `<select>` hands back `"150"`, so strings are parsed; `Number("")` is `0` and `Number("96dpi")`
- * is `NaN`, both of which fall through to the error. 96 dpi is the classic mistake (browser default
- * CSS resolution) and is rejected by name, matching `RasterOptionError` in `@opub/pdf`.
+ * is `NaN`, both of which fall through to the error. 96 dpi is offered because it is the CSS pixel
+ * canvas the social presets are authored against (1 px = 0.75 pt); anything else, 75 dpi included,
+ * is rejected by name, matching `RasterOptionError` in `@opub/pdf`.
  */
 export function parseImageDpi(raw: string | number): RasterDpi {
   const value = typeof raw === "number" ? raw : Number(raw.trim());
@@ -165,7 +167,7 @@ export interface ExportControlGroups {
   readonly pages: boolean;
   /** Layout mode, N-up grid and print marks. */
   readonly arrangement: boolean;
-  /** The 72/150/300 dpi select. */
+  /** The resolution select, one entry per {@link IMAGE_DPIS}. */
   readonly dpi: boolean;
   /** JPEG quality. */
   readonly quality: boolean;

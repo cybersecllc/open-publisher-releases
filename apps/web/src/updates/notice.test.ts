@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   availabilityMessage,
+  INSTALL_BLOCKED_DIRTY,
+  INSTALL_BLOCKED_INSTALLING,
+  INSTALL_BLOCKED_UNSUPPORTED,
+  installGuard,
   logUpdateErrorOnce,
   noticeFor,
   parseUpdate,
@@ -107,6 +111,51 @@ describe("logUpdateErrorOnce", () => {
     logUpdateErrorOnce(new Error("offline"), warn);
     logUpdateErrorOnce(new Error("offline"), warn);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("installGuard", () => {
+  const ALL_CLEAR = { dirty: false, installing: false, supported: true };
+
+  it("allows the install when the document is saved and the shell can install", () => {
+    expect(installGuard(ALL_CLEAR)).toEqual({ enabled: true, reason: null });
+  });
+
+  it("refuses while the document is unsaved, and says why", () => {
+    // Installing on Windows exits the process: an unsaved edit must never be spent on it.
+    expect(installGuard({ ...ALL_CLEAR, dirty: true })).toEqual({
+      enabled: false,
+      reason: INSTALL_BLOCKED_DIRTY,
+    });
+  });
+
+  it("refuses while an install is already running — the button becomes a progress label", () => {
+    expect(installGuard({ ...ALL_CLEAR, installing: true })).toEqual({
+      enabled: false,
+      reason: INSTALL_BLOCKED_INSTALLING,
+    });
+  });
+
+  it("refuses in a shell that has no install command", () => {
+    expect(installGuard({ ...ALL_CLEAR, supported: false })).toEqual({
+      enabled: false,
+      reason: INSTALL_BLOCKED_UNSUPPORTED,
+    });
+  });
+
+  it("prefers the running install over every other reason", () => {
+    expect(installGuard({ dirty: true, installing: true, supported: false })).toEqual({
+      enabled: false,
+      reason: INSTALL_BLOCKED_INSTALLING,
+    });
+  });
+
+  it("prefers an unsupported shell over an unsaved document", () => {
+    // A browser preview cannot install at all, so telling the user to save first would be a dead end.
+    expect(installGuard({ dirty: true, installing: false, supported: false })).toEqual({
+      enabled: false,
+      reason: INSTALL_BLOCKED_UNSUPPORTED,
+    });
   });
 });
 

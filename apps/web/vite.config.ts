@@ -33,6 +33,7 @@ export default defineConfig({
       // Subpaths first: "alias" is a prefix map, so "@opub/pdf/raster" must be listed before
       // "@opub/pdf", or the more general entry wins and rolldown resolves
       // `packages/pdf/src/index.ts/raster` (error 20, "Not a directory").
+      "@opub/pdf/image-optimize-browser": src("pdf", "imageOptimizeBrowser.ts"),
       "@opub/pdf/raster-browser": src("pdf", "rasterBrowser.ts"),
       "@opub/pdf/raster": src("pdf", "raster.ts"),
       "@opub/pdf": src("pdf"),

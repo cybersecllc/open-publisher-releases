@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   fromPt,
@@ -40,6 +40,7 @@ import { CharacterFormatSection } from "./CharacterFormatSection.js";
 import { GeometryInspector } from "./GeometryInspector.js";
 import { InspectorRow } from "./InspectorRow.js";
 import { InspectorSection } from "./InspectorSection.js";
+import { LinkInspector } from "./LinkInspector.js";
 import { MasterEditInspector } from "./MasterEditInspector.js";
 import { PageNumbersSection } from "./PageNumbersSection.js";
 import { PageSetupDialog } from "./PageSetupDialog.js";
@@ -47,6 +48,7 @@ import { ParagraphFormatSection } from "./ParagraphFormatSection.js";
 import { StarInspector } from "./StarInspector.js";
 import { StylesPanel } from "./StylesPanel.js";
 import { TextFrameLayoutInspector, supportsTextLayout } from "./TextFrameLayoutInspector.js";
+import { TextImportControl } from "./TextImportControl.js";
 import { TableInspector } from "./TableInspector.js";
 import { WrapSection } from "./WrapSection.js";
 
@@ -358,6 +360,15 @@ function ImageInspector({ object, pageId }: { object: ImageFrameObject; pageId: 
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [replaceError, setReplaceError] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(false);
+  /**
+   * Alt text is a draft until blur/Enter (#494). Committing per keystroke would fight the schema's
+   * trimming: "A " would come back as "A" and no word break could ever be typed.
+   */
+  const [altDraft, setAltDraft] = useState(object.altText ?? "");
+
+  useEffect(() => {
+    setAltDraft(object.altText ?? "");
+  }, [object.id, object.altText]);
 
   const cropping = cropObjectId === object.id;
 
@@ -392,6 +403,17 @@ function ImageInspector({ object, pageId }: { object: ImageFrameObject; pageId: 
       objectId: object.id,
       cropOffsetX: 0,
       cropOffsetY: 0,
+    });
+  };
+
+  /** Commits the draft as one `SetImageAltText`; blank clears the field instead of storing "". */
+  const commitAltText = () => {
+    if (altDraft.trim() === (object.altText ?? "")) return;
+    executeCommand({
+      type: "SetImageAltText",
+      pageId,
+      objectId: object.id,
+      altText: altDraft.trim().length === 0 ? null : altDraft.trim(),
     });
   };
 
@@ -541,6 +563,30 @@ function ImageInspector({ object, pageId }: { object: ImageFrameObject; pageId: 
           </p>
         )}
       </div>
+
+      <label className="flex flex-col gap-1">
+        <span className="text-neutral-400">Alt text</span>
+        <input
+          data-testid="image-alt-text"
+          aria-label="Image alt text"
+          type="text"
+          maxLength={2000}
+          value={altDraft}
+          placeholder="Describe the image for screen readers"
+          onChange={(event) => setAltDraft(event.target.value)}
+          onBlur={commitAltText}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              commitAltText();
+              event.currentTarget.blur();
+            }
+          }}
+          className="rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-neutral-200"
+        />
+      </label>
+      <p className="text-[10px] text-neutral-400">
+        Written as the figure&apos;s description in the exported PDF; leave empty to omit it.
+      </p>
     </div>
   );
 }
@@ -630,6 +676,8 @@ function TextFrameInspector({ frame, pageId }: { frame: TextFrameObject; pageId:
       </dl>
 
       <AutoFitControl frame={frame} pageId={pageId} />
+
+      <TextImportControl frame={frame} />
 
       <label className="flex items-center justify-between gap-2">
         <span className="text-neutral-400">Link to</span>
@@ -890,6 +938,16 @@ export function Inspector() {
                       pageId={activePageId}
                     />
                   )}
+                {/* #487: object-level link (URL or internal page) for the selected object. */}
+                {activePageId !== undefined && (
+                  <LinkInspector
+                    key={primary.id}
+                    document={doc}
+                    object={primary}
+                    pageId={activePageId}
+                    locked={locked || primary.locked}
+                  />
+                )}
                 {primary.type === "text" && activePageId !== undefined && (
                   <ParagraphFormatSection
                     frame={primary}

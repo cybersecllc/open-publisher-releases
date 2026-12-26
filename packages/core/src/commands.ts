@@ -20,10 +20,12 @@ import {
   type AssetEntry,
   type CharacterStyle,
   type Document,
+  type DocumentMetadata,
   type DropCapLines,
   type GroupObject,
   type Guide,
   type ImageFrameObject,
+  type Link,
   type MasterPage,
   type Page,
   type PageObject,
@@ -34,12 +36,14 @@ import {
   type TableCell,
   type TableObject,
   type TextFrameObject,
+  type TextRun,
   AssetEntrySchema,
   GuideSchema,
   MAX_TABLE_DIMENSION,
   type ParagraphStyle,
   CharacterStyleSchema,
   ImageFrameObjectSchema,
+  LinkSchema,
   MasterPageSchema,
   PageObjectSchema,
   PageSchema,
@@ -49,6 +53,7 @@ import {
   StorySchema,
   ParagraphStyleSchema,
   DropCapLinesSchema,
+  DocumentMetadataSchema,
   TableObjectSchema,
   TextFrameObjectSchema,
 } from "./schema.js";
@@ -83,6 +88,7 @@ export type CommandKind =
   | "ReorderPage"
   | "SetPageSetup"
   | "SetDocumentTitle"
+  | "SetDocumentMetadata"
   | "AddGuide"
   | "MoveGuide"
   | "RemoveGuide"
@@ -97,6 +103,8 @@ export type CommandKind =
   | "GroupObjects"
   | "UngroupObjects"
   | "SetObjectStyle"
+  | "SetObjectLink"
+  | "SetRunLink"
   | "UpdateText"
   | "SetTableCellText"
   | "AddTableRow"
@@ -108,9 +116,13 @@ export type CommandKind =
   | "MoveTableColumn"
   | "MergeTableCells"
   | "SplitTableCell"
+  | "SetTableAppearance"
   | "SetImageFit"
   | "SetImageCrop"
+  | "SetImageAltText"
   | "ReplaceImageAsset"
+  | "AddFontAsset"
+  | "RemoveFontAsset"
   | "SetParagraphStyleCharacterStyle"
   | "SetParagraphDropCapLines"
   | "UpdateNamedStyle"
@@ -133,6 +145,7 @@ const COMMAND_KINDS: readonly string[] = [
   "ReorderPage",
   "SetPageSetup",
   "SetDocumentTitle",
+  "SetDocumentMetadata",
   "AddGuide",
   "MoveGuide",
   "RemoveGuide",
@@ -147,6 +160,8 @@ const COMMAND_KINDS: readonly string[] = [
   "GroupObjects",
   "UngroupObjects",
   "SetObjectStyle",
+  "SetObjectLink",
+  "SetRunLink",
   "UpdateText",
   "SetTableCellText",
   "AddTableRow",
@@ -158,9 +173,13 @@ const COMMAND_KINDS: readonly string[] = [
   "MoveTableColumn",
   "MergeTableCells",
   "SplitTableCell",
+  "SetTableAppearance",
   "SetImageFit",
   "SetImageCrop",
+  "SetImageAltText",
   "ReplaceImageAsset",
+  "AddFontAsset",
+  "RemoveFontAsset",
   "SetParagraphStyleCharacterStyle",
   "SetParagraphDropCapLines",
   "UpdateNamedStyle",
@@ -246,6 +265,23 @@ export interface SetDocumentTitle {
   type: "SetDocumentTitle";
   /** The new title. The schema stores a plain string; an empty title is the UI's fallback case. */
   title: string;
+}
+
+/**
+ * Merges authored document metadata (issue #494): the block the PDF Info dictionary and the
+ * catalog's `/Lang` are written from.
+ *
+ * Only the fields present in `metadata` are written, so a panel that edits one field cannot clobber
+ * another. The merged block — or the schema defaults, when the document carries no block yet — is
+ * validated through `DocumentMetadataSchema`, which trims every string; an invalid value (a language
+ * tag that is not BCP-47-ish, alt text over the cap) is refused with `invalid-command` and leaves
+ * the document untouched. The whole block is written as one Immer patch set, so execute-then-undo is
+ * the identity even when the block did not exist before.
+ */
+export interface SetDocumentMetadata {
+  type: "SetDocumentMetadata";
+  /** The fields to write; omitted fields keep their current (or default) value. */
+  metadata: Partial<DocumentMetadata>;
 }
 
 /** Adds a ruler guide to a page. Guide ids must be non-empty and unique on that page. */
@@ -462,9 +498,12 @@ export interface UngroupObjects {
 
 /**
  * Shallow-merges a partial style (`opacity`, `visible`, `locked`, `rotationDeg`, fills, strokes,
- * `wrap`, `maskShape`, …) onto one object. The merged object must still satisfy the object schema;
- * `id` and `type` may not be set. `maskShape` needs no extra whitelist entry: the styleable set is
- * derived from the Zod schema, so an image frame accepts it the day the schema field exists.
+ * `wrap`, `maskShape`, `flipX`/`flipY`, …) onto one object. The merged object must still satisfy
+ * the object schema; `id` and `type` may not be set. `maskShape` and the flip flags need no extra
+ * whitelist entry: the styleable set is derived from the Zod schema, so an image frame or a shape
+ * accepts them the day the schema field exists. Flipping is therefore one undoable command per
+ * axis, and the flip is a *style* field, not geometry: it never changes `x`/`y`/`width`/`height`
+ * (see `placeObjectPoint` in `flip.ts`).
  */
 export interface SetObjectStyle {
   type: "SetObjectStyle";
@@ -481,6 +520,47 @@ export interface UpdateText {
   type: "UpdateText";
   storyId: string;
   paragraphs: Paragraph[];
+}
+
+/**
+ * Sets or clears the hyperlink on one object's frame (#487).
+ *
+ * A `{ kind: "page", pageId }` link is *not* checked against the page list here: whether that page
+ * exists is a cross-object rule, so `validateDocument` reports a dangling target
+ * (`dangling-link-target`) rather than the command refusing the write. `link: null` deletes the key
+ * instead of writing `undefined`, so a cleared object serialises exactly like one that never had a
+ * link and undo restores the previous link byte-for-byte.
+ *
+ * Like every appearance change, a locked object (or one inside a locked group) refuses the link.
+ */
+export interface SetObjectLink {
+  type: "SetObjectLink";
+  pageId: string;
+  objectId: string;
+  /** The new link, or `null` to clear it. */
+  link: Link | null;
+}
+
+/**
+ * Sets or clears the hyperlink over a character range of one story (#487).
+ *
+ * `start16`/`end16` are UTF-16 offsets into the story text (paragraphs joined by newlines) — the
+ * same units a textarea selection and the inline editor report. Runs are split at the range's
+ * boundaries, so a link over half a word leaves the characters before and after untouched; the
+ * split is `applyRunLink`'s job, and it is the pure helper the UI's read-only display also uses.
+ *
+ * A collapsed range links nothing and is refused (`invalid-command`) rather than silently
+ * widening: a caret has no characters to make clickable.
+ */
+export interface SetRunLink {
+  type: "SetRunLink";
+  storyId: string;
+  /** Inclusive UTF-16 offset of the first linked character. */
+  start16: number;
+  /** Exclusive UTF-16 offset just past the last linked character; must be `> start16`. */
+  end16: number;
+  /** The new link, or `null` to clear it from every run the range covers. */
+  link: Link | null;
 }
 
 /**
@@ -642,6 +722,37 @@ export interface SplitTableCell {
 }
 
 /**
+ * Sets a table's appearance (issue #469): cell padding, border colour/width and the header /
+ * alternating-row fills.
+ *
+ * Every field is optional and only the fields present are written, so a panel can send one control
+ * at a time. The merged object is validated against `TableObjectSchema` and the *parsed* values are
+ * what land in the document — the same discipline as `SetObjectStyle`, whose table whitelist would
+ * accept these fields too; this command exists so the appearance edit is one intent-named, typed
+ * step with its own doc comment rather than a bag of raw strings.
+ *
+ * `cellPaddingPt` defaults to `DEFAULT_TABLE_CELL_PADDING_PT` in the schema and is clamped by
+ * `@opub/layout` to half a cell, so an inset can never push a cell's text outside its box. A value
+ * that matches the current one yields no patches (apply-then-undo stays the identity). `borderColor`
+ * is never `null`: turn the grid rules off with `borderWidthPt: 0`.
+ */
+export interface SetTableAppearance {
+  type: "SetTableAppearance";
+  pageId: string;
+  objectId: string;
+  /** Cell inset on all four sides, in points; `>= 0`. */
+  cellPaddingPt?: number;
+  /** Grid rule colour, `#RRGGBB` or `#RRGGBBAA`. */
+  borderColor?: string;
+  /** Grid rule width in points; `0` paints no rules. */
+  borderWidthPt?: number;
+  /** Fill for row 0; `null` clears it. */
+  headerRowFill?: string | null;
+  /** Fill for odd rows (`1`, `3`, …); `null` clears it. */
+  alternatingRowFill?: string | null;
+}
+
+/**
  * Sets an image frame's fit mode and, optionally, its zoom. `scale` must be `>= 1` and only affects
  * a `cover` fit; `contain` and `stretch` render exactly as if it were `1`. The target object must
  * be an image frame.
@@ -665,6 +776,21 @@ export interface SetImageCrop {
 }
 
 /**
+ * Sets the alternative text of an image frame (issue #494) — what a screen reader announces and
+ * what the exporter writes as the figure's `/Alt`.
+ *
+ * `null` (or a string that is empty after trimming) removes the field entirely, which is the same
+ * absence every pre-#494 frame has; a document is never left with `altText: ""`. Text over the
+ * schema's 2000-character cap is refused with `invalid-image` rather than silently truncated.
+ */
+export interface SetImageAltText {
+  type: "SetImageAltText";
+  pageId: string;
+  objectId: string;
+  altText: string | null;
+}
+
+/**
  * Swaps an image frame onto a new asset without touching its geometry, fit or crop, and registers
  * the asset's metadata in `document.assets`. Asset bytes live outside the document (the asset
  * side-car, `.opub` `assets/` entry); this command only records the metadata and points the frame
@@ -685,6 +811,39 @@ export interface ReplaceImageAsset {
    * patch set, so one undo restores the previous asset *and* the crop it was framed with.
    */
   refit?: boolean;
+}
+
+/**
+ * Declares an embedded font in `document.assets` (issue #477, M8.1 custom local font import).
+ *
+ * The document only ever carries the *metadata* — file name, mime type and the sha256 of the
+ * binary — exactly like an image asset; the bytes live in the asset side-car and travel inside the
+ * `.opub` under `assets/<id>.<ttf|otf>`. Nothing here measures or parses a font: the caller
+ * (`apps/web/src/io/fontAsset.ts`) validated the bytes and registered the face in the
+ * `FontRegistry` the layout engine measures with, so the canvas and the PDF exporter read the same
+ * bytes this entry names.
+ *
+ * Only `font/ttf` and `font/otf` are accepted, so this path can never smuggle an image (or an
+ * arbitrary file) into the document's font list. An id that is already declared is refused instead
+ * of silently overwriting the existing entry's digest.
+ */
+export interface AddFontAsset {
+  type: "AddFontAsset";
+  asset: AssetEntry;
+}
+
+/**
+ * Removes an embedded font's declaration from `document.assets` (issue #477).
+ *
+ * Only font assets can be removed here — an image asset referenced by a frame is `DeleteObjects`'
+ * business — and a font that text still names must be un-assigned first: `applyCommand` cannot see
+ * the bytes, so the *family* check lives with the caller that parsed them
+ * (`fontFamilyInUse` in `apps/web/src/io/fontAsset.ts`). Undo restores the declaration, which is
+ * enough for the bytes: the side-car keeps them and the next save writes them again.
+ */
+export interface RemoveFontAsset {
+  type: "RemoveFontAsset";
+  assetId: string;
 }
 
 /**
@@ -920,6 +1079,7 @@ export type Command =
   | ReorderPage
   | SetPageSetup
   | SetDocumentTitle
+  | SetDocumentMetadata
   | AddGuide
   | MoveGuide
   | RemoveGuide
@@ -934,10 +1094,15 @@ export type Command =
   | GroupObjects
   | UngroupObjects
   | SetObjectStyle
+  | SetObjectLink
+  | SetRunLink
   | UpdateText
   | SetImageFit
   | SetImageCrop
+  | SetImageAltText
   | ReplaceImageAsset
+  | AddFontAsset
+  | RemoveFontAsset
   | SetParagraphStyleCharacterStyle
   | SetParagraphDropCapLines
   | UpdateNamedStyle
@@ -961,7 +1126,8 @@ export type Command =
   | MoveTableRow
   | MoveTableColumn
   | MergeTableCells
-  | SplitTableCell;
+  | SplitTableCell
+  | SetTableAppearance;
 
 // ---------------------------------------------------------------------------------------------
 // Errors
@@ -985,6 +1151,7 @@ export type CommandErrorCode =
   | "missing-story"
   | "missing-paragraph"
   | "missing-asset"
+  | "asset-exists"
   | "not-image-frame"
   | "invalid-image"
   | "invalid-table"
@@ -1477,6 +1644,8 @@ export function applyCommand(doc: Document, command: Command): ApplyResult {
       return applySetPageSetup(doc, command);
     case "SetDocumentTitle":
       return applySetDocumentTitle(doc, command);
+    case "SetDocumentMetadata":
+      return applySetDocumentMetadata(doc, command);
     case "AddGuide":
       return applyAddGuide(doc, command);
     case "MoveGuide":
@@ -1505,6 +1674,10 @@ export function applyCommand(doc: Document, command: Command): ApplyResult {
       return applyUngroupObjects(doc, command);
     case "SetObjectStyle":
       return applySetObjectStyle(doc, command);
+    case "SetObjectLink":
+      return applySetObjectLink(doc, command);
+    case "SetRunLink":
+      return applySetRunLink(doc, command);
     case "UpdateText":
       return applyUpdateText(doc, command);
     case "ApplyBusinessInfo":
@@ -1531,12 +1704,20 @@ export function applyCommand(doc: Document, command: Command): ApplyResult {
       return applyMergeTableCells(doc, command);
     case "SplitTableCell":
       return applySplitTableCell(doc, command);
+    case "SetTableAppearance":
+      return applySetTableAppearance(doc, command);
     case "SetImageFit":
       return applySetImageFit(doc, command);
     case "SetImageCrop":
       return applySetImageCrop(doc, command);
+    case "SetImageAltText":
+      return applySetImageAltText(doc, command);
     case "ReplaceImageAsset":
       return applyReplaceImageAsset(doc, command);
+    case "AddFontAsset":
+      return applyAddFontAsset(doc, command);
+    case "RemoveFontAsset":
+      return applyRemoveFontAsset(doc, command);
     case "SetParagraphStyleCharacterStyle":
       return applySetParagraphStyleCharacterStyle(doc, command);
     case "SetParagraphDropCapLines":
@@ -1602,6 +1783,36 @@ function applySetDocumentTitle(doc: Document, command: SetDocumentTitle): ApplyR
   }
   return run(doc, (draft) => {
     draft.title = command.title;
+  });
+}
+
+/**
+ * Merges a partial metadata block and writes the validated result as one patch (#494).
+ *
+ * The merge starts from the document's block, or from the schema defaults when it carries none, so
+ * a first edit produces a complete block rather than a half-populated one. Every string (and every
+ * keyword) is trimmed by the schema, which is why the command writes `parsed.data` rather than the
+ * raw merge.
+ */
+function applySetDocumentMetadata(doc: Document, command: SetDocumentMetadata): ApplyResult {
+  if (!isPlainObject(command.metadata)) {
+    fail("invalid-command", "SetDocumentMetadata: metadata must be an object");
+  }
+  const base: Record<string, unknown> = { ...(doc.metadata ?? DocumentMetadataSchema.parse({})) };
+  for (const [field, value] of Object.entries(command.metadata)) {
+    if (value !== undefined) base[field] = value;
+  }
+  const parsed = DocumentMetadataSchema.safeParse(base);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-command",
+      `SetDocumentMetadata: metadata is invalid — ${first ? first.message : "unknown issue"}`,
+    );
+  }
+  const metadata = parsed.data;
+  return run(doc, (draft) => {
+    draft.metadata = metadata;
   });
 }
 
@@ -2227,6 +2438,224 @@ function applyUpdateText(doc: Document, command: UpdateText): ApplyResult {
   const paragraphs = parsed.data;
   return run(doc, (draft) => {
     draft.stories[storyId] = { id: storyId, paragraphs };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Links (#487) — the pure character-range helpers and the two typed commands
+// ---------------------------------------------------------------------------------------------
+
+/** True when `link` is what both `a` and `b` hold; `undefined` on both counts as equal. */
+function sameLink(a: Link | undefined, b: Link | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** `run` with `link` written onto it, or with the key deleted when clearing. */
+function withRunLink(run: TextRun, link: Link | null): TextRun {
+  const next: TextRun = { ...run };
+  if (link === null) delete next.link;
+  else next.link = link;
+  return next;
+}
+
+/** The text a story's paragraphs hold, newlines between them — the space `start16`/`end16` address. */
+export function paragraphsText(paragraphs: readonly Paragraph[]): string {
+  return paragraphs.map((paragraph) => paragraph.runs.map((run) => run.text).join("")).join("\n");
+}
+
+/**
+ * Copies `paragraphs` with `link` written over the characters `[start16, end16)`, splitting the
+ * runs the range cuts through. `link === null` clears the link from those runs by deleting the key.
+ *
+ * Pure and lossless: text, paragraph ids, styles and every other run field are preserved, so the
+ * only change is the `link` field — which is exactly what makes the command's patches a one-field
+ * undo step. An empty or out-of-story range changes nothing and returns an identical copy.
+ */
+export function applyRunLink(
+  paragraphs: readonly Paragraph[],
+  start16: number,
+  end16: number,
+  link: Link | null,
+): Paragraph[] {
+  const text = paragraphsText(paragraphs);
+  const start = Math.max(0, Math.min(start16, end16));
+  const end = Math.min(text.length, Math.max(start16, end16));
+
+  let cursor = 0;
+  return paragraphs.map((paragraph) => {
+    const paragraphText = paragraph.runs.map((run) => run.text).join("");
+    const paragraphStart = cursor;
+    cursor += paragraphText.length + 1; // the joining newline
+
+    const from = Math.max(0, start - paragraphStart);
+    const to = Math.min(paragraphText.length, end - paragraphStart);
+    if (from >= to) return structuredClone(paragraph);
+
+    const pieces: TextRun[] = [];
+    let runCursor = 0;
+    for (const run of paragraph.runs) {
+      const runEnd = runCursor + run.text.length;
+      const pieceFrom = Math.max(from, runCursor);
+      const pieceTo = Math.min(to, runEnd);
+      if (pieceFrom >= pieceTo) {
+        pieces.push({ ...run });
+        runCursor = runEnd;
+        continue;
+      }
+      const localFrom = pieceFrom - runCursor;
+      const localTo = pieceTo - runCursor;
+      if (localFrom > 0) pieces.push({ ...run, text: run.text.slice(0, localFrom) });
+      pieces.push(withRunLink({ ...run, text: run.text.slice(localFrom, localTo) }, link));
+      if (localTo < run.text.length) pieces.push({ ...run, text: run.text.slice(localTo) });
+      runCursor = runEnd;
+    }
+    return { ...structuredClone(paragraph), runs: mergeRunPieces(pieces) };
+  });
+}
+
+/**
+ * Re-joins adjacent runs that ended up with identical formatting.
+ *
+ * Splitting is how a range gets its link, but a split must not outlive the difference that caused
+ * it: setting then clearing a link over "world" has to leave ONE run behind, not two, or a cleared
+ * story would serialise differently from one that never had a link. Neighbours whose formatting
+ * still differs — the linked piece next to an unlinked one — are never merged.
+ */
+function mergeRunPieces(pieces: readonly TextRun[]): TextRun[] {
+  const merged: TextRun[] = [];
+  for (const piece of pieces) {
+    const previous = merged[merged.length - 1];
+    if (previous !== undefined && sameRunFormatting(previous, piece)) {
+      merged[merged.length - 1] = { ...previous, text: previous.text + piece.text };
+    } else {
+      merged.push(piece);
+    }
+  }
+  return merged;
+}
+
+/** True when two runs differ only in their text. */
+function sameRunFormatting(a: TextRun, b: TextRun): boolean {
+  const { text: _aText, ...aFormatting } = a;
+  const { text: _bText, ...bFormatting } = b;
+  return JSON.stringify(aFormatting) === JSON.stringify(bFormatting);
+}
+
+/** What the runs a range covers currently link to, as the read-only display reports it. */
+export type RunLinkState =
+  | { readonly kind: "none" }
+  | { readonly kind: "link"; readonly link: Link }
+  | { readonly kind: "mixed" };
+
+/**
+ * Reads the link over `[start16, end16)`: `none` when no covered run has one, `mixed` when the
+ * covered runs disagree (or some carry one and some do not), and `link` when they all agree.
+ */
+export function runLinkAt(
+  paragraphs: readonly Paragraph[],
+  start16: number,
+  end16: number,
+): RunLinkState {
+  const text = paragraphsText(paragraphs);
+  const start = Math.max(0, Math.min(start16, end16));
+  const end = Math.min(text.length, Math.max(start16, end16));
+
+  let first: Link | undefined;
+  let covered = 0;
+  let mixed = false;
+  let cursor = 0;
+  for (const paragraph of paragraphs) {
+    const paragraphText = paragraph.runs.map((run) => run.text).join("");
+    const paragraphStart = cursor;
+    cursor += paragraphText.length + 1;
+    const from = Math.max(0, start - paragraphStart);
+    const to = Math.min(paragraphText.length, end - paragraphStart);
+    if (from >= to) continue;
+
+    let runCursor = 0;
+    for (const run of paragraph.runs) {
+      const runEnd = runCursor + run.text.length;
+      if (Math.max(from, runCursor) < Math.min(to, runEnd)) {
+        if (covered === 0) first = run.link;
+        else if (!sameLink(first, run.link)) mixed = true;
+        covered += 1;
+      }
+      runCursor = runEnd;
+    }
+  }
+  if (covered === 0) return { kind: "none" };
+  if (mixed) return { kind: "mixed" };
+  return first === undefined ? { kind: "none" } : { kind: "link", link: first };
+}
+
+/** Validates a link payload against the schema, failing the command when it is not a `Link`. */
+function validatedLink(link: Link): Link {
+  const parsed = LinkSchema.safeParse(link);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-command",
+      `link is invalid — ${first ? `${first.path.join(".") || "<root>"}: ${first.message}` : "unknown issue"}`,
+    );
+  }
+  return parsed.data;
+}
+
+function applySetObjectLink(doc: Document, command: SetObjectLink): ApplyResult {
+  if (!isNonEmptyString(command.pageId)) fail("missing-page", "SetObjectLink: pageId is missing");
+  if (!isNonEmptyString(command.objectId))
+    fail("missing-object", "SetObjectLink: objectId is missing");
+  const page = doc.pages.find((candidate) => candidate.id === command.pageId);
+  if (page === undefined) {
+    fail("missing-page", `SetObjectLink: no page with id "${command.pageId}"`);
+  }
+  const object = findObject(page.objects, command.objectId);
+  if (object === undefined) {
+    fail(
+      "missing-object",
+      `SetObjectLink: page "${command.pageId}" has no object with id "${command.objectId}"`,
+    );
+  }
+  const link = command.link === null ? null : validatedLink(command.link);
+  assertUnlocked(page.objects, object, "SetObjectLink", "be linked");
+  if (sameLink(object.link, link ?? undefined)) {
+    return { document: doc, patches: [], inversePatches: [] };
+  }
+  return run(doc, (draft) => {
+    const draftPage = draft.pages.find((candidate) => candidate.id === command.pageId);
+    if (draftPage === undefined) return;
+    const draftObject = findObject(draftPage.objects, command.objectId);
+    if (draftObject === undefined) return;
+    if (link === null) delete draftObject.link;
+    else draftObject.link = link;
+  });
+}
+
+function applySetRunLink(doc: Document, command: SetRunLink): ApplyResult {
+  if (!isNonEmptyString(command.storyId)) fail("missing-story", "SetRunLink: storyId is missing");
+  const story = doc.stories[command.storyId];
+  if (story === undefined) {
+    fail("missing-story", `SetRunLink: no story with id "${command.storyId}"`);
+  }
+  if (!Number.isInteger(command.start16) || !Number.isInteger(command.end16)) {
+    fail("invalid-command", "SetRunLink: start16 and end16 must be integers");
+  }
+  if (command.start16 < 0 || command.end16 <= command.start16) {
+    fail(
+      "invalid-command",
+      `SetRunLink: needs a non-empty character range (got ${command.start16}..${command.end16})`,
+    );
+  }
+  const link = command.link === null ? null : validatedLink(command.link);
+  const paragraphs = applyRunLink(story.paragraphs, command.start16, command.end16, link);
+  if (JSON.stringify(paragraphs) === JSON.stringify(story.paragraphs)) {
+    return { document: doc, patches: [], inversePatches: [] };
+  }
+  const storyId = command.storyId;
+  return run(doc, (draft) => {
+    const target = draft.stories[storyId];
+    if (target === undefined) return;
+    target.paragraphs = paragraphs;
   });
 }
 
@@ -2865,6 +3294,57 @@ function applySplitTableCell(doc: Document, command: SplitTableCell): ApplyResul
   });
 }
 
+/**
+ * Applies {@link SetTableAppearance} (#469).
+ *
+ * Only the fields the command sets are read; the merged table is validated through
+ * `TableObjectSchema` and the parsed values are assigned, so a hostile/typo'd colour or a negative
+ * width is refused by the same schema that describes the format instead of being painted. Assigning
+ * a value the table already holds produces no patch, which keeps apply-then-undo the identity.
+ */
+function applySetTableAppearance(doc: Document, command: SetTableAppearance): ApplyResult {
+  const { page, object } = requireTableObject(
+    doc,
+    command.pageId,
+    command.objectId,
+    "SetTableAppearance",
+  );
+  const style: Record<string, unknown> = {};
+  if (command.cellPaddingPt !== undefined) style.cellPaddingPt = command.cellPaddingPt;
+  if (command.borderColor !== undefined) style.borderColor = command.borderColor;
+  if (command.borderWidthPt !== undefined) style.borderWidthPt = command.borderWidthPt;
+  if (command.headerRowFill !== undefined) style.headerRowFill = command.headerRowFill;
+  if (command.alternatingRowFill !== undefined) {
+    style.alternatingRowFill = command.alternatingRowFill;
+  }
+  const fields = Object.keys(style);
+  if (fields.length === 0) {
+    fail("invalid-style", "SetTableAppearance: no appearance field was given");
+  }
+  const merged = { ...object, ...style };
+  const parsed = TableObjectSchema.safeParse(merged);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-style",
+      `SetTableAppearance: merged table is invalid — ${first ? `${first.path.join(".") || "<root>"}: ${first.message}` : "unknown issue"}`,
+    );
+  }
+  const validated = parsed.data as unknown as Record<string, unknown>;
+  const appearance: Record<string, unknown> = {};
+  for (const field of fields) appearance[field] = validated[field];
+  // Appearance is style, so a locked table (or a child of a locked group) refuses it, exactly like
+  // `SetObjectStyle`.
+  assertUnlocked(page.objects, object, "SetTableAppearance", "be restyled");
+  return run(doc, (draft) => {
+    const draftPage = draft.pages.find((candidate) => candidate.id === command.pageId);
+    if (draftPage === undefined) return;
+    const draftObject = findObject(draftPage.objects, command.objectId);
+    if (draftObject === undefined || draftObject.type !== "table") return;
+    Object.assign(draftObject, appearance);
+  });
+}
+
 /** Finds an image frame by id on `pageId`, failing with a typed error when it is missing or not an image. */
 function requireImageObject(doc: Document, pageId: string, objectId: string): ImageFrameObject {
   if (!isNonEmptyString(pageId)) fail("missing-page", "image command: pageId is missing");
@@ -2928,6 +3408,41 @@ function applySetImageCrop(doc: Document, command: SetImageCrop): ApplyResult {
   });
 }
 
+/**
+ * The schema's own alt-text rule — trimmed, capped at 2000 — so the cap lives in exactly one place
+ * and the command cannot accept text the document would then fail to parse.
+ */
+const ALT_TEXT_FIELD_SCHEMA = ImageFrameObjectSchema.shape.altText;
+
+/**
+ * Writes (or clears) one image frame's alt text (#494). Clearing is a `delete` of an optional field,
+ * so undo restores the frame exactly — including the pre-#494 state where the field never existed.
+ */
+function applySetImageAltText(doc: Document, command: SetImageAltText): ApplyResult {
+  requireImageObject(doc, command.pageId, command.objectId);
+  if (command.altText !== null && typeof command.altText !== "string") {
+    fail("invalid-image", "SetImageAltText: altText must be a string or null");
+  }
+  const parsed = ALT_TEXT_FIELD_SCHEMA.safeParse(command.altText ?? "");
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-image",
+      `SetImageAltText: altText is invalid — ${first ? first.message : "unknown issue"}`,
+    );
+  }
+  const altText = parsed.data === undefined || parsed.data.length === 0 ? null : parsed.data;
+  return run(doc, (draft) => {
+    const draftObject = findObject(
+      draft.pages.find((page) => page.id === command.pageId)?.objects ?? [],
+      command.objectId,
+    );
+    if (draftObject === undefined || draftObject.type !== "image") return;
+    if (altText === null) delete draftObject.altText;
+    else draftObject.altText = altText;
+  });
+}
+
 function applyReplaceImageAsset(doc: Document, command: ReplaceImageAsset): ApplyResult {
   requireImageObject(doc, command.pageId, command.objectId);
   const parsed = AssetEntrySchema.safeParse(command.asset);
@@ -2955,6 +3470,64 @@ function applyReplaceImageAsset(doc: Document, command: ReplaceImageAsset): Appl
       draftObject.cropOffsetY = 0;
       draftObject.scale = 1;
     }
+  });
+}
+
+/**
+ * True for the two asset kinds that carry a font binary. `document.assets` holds images and fonts
+ * in one map, and the two font commands may only touch the font half — an image asset is removed by
+ * deleting the frame that shows it, and an image can never become a font by declaring it here.
+ */
+function isFontAsset(asset: AssetEntry): boolean {
+  return asset.mimeType === "font/ttf" || asset.mimeType === "font/otf";
+}
+
+/**
+ * Adds a font asset to `document.assets` (issue #477). Refuses anything that is not a font, and an
+ * id that is already declared — a second import of the same bytes reuses the existing entry (the
+ * editor derives the id from the content hash), so reaching here with a taken id means a different
+ * file claimed the same id.
+ */
+function applyAddFontAsset(doc: Document, command: AddFontAsset): ApplyResult {
+  const parsed = AssetEntrySchema.safeParse(command.asset);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-asset",
+      `AddFontAsset: asset is invalid — ${first ? first.message : "unknown issue"}`,
+    );
+  }
+  const asset = parsed.data;
+  if (!isFontAsset(asset)) {
+    fail(
+      "invalid-asset",
+      `AddFontAsset: asset "${asset.id}" is ${asset.mimeType}, not a .ttf or .otf font`,
+    );
+  }
+  if (Object.hasOwn(doc.assets, asset.id)) {
+    fail("asset-exists", `AddFontAsset: asset "${asset.id}" is already declared`);
+  }
+  return run(doc, (draft) => {
+    draft.assets[asset.id] = asset;
+  });
+}
+
+/** Drops a font asset declaration. Missing ids and non-font assets are refused. */
+function applyRemoveFontAsset(doc: Document, command: RemoveFontAsset): ApplyResult {
+  const asset = Object.hasOwn(doc.assets, command.assetId)
+    ? doc.assets[command.assetId]
+    : undefined;
+  if (asset === undefined) {
+    fail("missing-asset", `RemoveFontAsset: asset "${command.assetId}" is not declared`);
+  }
+  if (!isFontAsset(asset)) {
+    fail(
+      "invalid-asset",
+      `RemoveFontAsset: asset "${command.assetId}" is ${asset.mimeType}, not a .ttf or .otf font`,
+    );
+  }
+  return run(doc, (draft) => {
+    delete draft.assets[command.assetId];
   });
 }
 
@@ -4428,6 +5001,38 @@ export class DocumentStore {
   }
 
   /**
+   * Applies several commands as ONE atomic history entry (#480). Find & replace uses it so a
+   * Replace All spanning many stories is a single `Ctrl/Cmd+Z`.
+   *
+   * Every command is validated and applied in order against a local document; the recorded
+   * history entry holds one step per command, so undo replays their inverse patches in reverse
+   * order and redo replays the forward ones in order. If any command throws, nothing is adopted:
+   * the document and both stacks stay exactly as they were. An empty array is a no-op and records
+   * no history.
+   */
+  executeBatch(commands: readonly Command[]): ApplyResult {
+    if (commands.length === 0) {
+      return { document: this.document, patches: [], inversePatches: [] };
+    }
+    let document = this.document;
+    const steps: HistoryStep[] = [];
+    for (const command of commands) {
+      const result = applyCommand(document, command);
+      document = result.document;
+      steps.push({ patches: result.patches, inversePatches: result.inversePatches });
+    }
+    this.undoStack.push({ key: null, steps, lastTimeMs: this.now() });
+    this.trimHistory();
+    this.redoStack = [];
+    this.document = document;
+    const patches = steps.flatMap((step) => step.patches);
+    const inversePatches = [...steps].reverse().flatMap((step) => step.inversePatches);
+    const applied: ApplyResult = { document, patches, inversePatches };
+    this.emit({ kind: "execute", ...applied });
+    return applied;
+  }
+
+  /**
    * Reverts the newest history entry (applying its inverse patches, innermost first when
    * coalesced). Returns the new document, or `null` when there is nothing to undo.
    */
@@ -4515,6 +5120,24 @@ function coalescingKey(command: Command): string | null {
       // across mutations). Repeating ONE field — a colour picker dragged through its swatches — still
       // coalesces, which is what the window exists for.
       return `SetObjectStyle:${command.objectId}:${Object.keys(command.style).sort().join(",")}`;
+    case "SetObjectLink":
+    case "SetRunLink":
+      // Attaching or clearing a link is a discrete edit: linking, re-linking and unlinking must be
+      // three undo steps, never one coalesced burst.
+      return null;
+    case "SetTableAppearance": {
+      // Same rule as `SetObjectStyle`, on the table's appearance fields (#469).
+      const fields = (
+        [
+          "cellPaddingPt",
+          "borderColor",
+          "borderWidthPt",
+          "headerRowFill",
+          "alternatingRowFill",
+        ] as const
+      ).filter((field) => command[field] !== undefined);
+      return `SetTableAppearance:${command.objectId}:${fields.sort().join(",")}`;
+    }
     case "UpdateText":
       return `UpdateText:${command.storyId}`;
     case "SetTableCellText":
@@ -4525,7 +5148,17 @@ function coalescingKey(command: Command): string | null {
     case "SetImageFit":
     case "SetImageCrop":
       return `${command.type}:${command.objectId}`;
+    case "SetImageAltText":
+      // A typing burst on one frame is one undo step; another frame starts a new one.
+      return `SetImageAltText:${command.pageId}:${command.objectId}`;
+    case "SetDocumentMetadata":
+      // Coalesce while the same fields keep being written (one typing burst per field); moving to
+      // another field is its own undo step, so Ctrl+Z walks back field by field.
+      return `SetDocumentMetadata:${Object.keys(command.metadata).sort().join(",")}`;
     case "ReplaceImageAsset":
+    case "AddFontAsset":
+    case "RemoveFontAsset":
+      // Declaring or dropping a font is a discrete edit: two imports must stay two undo steps.
       return null;
     case "SetParagraphDropCapLines":
       // One undo step per paragraph-and-value: picking "3 lines" then "2 lines" stays two steps.

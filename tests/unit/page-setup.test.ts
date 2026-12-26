@@ -10,6 +10,7 @@ import { PAGE_PRESETS, type PageSetup } from "@opub/core";
 import { describe, expect, it } from "vitest";
 
 import {
+  EMAIL_PRESET_PX,
   MAX_PAGE_COLUMNS,
   PAGE_SIZE_PRESETS,
   PX_PER_INCH,
@@ -72,7 +73,7 @@ describe("length conversion at the UI boundary", () => {
 });
 
 describe("presets and orientation", () => {
-  it("offers exactly the SPEC §3.1 presets plus the four social canvases", () => {
+  it("offers exactly the SPEC §3.1 presets plus the four social canvases and the email header", () => {
     expect(PAGE_SIZE_PRESETS.map((preset) => preset.id)).toEqual([
       "us-letter",
       "us-legal",
@@ -86,6 +87,7 @@ describe("presets and orientation", () => {
       "social-story",
       "social-landscape",
       "social-link-card",
+      "email-header",
     ]);
   });
 
@@ -115,6 +117,19 @@ describe("presets and orientation", () => {
       expect(preset.widthPt * (PX_PER_INCH / 72), id).toBe(px.widthPx);
       expect(preset.heightPt * (PX_PER_INCH / 72), id).toBe(px.heightPx);
     }
+  });
+
+  it("derives the email header from its 600 × 200 px canvas at 1 px = 0.75 pt", () => {
+    const preset = PAGE_SIZE_PRESETS.find((entry) => entry.id === "email-header")!;
+    // 600 px × 72 / 96 = 450 pt; 200 px × 72 / 96 = 150 pt.
+    expect(preset.widthPt).toBe(450);
+    expect(preset.heightPt).toBe(150);
+    expect(preset.widthPt).toBe(ptFromPx(EMAIL_PRESET_PX["email-header"].widthPx));
+    expect(preset.heightPt).toBe(ptFromPx(EMAIL_PRESET_PX["email-header"].heightPx));
+    // The canvas is recoverable: exporting at 96 dpi yields the mail client's pixels.
+    expect(preset.widthPt * (PX_PER_INCH / 72)).toBe(600);
+    expect(preset.heightPt * (PX_PER_INCH / 72)).toBe(200);
+    expect(matchPreset({ widthPt: 450, heightPt: 150 })).toBe("email-header");
   });
 
   it("builds social preset sizes in either orientation", () => {

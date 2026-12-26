@@ -1,7 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege grant for the main window: the two event permissions the desktop bridge uses. The update check goes through the app's own `check_for_updates` command (Rust), which does not need `updater:default`; app commands are not capability-gated. Fixed set: adding anything here must be a deliberate review decision.",
+  "description": "Least-privilege grant for the main window: the two event permissions the desktop bridge uses, plus core:window:allow-set-title so the editor can name the open document in the native title bar (#459). The update check goes through the app's own `check_for_updates` command (Rust), which does not need `updater:default`; app commands are not capability-gated. Fixed set: adding anything here must be a deliberate review decision.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-title"
+  ]
 }

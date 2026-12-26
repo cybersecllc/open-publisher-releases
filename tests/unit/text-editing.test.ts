@@ -54,6 +54,8 @@ const STYLE: LayoutRun["style"] = {
   italic: false,
   underline: false,
   strikethrough: false,
+  letterSpacingPt: 0,
+  textTransform: "none",
   color: "#000000",
 };
 
@@ -81,7 +83,17 @@ function line(
     baselineY,
     widthPt,
     runs: [
-      { text, x, widthPt, fontSizePt: 12, resolvedFace: FACE, style: STYLE, color: "#000000" },
+      {
+        text,
+        x,
+        widthPt,
+        fontSizePt: 12,
+        letterSpacingPt: 0,
+        textTransform: "none",
+        resolvedFace: FACE,
+        style: STYLE,
+        color: "#000000",
+      },
     ],
     decorations: [],
   };

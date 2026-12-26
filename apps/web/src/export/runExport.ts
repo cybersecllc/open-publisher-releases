@@ -23,12 +23,19 @@ import {
   exportBookletPdf,
   exportNupPdf,
   exportToPdf,
+  type ImageDownsampler,
   type PdfExportOptions,
   type PdfFontLoader,
   type PdfImageSource,
 } from "@opub/pdf";
 
-import { expectedPageCount, selectPages, type ExportMode, type ExportRequest } from "./request.js";
+import {
+  expectedPageCount,
+  imageOptimizationFor,
+  selectPages,
+  type ExportMode,
+  type ExportRequest,
+} from "./request.js";
 
 /** Where an export currently is. `done` is the last callback before the promise resolves. */
 export type ExportStage = "preparing" | "rendering" | "validating" | "done";
@@ -50,6 +57,12 @@ export interface RunExportOptions {
    * (`exportToPdf needs image bytes for asset ...`) the moment a page paints a visible image.
    */
   readonly images?: PdfImageSource;
+  /**
+   * Optional browser raster backend (M9.2). When supplied, the request's image-quality preset is
+   * applied: oversized opaque photos are re-encoded at export time. Without it the export embeds
+   * every original, which is what a caller with no canvas (a test, a headless render) wants.
+   */
+  readonly downsampleImage?: ImageDownsampler;
   /** Called for each stage, in order. Never called after the promise settles. */
   readonly onProgress?: (progress: ExportProgress) => void;
 }
@@ -79,7 +92,7 @@ export async function runExport(
   layout: LayoutResult,
   options: RunExportOptions,
 ): Promise<ExportResult> {
-  const { request, loadFont, images, onProgress } = options;
+  const { request, loadFont, images, downsampleImage, onProgress } = options;
   const report = (progress: ExportProgress): void => onProgress?.(progress);
 
   report({
@@ -101,6 +114,13 @@ export async function runExport(
     title: doc.title,
     // The side-car's bytes, so an image frame paints instead of failing the export.
     ...(images === undefined ? {} : { images }),
+    // Optimisation needs both halves: the preset and the raster backend that can honour it.
+    ...(downsampleImage === undefined
+      ? {}
+      : {
+          imageOptimization: imageOptimizationFor(request.imageQuality),
+          downsampleImage,
+        }),
   };
 
   report({

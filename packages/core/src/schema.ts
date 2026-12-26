@@ -108,6 +108,31 @@ const Pt = z.number().finite();
 const NonNegativePt = z.number().finite().min(0);
 const PositiveDim = z.number().finite().min(1);
 
+/** Tracking (letter spacing) bounds in points, inclusive (#481). */
+export const MIN_LETTER_SPACING_PT = -5;
+export const MAX_LETTER_SPACING_PT = 50;
+
+/**
+ * Tracking: extra space added after every glyph except the last of a run, in points (#481).
+ *
+ * Extra space, not a gap size: `2` opens a run up by two points between glyphs, `-1` tightens it.
+ * Bounded because the value is a layout input: a document that asks for 500 pt of tracking is a
+ * typo, and letting it through would measure a run 100× its column and trip every overflow rule.
+ */
+const LetterSpacingPt = z.number().finite().min(MIN_LETTER_SPACING_PT).max(MAX_LETTER_SPACING_PT);
+
+/**
+ * Non-destructive text case (#481).
+ *
+ * The transform is applied by `@opub/layout` while it shapes the run — the document text is never
+ * rewritten, so clearing the field restores the authored case and copy/paste/search keep working.
+ * Renderers draw the transformed glyphs the engine already placed; CSS `text-transform` is never
+ * used (one layout engine).
+ */
+export const TextTransformSchema = z.enum(["none", "uppercase", "lowercase", "capitalize"]);
+
+export type TextTransform = z.infer<typeof TextTransformSchema>;
+
 // ---------------------------------------------------------------------------------------------
 // Styles
 // ---------------------------------------------------------------------------------------------
@@ -115,6 +140,10 @@ const PositiveDim = z.number().finite().min(1);
 /**
  * Character formatting fields, shared by `CharacterStyle`, `ParagraphStyle` and text runs.
  * Every field is optional: `undefined` always means "inherit", never "use a default".
+ *
+ * `letterSpacingPt` and `textTransform` (#481) join the same cascade as every other character
+ * field: a run inherits its tracking and case from the nearest layer that sets them, and both
+ * default to `0` / `"none"` at the bottom of the cascade (`CHARACTER_STYLE_DEFAULTS`).
  */
 const CharacterFields = {
   fontFamily: z.string().min(1).optional(),
@@ -123,6 +152,8 @@ const CharacterFields = {
   italic: z.boolean().optional(),
   underline: z.boolean().optional(),
   strikethrough: z.boolean().optional(),
+  letterSpacingPt: LetterSpacingPt.optional(),
+  textTransform: TextTransformSchema.optional(),
   color: ColorSchema.optional(),
 };
 
@@ -188,8 +219,72 @@ export type CharacterStyle = z.infer<typeof CharacterStyleSchema>;
 // Rich text
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Interactive hyperlink (#486). A link is either an external URL or a pointer to another page of
+ * the same document:
+ *
+ *   - `{ kind: "url", href }` — the destination is opened by the viewer. `href` must carry one of
+ *     {@link LINK_URL_SCHEMES} (`https:`, `http:`, `mailto:`) as its scheme; every other scheme —
+ *     `javascript:`, `data:`, `file:` above all — is rejected at the schema layer, and so is a
+ *     bare string with no scheme at all.
+ *   - `{ kind: "page", pageId }` — the destination is a page of this document, by `id`. Whether
+ *     that page exists is a cross-object rule, so `validateDocument` in `invariants.ts` reports a
+ *     dangling `pageId` (`dangling-link-target`) rather than this schema.
+ *
+ * The field is optional everywhere it appears, so a document written before #486 parses and
+ * re-serialises unchanged.
+ */
+export const LINK_URL_SCHEMES = ["https:", "http:", "mailto:"] as const;
+
+export type LinkUrlScheme = (typeof LINK_URL_SCHEMES)[number];
+
+/**
+ * A URL link target: the exact string the PDF `/URI` action carries.
+ *
+ * Only the scheme is constrained. Control characters and whitespace are refused outright because
+ * viewers strip them before resolving a URI, so `"java\nscript:alert(1)"` would otherwise smuggle a
+ * disallowed scheme past a naive prefix test — the check here is on the parsed scheme, not on the
+ * raw prefix.
+ */
+const LinkHrefSchema = z
+  .string()
+  .min(1)
+  .refine(
+    // Scanned by code point rather than a regex character class: the range starts at NUL, and a
+    // literal control character in a pattern is both unreadable and banned by no-control-regex.
+    (href: string) => {
+      for (const character of href) {
+        const code = character.codePointAt(0) ?? 0;
+        if (code <= 0x20 || code === 0x7f) return false;
+      }
+      return true;
+    },
+    "link href must not contain whitespace or control characters",
+  )
+  .refine(
+    (href: string) => {
+      const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(href)?.[1]?.toLowerCase();
+      return scheme !== undefined && LINK_URL_SCHEMES.includes(`${scheme}:` as LinkUrlScheme);
+    },
+    `link href must use one of the schemes ${LINK_URL_SCHEMES.join(", ")}`,
+  );
+
+export const LinkSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("url"), href: LinkHrefSchema }),
+  z.object({ kind: z.literal("page"), pageId: IdSchema }),
+]);
+
+export type Link = z.infer<typeof LinkSchema>;
+
+/** True when `link` points at an external URL (as opposed to a page of this document). */
+export function isExternalLink(link: Link): link is Extract<Link, { kind: "url" }> {
+  return link.kind === "url";
+}
+
 export const TextRunSchema = z.object({
   text: z.string(),
+  /** Optional hyperlink over this run's glyphs (#486); see {@link LinkSchema}. */
+  link: LinkSchema.optional(),
   styleId: IdSchema.optional(),
   fontFamily: z.string().min(1).optional(),
   fontSizePt: z.number().finite().min(MIN_FONT_SIZE_PT).max(MAX_FONT_SIZE_PT).optional(),
@@ -197,6 +292,10 @@ export const TextRunSchema = z.object({
   italic: z.boolean().optional(),
   underline: z.boolean().optional(),
   strikethrough: z.boolean().optional(),
+  /** Tracking in points (#481); `undefined` inherits, `0` is the resolved default. */
+  letterSpacingPt: LetterSpacingPt.optional(),
+  /** Non-destructive case (#481); `undefined` inherits, `"none"` is the resolved default. */
+  textTransform: TextTransformSchema.optional(),
   color: ColorSchema.optional(),
 });
 
@@ -307,6 +406,12 @@ export const BaseObjectSchema = z.object({
   locked: z.boolean().default(false),
   visible: z.boolean().default(true),
   wrap: WrapSchema.default({ mode: "none", marginPt: 6 }),
+  /**
+   * Optional hyperlink over the object's frame (#486): the exporter emits one PDF `/Link`
+   * annotation covering the object's bounds. See {@link LinkSchema}. A text frame's *run-level*
+   * links are on the story's `TextRun`s, not here, so the two never fight over one rectangle.
+   */
+  link: LinkSchema.optional(),
 });
 
 export type BaseObject = z.infer<typeof BaseObjectSchema>;
@@ -400,13 +505,48 @@ export const ImageFrameObjectSchema = BaseObjectSchema.extend({
    * PDF exporter both paint `imageClipGeometry()` from `mask.ts`, never their own outline.
    */
   maskShape: ImageMaskShapeSchema.default("none"),
+  /**
+   * Flip Horizontal / Flip Vertical (issue #483). Optional, and absent means "not flipped", so
+   * every pre-#483 `.opub` parses and re-serializes unchanged. A flip mirrors the object about the
+   * centre of its own frame in the object's unrotated local space (so it composes with
+   * `rotationDeg` and never moves `x`/`y`/`width`/`height`); `@opub/core`'s `placeObjectPoint`
+   * and `flipGradientAxis` are the only definitions of what that means, shared by the canvas and
+   * the PDF exporter.
+   */
+  flipX: z.boolean().optional(),
+  flipY: z.boolean().optional(),
   strokeColor: ColorWithAlphaSchema.nullable().optional(),
   strokeWidthPt: NonNegativePt.default(0),
   /** Optional soft drop shadow (issue #223); `null` means none, and is the parsed default. */
   shadow: ShadowSchema.nullable().default(null),
+  /**
+   * Which page of an `application/pdf` asset this frame shows (#492), 0-based. Optional and absent
+   * means page 1, so every image frame written before #492 parses and re-serializes unchanged.
+   *
+   * The canvas and the PDF exporter both read it through {@link pdfPageIndexOf}; the exporter
+   * embeds that one page as a vector Form XObject (`pdfDoc.embedPdf`) rather than rasterising it.
+   * A document that points it at a page the asset does not have is refused by
+   * `validateDocument` when the asset declares its `pdfPageCount`.
+   */
+  pdfPageIndex: z.number().int().min(0).optional(),
+  /**
+   * Alternative text for the image (issue #494): what a screen reader announces for the figure.
+   * Trimmed and length-capped here so no consumer has to re-normalise it; absent means the image
+   * carries no `/Alt`, which is the historical output for every frame written before #494.
+   */
+  altText: z.string().trim().max(2000).optional(),
 });
 
 export type ImageFrameObject = z.infer<typeof ImageFrameObjectSchema>;
+
+/**
+ * The page of a placed PDF an image frame shows: `ImageFrameObject.pdfPageIndex`, or 0 when the
+ * frame does not name one (#492). One function, so canvas, exporter and invariants cannot disagree
+ * about what an absent field means — the same rule `autoFitOf` applies to `autoFit`.
+ */
+export function pdfPageIndexOf(frame: Pick<ImageFrameObject, "pdfPageIndex">): number {
+  return frame.pdfPageIndex ?? 0;
+}
 
 /**
  * Shape geometry. `shapeKind: "star"` uses two additional fields, both rendered by whoever owns
@@ -425,6 +565,18 @@ export const ShapeObjectSchema = BaseObjectSchema.extend({
   polygonSides: z.number().int().min(3).max(MAX_POLYGON_SIDES).optional(),
   starPoints: z.number().int().min(3).max(50).optional(),
   starInnerRadiusRatio: z.number().finite().gt(0).lt(1).optional(),
+  /**
+   * Flip Horizontal / Flip Vertical (issue #483). Optional, and absent means "not flipped", so
+   * every pre-#483 `.opub` parses and re-serializes unchanged. A flip mirrors the object about the
+   * centre of its own frame in the object's unrotated local space (so it composes with
+   * `rotationDeg` and never moves `x`/`y`/`width`/`height`); `@opub/core`'s `placeObjectPoint`
+   * and `flipGradientAxis` are the only definitions of what that means, shared by the canvas and
+   * the PDF exporter. For a rect, ellipse or rounded rect the outline is symmetrical, so the
+   * visible effect is on the gradient axis and the shadow offset; a line, arrow, polygon, star or
+   * image frame mirrors its own geometry.
+   */
+  flipX: z.boolean().optional(),
+  flipY: z.boolean().optional(),
   fillColor: ColorWithAlphaSchema.nullable().optional(),
   /** Optional linear gradient fill (#266); when set it takes precedence over `fillColor`. */
   gradientFill: GradientFillSchema.nullable().optional(),
@@ -472,6 +624,25 @@ export const TableCellSchema = z.object({
 
 export type TableCell = z.infer<typeof TableCellSchema>;
 
+/**
+ * Default cell inset for a table (#469), in points. The schema defaults `cellPaddingPt` to this,
+ * so a document written before the field existed keeps exactly the inset the layout engine always
+ * applied; `@opub/layout` re-exports it as `TABLE_CELL_PADDING_PT` rather than declaring a second
+ * copy of the number.
+ */
+export const DEFAULT_TABLE_CELL_PADDING_PT = 4;
+
+/**
+ * A table's appearance (#469): the inset every non-empty cell's text sits at, plus the grid's
+ * border and the row fills. All are style fields, so `SetTableAppearance` moves them through the
+ * same Immer-patched command path as every other appearance edit and apply-then-undo is identity.
+ *
+ * `cellPaddingPt` is *layout* input, not a painter knob: `@opub/layout` adds it to each run's `x`
+ * (clamped to half the cell), and the canvas and the PDF exporter draw the run positions the engine
+ * already produced — neither re-applies the inset. The border fields are the grid rules, and the
+ * fills follow the precedence `cell.fillColor` → row 0's `headerRowFill` → odd rows'
+ * `alternatingRowFill`.
+ */
 export const TableObjectSchema = BaseObjectSchema.extend({
   type: z.literal("table"),
   width: PositiveDim,
@@ -481,6 +652,7 @@ export const TableObjectSchema = BaseObjectSchema.extend({
   colWidthsPt: z.array(PositiveDim),
   rowHeightsPt: z.array(NonNegativePt),
   cells: z.array(z.array(TableCellSchema)),
+  cellPaddingPt: NonNegativePt.default(DEFAULT_TABLE_CELL_PADDING_PT),
   borderColor: ColorWithAlphaSchema,
   borderWidthPt: NonNegativePt.default(1),
   headerRowFill: ColorWithAlphaSchema.nullable().optional(),
@@ -573,12 +745,27 @@ export const AssetEntrySchema = z.object({
     "image/jpeg",
     "image/webp",
     "image/svg+xml",
+    "application/pdf",
     "font/ttf",
     "font/otf",
   ]),
   widthPx: z.number().int().positive().optional(),
   heightPx: z.number().int().positive().optional(),
+  /**
+   * How many pages an `application/pdf` asset holds (#492), recorded by the importer from the file
+   * itself. Optional because the document model does not depend on it; when present,
+   * `validateDocument` uses it to refuse an image frame whose `pdfPageIndex` names a page that does
+   * not exist — a relational rule the zod layer cannot see the bytes to check.
+   */
+  pdfPageCount: z.number().int().positive().optional(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/, "expected a lowercase hex sha256"),
+  /**
+   * What the asset is for when it is not referenced by a page object (issue #472). A thumbnail is
+   * derived data: it is stored in the container as `preview.png`, declared here so its bytes are
+   * covered by the same `sha256` check every other asset gets, and stripped again when the editor
+   * opens the archive — the document the user edits never carries it.
+   */
+  role: z.literal("preview").optional(),
 });
 
 export type AssetEntry = z.infer<typeof AssetEntrySchema>;
@@ -590,6 +777,31 @@ export const MailMergeConfigSchema = z.object({
 });
 
 export type MailMergeConfig = z.infer<typeof MailMergeConfigSchema>;
+
+/**
+ * Document-level metadata written into the PDF Info dictionary and the catalog's `/Lang`
+ * (issue #494). Every field has a schema default, so `metadata: {}` is a complete, valid
+ * metadata block; the whole object is optional so documents written before #494 parse and
+ * re-serialize unchanged.
+ */
+export const DocumentMetadataSchema = z.object({
+  /** PDF `/Title`; an empty string falls back to the document's own `title` at export time. */
+  title: z.string().trim().max(2000).default(""),
+  /** PDF `/Author`; empty means the Info entry is omitted. */
+  author: z.string().trim().max(1000).default(""),
+  /** PDF `/Subject`; empty means the Info entry is omitted. */
+  subject: z.string().trim().max(2000).default(""),
+  /** PDF `/Keywords`, one entry per keyword. */
+  keywords: z.array(z.string().trim().max(200)).default([]),
+  /** PDF catalog `/Lang`, a BCP-47-ish tag such as `en-US`. */
+  language: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/, "expected a BCP-47-ish language tag")
+    .default("en-US"),
+});
+
+export type DocumentMetadata = z.infer<typeof DocumentMetadataSchema>;
 
 export const DocumentSchema = z.object({
   schemaVersion: z.literal(1, {
@@ -610,6 +822,8 @@ export const DocumentSchema = z.object({
   pages: z.array(PageSchema).min(1, "a document needs at least one page"),
   assets: z.record(z.string(), AssetEntrySchema).default({}),
   mailMerge: MailMergeConfigSchema.optional(),
+  /** Accessible document metadata (issue #494); absent means "not authored". */
+  metadata: DocumentMetadataSchema.optional(),
 });
 
 export type Document = z.infer<typeof DocumentSchema>;

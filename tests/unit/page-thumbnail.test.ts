@@ -79,6 +79,7 @@ describe("thumbnailFontCss", () => {
                 fontWeight: 400,
                 fontStyle: "normal",
                 faceFile: "Inter-Regular.ttf",
+                letterSpacingPt: 0,
                 fill: "#111111",
               },
             ],

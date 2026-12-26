@@ -22,6 +22,8 @@ export interface DesktopUpdates {
   check: () => Promise<unknown>;
   /** Remembers a dismissed version so a re-check stays quiet about it. */
   dismiss?: (version: string) => unknown;
+  /** Downloads and installs the offered update (#458); resolves to the version, or `null`. */
+  install?: () => Promise<unknown>;
 }
 
 type Candidate = Partial<Record<keyof DesktopUpdates, unknown>>;

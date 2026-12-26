@@ -4,13 +4,13 @@
  * The acceptance numbers are taken literally from the issue: a US Letter page is 612 × 792 at
  * 72 dpi and 2550 × 3300 at 300 dpi, because the MediaBox is 612 × 792 pt and
  * `px = round(pt · dpi/72)`. The second gate is subtler: the same `LayoutResult`, exported once,
- * rasterised at all three resolutions, must show the same text geometry scaled — a rasteriser that
+ * rasterised at all four resolutions, must show the same text geometry scaled — a rasteriser that
  * quietly re-laid anything out would move ink in points, not just in pixels.
  *
  * Measurements use the parity gate's own helpers (`coverageAt`, and the same ink threshold), so
  * "where the text is" means the same thing here as it does for the PDF/SVG parity gate. Ink
- * positions are compared in *points* (`px / (dpi/72)`), which is the only unit in which 72, 150 and
- * 300 dpi renders are comparable.
+ * positions are compared in *points* (`px / (dpi/72)`), which is the only unit in which 72, 96, 150
+ * and 300 dpi renders are comparable.
  *
  * Non-skippable: if `@napi-rs/canvas` cannot be imported every test here fails with
  * `NoCanvasError` (and `raster-no-canvas.test.ts` pins that error's name and message). A raster
@@ -55,7 +55,7 @@ const WORD_EDGE_TOLERANCE_PT = 6;
 /** Slack, in points, for comparing the same line's ink position across resolutions. */
 const CROSS_DPI_TOLERANCE_PT = 1.5;
 
-const DPI_SCALES: readonly RasterDpi[] = [72, 150, 300] as const;
+const DPI_SCALES: readonly RasterDpi[] = [72, 96, 150, 300] as const;
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -301,6 +301,18 @@ describe("rasterisePdf — pixel-exact page geometry", () => {
     expect(pngSize(raster.bytes)).toEqual({ width: 612, height: 792 });
   }, 60_000);
 
+  it("renders US Letter at exactly 816 × 1056 px at 96 dpi", async () => {
+    const [page] = await rasterisePdf(pdf, { dpi: 96, format: "png" });
+    const raster = page as RasterPage;
+    // 612 · 96/72 = 816 and 792 · 96/72 = 1056, both exact — the CSS pixel canvas, which is why
+    // 96 dpi is the density a social page must be exported at to reach its advertised pixels.
+    expect({ width: raster.widthPx, height: raster.heightPx }).toEqual({
+      width: 816,
+      height: 1056,
+    });
+    expect(pngSize(raster.bytes)).toEqual({ width: 816, height: 1056 });
+  }, 60_000);
+
   it("renders US Letter at exactly 2550 × 3300 px at 300 dpi", async () => {
     const [page] = await rasterisePdf(pdf, { dpi: 300, format: "png" });
     const raster = page as RasterPage;
@@ -321,8 +333,8 @@ describe("rasterisePdf — pixel-exact page geometry", () => {
     });
   }, 60_000);
 
-  it("keeps one LayoutResult's text geometry at 72, 150 and 300 dpi (no reflow)", async () => {
-    // One layout, one PDF, three resolutions. Text positions are compared in points, so a
+  it("keeps one LayoutResult's text geometry at 72, 96, 150 and 300 dpi (no reflow)", async () => {
+    // One layout, one PDF, four resolutions. Text positions are compared in points, so a
     // rasteriser that re-broke a line (or scaled from a cached 72 dpi bitmap) shows up here.
     const lines = layout.frames
       .flatMap((frame) => frame.lines)
@@ -424,7 +436,7 @@ describe("rasterisePdf — determinism and encoding", () => {
   }, 60_000);
 
   it("rejects an unsupported dpi with a named option error", async () => {
-    await expect(rasterisePdf(pdf, { dpi: 96 as RasterDpi, format: "png" })).rejects.toBeInstanceOf(
+    await expect(rasterisePdf(pdf, { dpi: 75 as RasterDpi, format: "png" })).rejects.toBeInstanceOf(
       RasterOptionError,
     );
   });

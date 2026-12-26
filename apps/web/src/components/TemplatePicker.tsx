@@ -21,8 +21,16 @@ import { PageCanvas } from "../canvas/PageCanvas.js";
 import { useFontRegistry } from "../hooks/useBundledFonts.js";
 import { describeOpubError } from "../io/errors.js";
 import { downloadBytes, readFileBytes } from "../io/files.js";
-import { replaceDocumentWhenClean } from "../io/session.js";
+import { useIoStore } from "../io/index.js";
+import {
+  clearRecentDocumentsEverywhere,
+  forgetRecentDocumentEverywhere,
+  useRecentDocuments,
+  type RecentDocumentEntry,
+} from "../io/recentDocuments.js";
+import { openRecentDocument, replaceDocumentWhenClean } from "../io/session.js";
 import { showToast } from "../state/toastStore.js";
+import { RecentDocumentsRow } from "./RecentDocumentsMenu.js";
 import {
   customTemplateKey,
   customTemplateRow,
@@ -271,6 +279,13 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
   // Startup preference (#220): the checkbox is the only writer, and it persists on the spot so the
   // next launch honours the choice. Read per open, so a stored opt-out shows as unchecked.
   const [showOnStartup, setShowOnStartup] = useState(() => readShowTemplatesOnStartup());
+  // Recent documents (issue #478). The picker binds to the same store and opens through the same
+  // `openRecentDocument` as File → Open Recent, so the two surfaces cannot disagree about the list
+  // or about the unsaved-changes guard. `ioBusy` also counts: an open or save already in flight
+  // would make a second click a no-op, which reads as a broken button.
+  const recentEntries = useRecentDocuments((state) => state.entries);
+  const ioBusy = useIoStore((state) => state.busy);
+  const recentBusy = busy || ioBusy;
 
   // Modal focus contract (#40, A10): the picker takes focus (on the selected card), keeps Tab
   // inside itself, and returns focus to its trigger when it closes.
@@ -395,6 +410,32 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
   };
 
   /**
+   * Opening a recent document from the picker (issue #478).
+   *
+   * The picker closes first: the open may raise the unsaved-changes prompt, and two modals stacked
+   * on each other would hand focus to the one underneath. `openRecentDocument` then runs exactly
+   * the guard and `.opub` loader the File menu uses — a recent row is a shortcut for an open, not a
+   * second way to replace a document.
+   */
+  const onOpenRecent = (entry: RecentDocumentEntry) => {
+    if (recentBusy) return;
+    onClose();
+    openRecentDocument(entry.path);
+  };
+
+  /** Drops a row from both lists; the list re-renders from the store, not from local state. */
+  const onForgetRecent = (entry: RecentDocumentEntry) => {
+    if (recentBusy) return;
+    void forgetRecentDocumentEverywhere(entry.path);
+  };
+
+  /** "Clear list": empties the web cache and the shell's persisted list together. */
+  const onClearRecent = () => {
+    if (recentBusy) return;
+    void clearRecentDocumentsEverywhere();
+  };
+
+  /**
    * Export one custom card as a portable `.opub-template` (issue #198). The bytes come from the
    * record the card was built from — the same document and assets the picker previews — so what
    * lands on disk is what the user sees, and exporting twice gives byte-identical files.
@@ -488,6 +529,17 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" data-testid="template-groups">
+          {/* Recent documents (issue #478), above the templates and outside the font gate: the row
+              is text only, and a user who came back for yesterday's file should not wait on the
+              previews. The component renders nothing when the list is empty, so a first launch
+              still starts on the starter designs. */}
+          <RecentDocumentsRow
+            entries={recentEntries}
+            busy={recentBusy}
+            onOpen={onOpenRecent}
+            onForget={onForgetRecent}
+            onClear={onClearRecent}
+          />
           {!fontsReady ? (
             <p data-testid="template-picker-waiting" className="py-10 text-center text-neutral-400">
               {fontState.status === "error"

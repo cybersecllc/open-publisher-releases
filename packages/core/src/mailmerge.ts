@@ -115,21 +115,24 @@ export class CsvError extends Error {
 }
 
 /**
- * Splits CSV text into raw rows of fields, RFC 4180 style.
+ * Splits delimited text into raw rows of fields, RFC 4180 style.
  *
  * The scanner is a single pass with two states. Inside quotes every character is content except
- * `""` (an escaped quote) and the closing quote, which means embedded commas and quotes survive
+ * `""` (an escaped quote) and the closing quote, which means embedded delimiters and quotes survive
  * verbatim. Line breaks inside a quoted cell are normalised to `\n` — CRLF and a lone CR each
  * become one `\n` — because downstream layout only breaks lines on `\n`, so a Windows/Excel export
- * would otherwise leak `\r` into the text. Outside quotes, `,` ends a field and CR, LF or CRLF ends
- * a row (as a record separator). A quote only opens a quoted field
+ * would otherwise leak `\r` into the text. Outside quotes, `delimiter` ends a field and CR, LF or
+ * CRLF ends a row (as a record separator). A quote only opens a quoted field
  * when it is the first character of that field; a quote appearing mid-field is kept as text so a
  * sloppy export (`He said "hi"`) does not lose characters.
  *
  * A trailing line terminator does not produce a phantom empty row, but a final row without one is
  * still emitted (`a,b\nc,d` → two rows).
+ *
+ * Exported for table paste (#490): a spreadsheet paste is the same scan with `\t` as the delimiter,
+ * but without `parseCsv`'s header and rectangle rules, which a pasted block must not be held to.
  */
-function splitCsvRows(source: string): string[][] {
+export function parseCsvRows(source: string, delimiter: string = ","): string[][] {
   const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   const rows: string[][] = [];
   let row: string[] = [];
@@ -168,7 +171,7 @@ function splitCsvRows(source: string): string[][] {
       index += 1;
       continue;
     }
-    if (char === ",") {
+    if (char === delimiter) {
       row.push(field);
       field = "";
       quotedField = false;
@@ -212,7 +215,7 @@ function splitCsvRows(source: string): string[][] {
  * truncating would attach values to the wrong fields.
  */
 export function parseCsv(source: string): CsvTable {
-  const raw = splitCsvRows(source);
+  const raw = parseCsvRows(source);
   const headerRow = raw[0];
   if (headerRow === undefined || headerRow.every((name) => name.trim() === "")) {
     throw new CsvError(

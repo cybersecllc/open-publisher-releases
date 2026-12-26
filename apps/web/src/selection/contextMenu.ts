@@ -27,6 +27,8 @@ export interface ContextMenuAvailability {
   paste: boolean;
   duplicate: boolean;
   arrange: boolean;
+  /** Flip Horizontal / Flip Vertical (#483): a shape or image in the selection, none locked. */
+  flip: boolean;
   group: boolean;
   ungroup: boolean;
   lock: boolean;
@@ -73,12 +75,16 @@ export function contextMenuAvailability(
     (object) => object.locked || lockedThroughAncestors(pageObjects, object.id),
   );
   const editable = hasSelection && !locked;
+  // Only shapes and image frames carry the flip flags in the schema (#483), so the menu offers the
+  // action only when at least one of them is selected — a text frame alone gets no Flip items.
+  const flippable = selected.some((object) => object.type === "shape" || object.type === "image");
   return {
     copy: hasSelection,
     cut: editable,
     paste: true,
     duplicate: editable,
     arrange: editable,
+    flip: editable && flippable,
     group: editable && selected.length >= 2,
     ungroup: editable && selected.some((object) => object.type === "group"),
     lock: hasSelection,

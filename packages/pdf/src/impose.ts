@@ -113,10 +113,15 @@ export async function exportBookletPdf(
   assertNonNegative("marginPt", marginPt);
   assertNonNegative("gutterPt", gutterPt);
 
-  // The intermediate PDF is a normal 1-up export; imposing it keeps a single renderer.
-  const source = await PDFDocument.load(await exportToPdf(doc, layoutResult, options), {
-    updateMetadata: false,
-  });
+  // The intermediate PDF is a normal 1-up export; imposing it keeps a single renderer. Tagging is
+  // off because `copyPages` drops the structure tree and would leave each copied page's
+  // `/StructParents` pointing at a `/ParentTree` the booklet file does not have.
+  const source = await PDFDocument.load(
+    await exportToPdf(doc, layoutResult, { ...options, tagged: false }),
+    {
+      updateMetadata: false,
+    },
+  );
   const sourcePages = source.getPages();
   if (sourcePages.length !== doc.pages.length) {
     throw new Error(

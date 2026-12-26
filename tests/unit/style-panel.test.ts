@@ -15,7 +15,7 @@ import {
   type Document,
   type PageObject,
 } from "@opub/core";
-import { buildNewsletter } from "@opub/templates";
+import { buildNewsletter, createTemplate, TEMPLATE_IDS } from "@opub/templates";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -45,7 +45,12 @@ import {
 } from "../../apps/web/src/styles/stylePanel.js";
 import { resetEditingForTests } from "../../apps/web/src/editing/editor.js";
 import { useDocumentStore } from "../../apps/web/src/state/documentStore.js";
-import { StylesPanelView } from "../../apps/web/src/components/StylesPanel.js";
+import {
+  contrastRatio,
+  contrastTextOn,
+  PREVIEW_SWATCH_BG,
+  StylesPanelView,
+} from "../../apps/web/src/components/StylesPanel.js";
 
 /**
  * `body` is used by `main-1`, `heading` links the `accent` character style and is used by nothing,
@@ -216,6 +221,8 @@ describe("style ids and names", () => {
       fontWeight: 400,
       italic: false,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#000000",
     } as const;
 
@@ -626,6 +633,8 @@ describe("style previews resolve through the cascade (#192)", () => {
       fontWeight: 400,
       italic: true,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#ff0000",
     });
     // Direct fields on the paragraph style itself are the whole story for `title`.
@@ -635,6 +644,8 @@ describe("style previews resolve through the cascade (#192)", () => {
       fontWeight: 700,
       italic: false,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#112233",
     });
     // A character style previews with nothing else in play.
@@ -652,6 +663,8 @@ describe("style previews resolve through the cascade (#192)", () => {
       fontWeight: 400,
       italic: true,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#ff0000",
       align: "center",
       lineHeight: 1.5,
@@ -666,6 +679,8 @@ describe("style previews resolve through the cascade (#192)", () => {
       fontWeight: 400,
       italic: true,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#ff0000",
       align: "left",
       lineHeight: 1.2,
@@ -810,6 +825,8 @@ describe("style editor commands (#192)", () => {
       fontWeight: 400,
       italic: true,
       underline: false,
+      letterSpacingPt: 0,
+      textTransform: "none",
       color: "#ff0000",
       align: "center",
       lineHeight: 1.5,
@@ -963,7 +980,9 @@ describe("collapsed picker markup (#192)", () => {
     expect(rendered).toContain('role="listbox"');
     expect(rendered).toContain("font-family:Merriweather");
     expect(rendered).toContain("font-weight:700");
-    expect(rendered).toContain("color:#112233");
+    // The style's ink is a swatch dot, not the label's own colour (#462): the preview chip keeps a
+    // contrast-derived ink on a fixed neutral paper, so it reads in both themes.
+    expect(rendered).toContain("background-color:#112233");
     // Closed: the option list is mounted but hidden, so the collapsed panel stays one row.
     expect(rendered).toMatch(/data-testid="style-picker-menu"[^>]*hidden=""/);
     // The drawer is closed, so no editor form is in the collapsed markup.
@@ -1046,5 +1065,84 @@ describe("empty state contrast (#185)", () => {
     // docs/ACCESSIBILITY.md E1 restricts neutral-600 to disabled controls; this text is active.
     expect(classes).toContain("text-neutral-400");
     expect(classes).not.toContain("text-neutral-600");
+  });
+});
+
+/**
+ * The style preview must be readable in both themes (#462).
+ *
+ * The old `previewCss` painted the *document* style's ink straight onto the panel button, so a black
+ * `#000000` ink sat on the dark chrome (`#171717`, ~1.09:1) and a white ink sat on the light one.
+ * The fix paints a fixed neutral swatch and derives the label ink from it, so the assertion is on
+ * the contrast ratio the helpers report, not on a class name.
+ */
+describe("a style preview stays readable in either theme (#462)", () => {
+  it("derives a label ink that clears 4.5:1 on the swatch", () => {
+    expect(
+      contrastRatio(contrastTextOn(PREVIEW_SWATCH_BG), PREVIEW_SWATCH_BG),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("picks the dark label on a light background and the light label on a dark one", () => {
+    expect(contrastTextOn("#f5f5f5")).toBe("#111111");
+    expect(contrastTextOn("#171717")).toBe("#ffffff");
+    // The two chrome colours the panel actually uses must both be readable against their label.
+    for (const chrome of ["#f5f5f5", "#171717"]) {
+      expect(contrastRatio(contrastTextOn(chrome), chrome)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("renders the trigger label once, on the neutral swatch, not the style's own ink", () => {
+    const rendered = renderToStaticMarkup(
+      createElement(StylesPanelView, {
+        document: parseDocument(buildNewsletter() as never),
+        selectedObjectIds: [],
+        activePageIndex: 0,
+        masterEditId: null,
+        textEdit: null,
+        executeCommand: () => {},
+        brandColors: [],
+      } as never),
+    );
+    const trigger = /data-testid="style-picker-trigger".*?<\/button>/s.exec(rendered)?.[0] ?? "";
+
+    expect(trigger, "the picker has no trigger to measure").not.toBe("");
+    // Exactly one size readout: the duplicate `<span>{pt} pt</span>` beside the label is gone.
+    expect(trigger.match(/\d+(?:\.\d+)?\s*pt/g) ?? []).toHaveLength(1);
+
+    const preview = /style="([^"]*)"\s+data-testid="style-picker-preview"/.exec(trigger);
+    expect(preview, "the label carries no preview style").not.toBeNull();
+    expect(preview![1]).toContain(`background-color:${PREVIEW_SWATCH_BG}`);
+    expect(preview![1]).toContain(`color:${contrastTextOn(PREVIEW_SWATCH_BG)}`);
+  });
+
+  it("links every ps-* template style to its cs-* twin so the preview shows real typography", () => {
+    let checked = 0;
+    for (const id of TEMPLATE_IDS) {
+      const document = createTemplate(id);
+      for (const [styleId, style] of Object.entries(document.styles.paragraph)) {
+        const twin = styleId.startsWith("ps-") ? `cs-${styleId.slice(3)}` : null;
+        if (twin === null) continue;
+        if (!(twin in document.styles.character)) continue; // no twin to link — nothing to assert
+        expect(
+          style.characterStyleId,
+          `${String(id)}: ${styleId} must name its character twin`,
+        ).toBe(twin);
+
+        // The preview resolves through the cascade, so it must report the twin's typography rather
+        // than the default Inter 12 pt black the unlinked style used to fall back to.
+        const preview = stylePreview(document, "paragraph", styleId);
+        const twinValues = document.styles.character[twin]!;
+        if (twinValues.fontSizePt !== undefined) {
+          expect(preview?.fontSizePt).toBe(twinValues.fontSizePt);
+        }
+        if (twinValues.color !== undefined) {
+          expect(preview?.color).toBe(twinValues.color);
+        }
+        checked += 1;
+      }
+    }
+    // Guard the guard: if the pairing disappeared, the loop above would assert nothing.
+    expect(checked).toBeGreaterThan(0);
   });
 });

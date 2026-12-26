@@ -1,7 +1,7 @@
 /** Blank US Letter — a single letter-size page with a full-width body frame ready for text. */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, textFrame, uniformMargins } from "./shared.js";
 
 export const BLANK_LETTER_ID = "blank-letter";
 
@@ -20,7 +20,7 @@ export function buildBlankLetter(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-blank-body": { id: "ps-blank-body", name: "Body", lineHeight: 1.4, spaceAfterPt: 6 },
       },
@@ -33,7 +33,7 @@ export function buildBlankLetter(): DocumentInput {
           color: "#1a1a1a",
         },
       },
-    },
+    }),
     stories: {
       "s-blank-body": {
         id: "s-blank-body",

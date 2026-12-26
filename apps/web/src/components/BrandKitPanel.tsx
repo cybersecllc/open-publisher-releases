@@ -1,9 +1,16 @@
 import type { TextFrameObject } from "@opub/core";
-import { BUNDLED_FAMILIES } from "@opub/templates";
-import { useEffect, useRef, useState } from "react";
+import { BUNDLED_FAMILIES, type FontFaceRef } from "@opub/templates";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { runFormatCommand } from "../editing/textEdit.js";
 import { useAssetStore } from "../io/assetStore.js";
+import {
+  embeddedFonts,
+  fontFamilyInUse,
+  readFontAsset,
+  type EmbeddedFont,
+} from "../io/fontAsset.js";
+import { isEyeDropperSupported, pickColorFromScreen } from "../lib/eyedropper.js";
 import {
   BUSINESS_INFO_KEYS,
   BUSINESS_INFO_LABELS,
@@ -30,6 +37,17 @@ const INPUT =
 const BUTTON =
   "rounded border border-neutral-600 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-700 disabled:cursor-not-allowed disabled:text-neutral-600 disabled:hover:bg-transparent";
 const ERROR = "mt-1 text-[11px] text-red-400";
+
+/**
+ * The weight/style label the embedded-font list shows: `700 italic` → "Bold Italic".
+ *
+ * Only the two weights and two styles the v1 model stores exist, so this is a total function, and
+ * it says what the *registry* will measure with rather than repeating the file name.
+ */
+function faceLabel(face: Pick<FontFaceRef, "weight" | "style">): string {
+  const weight = face.weight >= 700 ? "Bold" : "Regular";
+  return face.style === "italic" ? `${weight} Italic` : weight;
+}
 
 /** Example copy per field, so the form says what belongs where without a paragraph of help. */
 const BUSINESS_INFO_PLACEHOLDERS: Readonly<Record<(typeof BUSINESS_INFO_KEYS)[number], string>> = {
@@ -95,16 +113,22 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
   const executeCommand = useDocumentStore((state) => state.executeCommand);
   const setSelection = useDocumentStore((state) => state.setSelection);
   const setAsset = useAssetStore((state) => state.setAsset);
+  const assetBytes = useAssetStore((state) => state.assets);
 
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [colorMessage, setColorMessage] = useState<string | null>(null);
   const [fontMessage, setFontMessage] = useState<string | null>(null);
+  const [fontImportMessage, setFontImportMessage] = useState<string | null>(null);
+  const [fontImporting, setFontImporting] = useState(false);
   const [snippetName, setSnippetName] = useState("");
   const [snippetMessage, setSnippetMessage] = useState<string | null>(null);
   const [infoDraft, setInfoDraft] = useState<BusinessInfoDraft>(() => businessInfoDraft(savedInfo));
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fontFileRef = useRef<HTMLInputElement | null>(null);
+
+  const imported = useMemo(() => embeddedFonts(doc, assetBytes), [doc, assetBytes]);
 
   useEffect(() => {
     if (!open || variant === "inline") return;
@@ -255,6 +279,59 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
     );
   };
 
+  /**
+   * Imports one picked `.ttf`/`.otf` (issue #477).
+   *
+   * The seam is `io/fontAsset`'s: it validates the magic bytes, caps the size, parses the face
+   * from the file's own tables and hashes the bytes. Nothing is written until all of that passed,
+   * so a corrupt file leaves the document and the side-car exactly as they were. The bytes go into
+   * the side-car first and the declaration second, so the canvas can paint the face on the very
+   * render that adds it; registration needs both and happens in `useFontRegistry`, not here — one
+   * registration path, the one the layout engine measured with.
+   */
+  const importFontFile = async (file: File) => {
+    setFontImportMessage(null);
+    setFontImporting(true);
+    try {
+      const font = await readFontAsset(file);
+      if (Object.hasOwn(doc.assets, font.asset.id)) {
+        setFontImportMessage(`${font.face.family} is already embedded in this document.`);
+        return;
+      }
+      setAsset(font.asset.id, font.bytes);
+      executeCommand({ type: "AddFontAsset", asset: font.asset });
+      setFontImportMessage(
+        `Added ${font.face.family} (${faceLabel(font.face)}). It now travels inside this document, on this page and in the PDF export.`,
+      );
+    } catch (error) {
+      setFontImportMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFontImporting(false);
+    }
+  };
+
+  /**
+   * Removes an embedded font no text resolves to.
+   *
+   * `fontFamilyInUse` walks the same cascade layout resolves runs through, so "unused" means the
+   * removal cannot change what any run renders. The bytes are deliberately left in the side-car:
+   * undoing the removal restores the declaration and the very same bytes, and `assetsForDocument`
+   * only writes assets the document declares.
+   */
+  const removeEmbeddedFont = (font: EmbeddedFont) => {
+    setFontImportMessage(null);
+    if (font.face !== null && fontFamilyInUse(doc, font.face.family)) {
+      setFontImportMessage(
+        `${font.face.family} is still used by text in this document. Change those runs to another font first, then remove it.`,
+      );
+      return;
+    }
+    executeCommand({ type: "RemoveFontAsset", assetId: font.assetId });
+    setFontImportMessage(
+      `Removed ${font.face === null ? font.filename : font.face.family}. Undo restores it.`,
+    );
+  };
+
   const deleteSnippet = async (snippetId: string) => {
     setSnippetMessage(null);
     if (!(await removeSnippet(snippetId))) {
@@ -365,6 +442,27 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
             }}
             className={`${INPUT} w-24`}
           />
+          {/* EyeDropper (#484): fill the hex field from the screen; Add is still the commit. */}
+          {isEyeDropperSupported() && (
+            <button
+              type="button"
+              data-testid="brand-color-pick"
+              title="Pick a brand colour from the screen"
+              aria-label="Pick a brand colour from the screen"
+              onClick={() => {
+                void pickColorFromScreen()
+                  .then((hex) => {
+                    if (hex === null) return;
+                    setDraft(hex);
+                    setError(null);
+                  })
+                  .catch(() => undefined);
+              }}
+              className={BUTTON}
+            >
+              Pick
+            </button>
+          )}
           <button
             type="button"
             data-testid="brand-color-add"
@@ -448,6 +546,86 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
             className="mt-1 text-[11px] text-neutral-400"
           >
             {fontMessage}
+          </p>
+        )}
+      </section>
+
+      <section className={SECTION} data-testid="embedded-fonts-section">
+        <h2 className={SECTION_TITLE}>Embedded fonts</h2>
+        <p className="mb-1.5 text-[10px] leading-snug text-neutral-400">
+          A borrowed .ttf or .otf travels inside this document, so the PDF and any other machine see
+          the face you designed with.
+        </p>
+        <div className="mb-2 flex items-center gap-1">
+          <input
+            ref={fontFileRef}
+            data-testid="font-import-input"
+            type="file"
+            accept=".ttf,.otf"
+            aria-label="Import a font file"
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              // Reset first: picking the same file twice must fire another change event.
+              event.target.value = "";
+              if (file !== undefined) void importFontFile(file);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="font-import"
+            onClick={() => fontFileRef.current?.click()}
+            disabled={fontImporting}
+            title="Embed a .ttf or .otf file in this document"
+            className={BUTTON}
+          >
+            {fontImporting ? "Importing…" : "Import font…"}
+          </button>
+          <span className="ml-auto text-[10px] text-neutral-400">{imported.length} embedded</span>
+        </div>
+        {imported.length === 0 ? (
+          <p className="text-[11px] text-neutral-400">No imported fonts in this document.</p>
+        ) : (
+          <ul className="space-y-1">
+            {imported.map((font) => {
+              const inUse = font.face !== null && fontFamilyInUse(doc, font.face.family);
+              return (
+                <li key={font.assetId} className="flex items-center gap-1">
+                  <span
+                    className="min-w-0 flex-1 truncate text-[11px] text-neutral-200"
+                    title={font.filename}
+                  >
+                    {font.face === null ? font.filename : font.face.family}
+                    <span className="text-neutral-400">
+                      {font.face === null ? " · unreadable" : ` · ${faceLabel(font.face)}`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid={`font-remove-${font.assetId}`}
+                    onClick={() => removeEmbeddedFont(font)}
+                    disabled={inUse}
+                    title={
+                      inUse
+                        ? `${font.face?.family ?? "This font"} is used by text in this document`
+                        : "Remove from this document (undo restores it)"
+                    }
+                    className={BUTTON}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {fontImportMessage !== null && (
+          <p
+            data-testid="font-import-message"
+            role="status"
+            className="mt-1 text-[11px] leading-snug text-neutral-400"
+          >
+            {fontImportMessage}
           </p>
         )}
       </section>

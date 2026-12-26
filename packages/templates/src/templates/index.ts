@@ -17,6 +17,11 @@ export { NEWSLETTER_ID, buildNewsletter } from "./newsletter.js";
 export { EVENT_FLYER_ID, buildEventFlyer } from "./eventFlyer.js";
 export { BUSINESS_CARDS_ID, buildBusinessCards } from "./businessCards.js";
 export { GREETING_CARD_ID, buildGreetingCard } from "./greetingCard.js";
+export {
+  GREETING_CARD_QUARTER_FOLD_ID,
+  QUARTER_FOLD_PANEL,
+  buildGreetingCardQuarterFold,
+} from "./greetingCardQuarterFold.js";
 export { CERTIFICATE_ID, buildCertificate } from "./certificate.js";
 export { POSTCARD_ID, buildPostcard } from "./postcard.js";
 export { NAME_BADGES_ID, buildNameBadges } from "./nameBadges.js";

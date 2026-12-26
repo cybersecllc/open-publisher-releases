@@ -27,7 +27,18 @@ test("print media renders sheets, not the editor", async ({ page }) => {
 
   await page.emulateMedia({ media: "print" });
 
-  for (const chrome of ["toolbar", "pages-rail", "inspector", "status-bar", "ruler-x", "ruler-y"]) {
+  for (const chrome of [
+    "toolbar",
+    "pages-rail",
+    "inspector",
+    "status-bar",
+    "ruler-x",
+    "ruler-y",
+    "quick-format-bar",
+    "canvas-mode-banner",
+    "toast-host",
+    "ruler-corner",
+  ]) {
     await expect(page.getByTestId(chrome), `${chrome} is still on the sheet`).toBeHidden();
   }
 

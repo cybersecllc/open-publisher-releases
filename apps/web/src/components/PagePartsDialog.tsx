@@ -8,6 +8,15 @@
  * undoable `AddObjects` through the single `useDocumentStore`; Ctrl+Z removes the whole group.
  */
 import { useEffect, useState, type ReactElement } from "react";
+import {
+  CALENDAR_MAX_YEAR,
+  CALENDAR_MIN_YEAR,
+  DEFAULT_CALENDAR_MONTH,
+  monthName,
+  normalizeCalendarMonth,
+  type CalendarMonth,
+  type CalendarWeekStart,
+} from "@opub/templates";
 
 import { useDocumentStore } from "../state/documentStore.js";
 import { newObjectId } from "../state/newDocument.js";
@@ -19,6 +28,9 @@ import {
   pagePartPreview,
   type PagePartPreview,
 } from "../templates/pageParts.js";
+
+/** The one part the month selectors apply to (#490). */
+const CALENDAR_PART_ID = "monthly-calendar";
 
 /** Swatches the card offers; the text field still accepts any `#RRGGBB`. */
 const SWATCHES: ReadonlyArray<string> = [
@@ -131,13 +143,15 @@ function previewSvg(preview: PagePartPreview): ReactElement {
 export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
   const [partId, setPartId] = useState<string>(PAGE_PART_GALLERY[0]?.id ?? "pull-quote");
   const [accent, setAccent] = useState(DEFAULT_PART_ACCENT);
+  const [calendar, setCalendar] = useState<CalendarMonth>(DEFAULT_CALENDAR_MONTH);
   const [insertError, setInsertError] = useState<string | null>(null);
 
-  // A fresh open starts from the documented defaults; no half-typed colour is carried over.
+  // A fresh open starts from the documented defaults; no half-typed colour or month is carried over.
   useEffect(() => {
     if (!open) return;
     setPartId(PAGE_PART_GALLERY[0]?.id ?? "pull-quote");
     setAccent(DEFAULT_PART_ACCENT);
+    setCalendar(DEFAULT_CALENDAR_MONTH);
     setInsertError(null);
   }, [open]);
 
@@ -154,7 +168,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
 
   const accentValid = COLOR_PATTERN.test(accent);
   const entry = pagePartEntry(partId);
-  const preview = entry === undefined ? null : pagePartPreview(entry.id, accent);
+  const preview = entry === undefined ? null : pagePartPreview(entry.id, accent, calendar);
 
   const insert = (): void => {
     if (!accentValid) {
@@ -175,6 +189,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
         pageIndex: state.activePageIndex,
         idPrefix,
         accentColor: accent,
+        ...(entry.id === CALENDAR_PART_ID ? { calendar } : {}),
       });
       state.executeCommand(command);
       // The group's id is the whole part: selecting it selects every frame the group carries.
@@ -280,6 +295,76 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
             </span>
           )}
         </div>
+
+        {entry?.id === CALENDAR_PART_ID && (
+          <div
+            data-testid="page-part-calendar-controls"
+            className="mt-3 flex flex-wrap items-end gap-3"
+          >
+            <label className="flex flex-col gap-1 text-xs text-neutral-300">
+              Month
+              <select
+                data-testid="page-part-calendar-month"
+                aria-label="Calendar month"
+                value={calendar.month}
+                onChange={(event) =>
+                  setCalendar(
+                    normalizeCalendarMonth({ ...calendar, month: Number(event.target.value) }),
+                  )
+                }
+                className="rounded border border-neutral-600 bg-neutral-900 px-2 py-1 text-xs text-neutral-200"
+              >
+                {Array.from({ length: 12 }, (_unused, index) => index + 1).map((month) => (
+                  <option key={month} value={month}>
+                    {monthName(month)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-neutral-300">
+              Year
+              <input
+                data-testid="page-part-calendar-year"
+                aria-label="Calendar year"
+                type="number"
+                min={CALENDAR_MIN_YEAR}
+                max={CALENDAR_MAX_YEAR}
+                step={1}
+                value={calendar.year}
+                onChange={(event) => {
+                  if (event.target.value.trim() === "") return;
+                  const parsed = Number(event.target.value);
+                  if (!Number.isFinite(parsed)) return;
+                  setCalendar(normalizeCalendarMonth({ ...calendar, year: parsed }));
+                }}
+                className="w-20 rounded border border-neutral-600 bg-neutral-900 px-2 py-1 text-right font-mono text-xs text-neutral-200 tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-neutral-300">
+              Week starts
+              <select
+                data-testid="page-part-calendar-week-start"
+                aria-label="Calendar week start"
+                value={calendar.weekStart}
+                onChange={(event) =>
+                  setCalendar(
+                    normalizeCalendarMonth({
+                      ...calendar,
+                      weekStart: event.target.value as CalendarWeekStart,
+                    }),
+                  )
+                }
+                className="rounded border border-neutral-600 bg-neutral-900 px-2 py-1 text-xs text-neutral-200"
+              >
+                <option value="sunday">Sunday</option>
+                <option value="monday">Monday</option>
+              </select>
+            </label>
+            <span className="pb-1 text-xs text-neutral-400">
+              {`Years ${String(CALENDAR_MIN_YEAR)}-${String(CALENDAR_MAX_YEAR)}`}
+            </span>
+          </div>
+        )}
 
         {insertError !== null && (
           <p data-testid="page-part-error" role="alert" className="mt-3 text-xs text-red-400">

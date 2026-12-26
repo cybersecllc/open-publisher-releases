@@ -218,6 +218,13 @@ body,
   [data-testid="guide-draft"],
   [data-testid="selection-overlay"],
   [data-testid="smart-guides"],
+  /* Text-flow chain arrows (#194); the overflow badge rides the same overlay. */
+  [data-testid="text-flow-overlay"],
+  /* Overlays added in v0.3.0 that float above the canvas and would otherwise print (#461). */
+  [data-testid="quick-format-bar"],
+  [data-testid="canvas-mode-banner"],
+  [data-testid="toast-host"],
+  [data-testid="ruler-corner"],
   [data-testid="page-grid"],
   [data-testid="panel-label"],
   [data-testid="file-drop-overlay"],
@@ -280,4 +287,57 @@ body,
     width: 100% !important;
     height: 100% !important;
   }
+}
+
+/*
+ * Preview Mode (#479): the page on its own, sized and zoomed as the user left it.
+ *
+ * `App` mirrors the store's `previewMode` onto the shell as `data-preview="on"`, and this block is
+ * what that flag hides. It is the same list of non-printing chrome the `@media print` block above
+ * hides — the ids are deliberately the same ones, so a piece of chrome cannot be "print-only chrome"
+ * and invisible in one mode but a stray panel in the other (`tests/unit/preview-mode.test.ts`
+ * compares the two lists, minus the two *modal* ids: an open dialog is a dialog, not chrome, and
+ * hiding one while it holds focus would trap the user).
+ *
+ * Nothing here is a document change: the flag is one boolean on the store, the panels stay mounted
+ * (so drawers, scroll positions and selections come back exactly as they were), and `W`, `Escape`
+ * or the floating `preview-exit` control clears the flag again. Because it is a stylesheet rule and
+ * not a re-render of the tree, `layoutDocument` never runs: the page that is proofed is the page
+ * that was already painted.
+ */
+[data-preview="on"]
+  :is(
+    [data-testid="toolbar"],
+    [data-testid="left-studio-rail"],
+    [data-testid="studio-drawer"],
+    [data-testid="pages-rail"],
+    [data-testid="inspector"],
+    [data-testid="status-bar"],
+    [data-testid="ruler-x"],
+    [data-testid="ruler-y"],
+    [data-testid="skip-link"],
+    [data-testid="marquee"],
+    [data-testid="guide-line"],
+    [data-testid="guide-draft"],
+    [data-testid="selection-overlay"],
+    [data-testid="smart-guides"],
+    [data-testid="text-flow-overlay"],
+    [data-testid="quick-format-bar"],
+    [data-testid="canvas-mode-banner"],
+    [data-testid="toast-host"],
+    [data-testid="ruler-corner"],
+    [data-testid="page-grid"],
+    [data-testid="panel-label"],
+    [data-testid="file-drop-overlay"]
+  ) {
+  display: none !important;
+}
+
+/*
+ * Clip every sheet to its trim box (#479). The live page paints objects parked outside the trim
+ * (`overflowVisible` in `PageView`); under Preview Mode that bleed belongs to the pasteboard, not to
+ * the proof, so the sheet itself is the clip. `!important` because the sheet is inline geometry.
+ */
+[data-preview="on"] [data-testid="page"] {
+  overflow: hidden !important;
 }

@@ -72,7 +72,12 @@ export function syncWindowTitle(title: string, options: WindowTitleOptions = {})
   const window = desktopWindow();
   if (window?.setTitle) {
     try {
-      window.setTitle(next);
+      // `setTitle` answers with a promise that rejects when the capability grant is missing
+      // (#459): Tauri v2 refuses `core:window:set-title` before it reaches the OS. The sync throw
+      // below only covers a shell that is not a window API at all, so the rejection is handled
+      // here — `void` marks the promise as deliberately detached and the title stays cosmetic,
+      // exactly like a browser with no shell.
+      void Promise.resolve(window.setTitle(next)).catch(() => undefined);
     } catch {
       // Title sync is cosmetic; the document must keep working if the shell refuses it.
     }

@@ -18,13 +18,16 @@
  * of the story. This is the inverse of the breaker's contract and stays correct because the layout
  * we place the caret against is the layout of the *same* draft text.
  */
-import type {
-  Command,
-  Document,
-  Paragraph,
-  TextFrameObject,
-  TextRun,
-  UpdateText,
+import {
+  MAX_LETTER_SPACING_PT,
+  MIN_LETTER_SPACING_PT,
+  type Command,
+  type Document,
+  type Paragraph,
+  type TextFrameObject,
+  type TextRun,
+  type TextTransform,
+  type UpdateText,
 } from "@opub/core";
 import {
   layoutDocument,
@@ -166,6 +169,8 @@ function firstRunStyle(paragraph: Paragraph): Record<string, unknown> {
     "italic",
     "underline",
     "strikethrough",
+    "letterSpacingPt",
+    "textTransform",
     "color",
   ] as const) {
     if (run[key] !== undefined) style[key] = run[key];
@@ -310,6 +315,10 @@ export interface RunFormatPatch {
   italic?: TextRun["italic"];
   underline?: TextRun["underline"];
   strikethrough?: TextRun["strikethrough"];
+  /** Tracking in points (#481); `0` is the resolved default and widens nothing. */
+  letterSpacingPt?: TextRun["letterSpacingPt"];
+  /** Non-destructive text case (#481); the glyphs are shaped, the story text is never rewritten. */
+  textTransform?: TextRun["textTransform"];
   color?: TextRun["color"];
 }
 
@@ -325,6 +334,43 @@ export function normalizeFontSizePt(value: number): number {
   if (!Number.isFinite(value)) return CHARACTER_SIZE_MIN_PT;
   const clamped = Math.min(CHARACTER_SIZE_MAX_PT, Math.max(CHARACTER_SIZE_MIN_PT, value));
   return Math.round(clamped);
+}
+
+/**
+ * The tracking band the controls offer, in points — the schema's own inclusive bounds (#481), not a
+ * narrower editorial choice. A control that clamped to something wider would send a value the
+ * validator rejects, and the edit would vanish with no undo step to blame.
+ */
+export const LETTER_SPACING_MIN_PT = MIN_LETTER_SPACING_PT;
+export const LETTER_SPACING_MAX_PT = MAX_LETTER_SPACING_PT;
+
+/**
+ * Clamps tracking into the schema's band and keeps two decimals, so a typed `1.25` pt stays `1.25`
+ * instead of carrying binary-float noise into the document. A non-finite entry reads as `0` — the
+ * resolved default — rather than as an out-of-range number.
+ */
+export function normalizeLetterSpacingPt(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const clamped = Math.min(LETTER_SPACING_MAX_PT, Math.max(LETTER_SPACING_MIN_PT, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * The four cases the schema accepts, in picker order (#481). The labels are the user-facing names
+ * the issue asks for; the values are exactly `TextTransformSchema`'s enum, so a selection can be
+ * written without a translation table.
+ */
+export const TEXT_TRANSFORM_OPTIONS = [
+  { value: "none", label: "Normal" },
+  { value: "uppercase", label: "UPPERCASE" },
+  { value: "lowercase", label: "lowercase" },
+  { value: "capitalize", label: "Title Case" },
+] as const satisfies readonly { readonly value: TextTransform; readonly label: string }[];
+
+/** A `TextTransform` for a picker value, or `null` when it is not one of the four. */
+export function normalizeTextTransform(value: string): TextTransform | null {
+  const match = TEXT_TRANSFORM_OPTIONS.find((option) => option.value === value);
+  return match === undefined ? null : match.value;
 }
 
 /**
@@ -668,7 +714,11 @@ export function runCaretX(run: LayoutRun, count: number, advance: AdvanceFn): nu
   if (count <= 0) return run.x;
   if (count >= codePointCount(run.text)) return run.x + run.widthPt;
   const prefix = [...run.text].slice(0, count).join("");
-  return run.x + advance(run.resolvedFace, prefix, run.fontSizePt);
+  // Tracking adds one gap between each pair of glyphs, so `count` glyphs to the left of the caret
+  // carry `count - 1` gaps — the same `(n - 1)` convention the layout uses when it reserves the
+  // run's width. The end-of-run case above already returns that reserved width.
+  const gaps = Math.max(0, count - 1) * run.letterSpacingPt;
+  return run.x + advance(run.resolvedFace, prefix, run.fontSizePt) + gaps;
 }
 
 /**

@@ -12,7 +12,7 @@
  *
  * A social platform describes its canvases in pixels, not on paper. Those canvases assume the CSS
  * reference pixel: `1 in = 96 px` (CSS Images 3 §4.1), and the document's canonical ratio is
- * `1 in = 72 pt`, so `1 px = 72 / 96 = 0.75 pt` exactly. The four social presets are therefore
+ * `1 in = 72 pt`, so `1 px = 72 / 96 = 0.75 pt` exactly. The pixel-canvas presets are therefore
  * authored in points as an exact multiplication of the published pixel size — no rounding, no
  * inches in the middle:
  *
@@ -22,6 +22,13 @@
  * | `social-story`    | 1080 × 1920     | 810 × 1440      |
  * | `social-landscape`| 1920 × 1080     | 1440 × 810      |
  * | `social-link-card`| 1200 × 628      | 900 × 471       |
+ *
+ * The email header is the same kind of canvas — a mail client sizes the banner it frames in pixels,
+ * not on paper — so it comes from the same px → pt mapping (#471):
+ *
+ * | preset id      | mail canvas | points  | arithmetic            |
+ * | -------------- | ----------- | ------- | --------------------- |
+ * | `email-header` | 600 × 200   | 450 × 150 | `600 × 72 / 96`, `200 × 72 / 96` |
  *
  * `ptFromPx` below is the only conversion, and the presets are the only place pixels appear: once
  * a size is chosen the editor stores points like every other page. Export at 96 dpi (the default
@@ -68,6 +75,7 @@ export const PAGE_SIZE_PRESET_IDS = [
   "social-story",
   "social-landscape",
   "social-link-card",
+  "email-header",
 ] as const;
 
 export type PageSizePresetId = (typeof PAGE_SIZE_PRESET_IDS)[number];
@@ -88,6 +96,19 @@ export const SOCIAL_PRESET_PX = {
 export type SocialPresetId = keyof typeof SOCIAL_PRESET_PX;
 
 /**
+ * Mail-client banner sizes, in pixels (#471). An email header is the same kind of canvas as a social
+ * post — the client frames it in CSS pixels — so it uses the same `ptFromPx` mapping and lives in
+ * its own map only because "social" would be the wrong word for it.
+ *
+ * 600 × 200 px → 600 × 72 / 96 = 450 pt wide, 200 × 72 / 96 = 150 pt tall, both exact.
+ */
+export const EMAIL_PRESET_PX = {
+  "email-header": { widthPx: 600, heightPx: 200 },
+} as const;
+
+export type EmailPresetId = keyof typeof EMAIL_PRESET_PX;
+
+/**
  * Converts CSS pixels to points: `px × 72 / 96 = px × 0.75`, exact for every preset below
  * (1080 → 810, 1920 → 1440, 1200 → 900, 628 → 471).
  */
@@ -97,6 +118,11 @@ export function ptFromPx(px: number): number {
 
 function socialSize(id: SocialPresetId): { widthPt: number; heightPt: number } {
   const { widthPx, heightPx } = SOCIAL_PRESET_PX[id];
+  return { widthPt: ptFromPx(widthPx), heightPt: ptFromPx(heightPx) };
+}
+
+function emailSize(id: EmailPresetId): { widthPt: number; heightPt: number } {
+  const { widthPx, heightPx } = EMAIL_PRESET_PX[id];
   return { widthPt: ptFromPx(widthPx), heightPt: ptFromPx(heightPx) };
 }
 
@@ -121,6 +147,7 @@ const PRESET_LABELS: Record<PageSizePresetId, string> = {
   "social-story": "Portrait story (1080 × 1920 px)",
   "social-landscape": "Landscape post (1920 × 1080 px)",
   "social-link-card": "Link card (1200 × 628 px)",
+  "email-header": "Email header (600 × 200 px)",
 };
 
 /** Dimensions of every preset, in points. Paper comes from core; social is derived once here. */
@@ -139,6 +166,7 @@ export const PAGE_SIZE_PRESET_SIZES: Readonly<
   "social-story": socialSize("social-story"),
   "social-landscape": socialSize("social-landscape"),
   "social-link-card": socialSize("social-link-card"),
+  "email-header": emailSize("email-header"),
 };
 
 export const PAGE_SIZE_PRESETS: readonly PageSizePreset[] = PAGE_SIZE_PRESET_IDS.map((id) => ({

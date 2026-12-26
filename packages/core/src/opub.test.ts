@@ -28,10 +28,12 @@ import {
   MAX_ENTRIES,
   MAX_MANIFEST_UNCOMPRESSED_BYTES,
   MAX_TOTAL_UNCOMPRESSED_BYTES,
+  PREVIEW_ASSET_ID,
   OpubError,
   deserializeOpub,
   serializeOpub,
   sha256Hex,
+  withPreviewAsset,
 } from "./opub.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -228,17 +230,25 @@ function validFiles(document: Document = makeDocument()): Record<string, Uint8Ar
 
 const assetsMap = () => ({ "png-1": PNG_BYTES, "font-1": FONT_BYTES });
 
+/** The same document, plus `PREVIEW_BYTES` declared as its page-1 thumbnail (issue #472). */
+const documentWithPreview = () => withPreviewAsset(makeDocument(), Uint8Array.from(PREVIEW_BYTES));
+
+/** `assetsMap` plus the bytes the declared thumbnail names — the writer needs both. */
+const assetsMapWithPreview = () => ({
+  ...assetsMap(),
+  [PREVIEW_ASSET_ID]: Uint8Array.from(PREVIEW_BYTES),
+});
+
 // ---------------------------------------------------------------------------------------------
 // serializeOpub
 // ---------------------------------------------------------------------------------------------
 
 describe("serializeOpub", () => {
   it("round-trips a document with a PNG and a font asset: document deep-equal, bytes identical", () => {
-    const document = makeDocument();
+    const document = documentWithPreview();
     const archive = serializeOpub({
       document,
-      assets: assetsMap(),
-      preview: PREVIEW_BYTES,
+      assets: assetsMapWithPreview(),
       appVersion: "1.2.3",
       now: FIXED_NOW,
     });
@@ -248,7 +258,9 @@ describe("serializeOpub", () => {
     expect(result.document).toEqual(document);
     expect(Buffer.from(result.assets["png-1"]!)).toEqual(Buffer.from(PNG_BYTES));
     expect(Buffer.from(result.assets["font-1"]!)).toEqual(Buffer.from(FONT_BYTES));
-    expect(Object.keys(result.assets).sort()).toEqual(["font-1", "png-1"]);
+    // The thumbnail is one of the declared assets, so it comes back in the same map under its id.
+    expect(Object.keys(result.assets).sort()).toEqual(["font-1", "png-1", PREVIEW_ASSET_ID]);
+    expect(result.document.assets[PREVIEW_ASSET_ID]?.role).toBe("preview");
     expect(Buffer.from(result.preview!)).toEqual(Buffer.from(PREVIEW_BYTES));
     expect(result.manifest).toEqual({
       formatVersion: 1,
@@ -271,9 +283,8 @@ describe("serializeOpub", () => {
 
   it("produces byte-identical archives for the same input and injected clock", () => {
     const input = {
-      document: makeDocument(),
-      assets: assetsMap(),
-      preview: PREVIEW_BYTES,
+      document: documentWithPreview(),
+      assets: assetsMapWithPreview(),
       appVersion: "1.2.3",
       now: FIXED_NOW,
     };
@@ -415,6 +426,74 @@ describe("deserializeOpub", () => {
     const result = deserializeOpub(buildZip(files));
 
     expect(result.document).toEqual(makeDocument());
+    expect(Object.keys(result.assets).sort()).toEqual(["font-1", "png-1"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// deserializeOpub — a declared preview asset (#472)
+//
+// preview.png is no longer an unchecked extra entry: the document declares it with role "preview"
+// and a digest, so the reader applies the same two rules every other asset gets. Each fixture is
+// built by hand because these are the archives another program could produce.
+// ---------------------------------------------------------------------------------------------
+
+/** The valid archive's file set plus `PREVIEW_BYTES` declared as the page-1 thumbnail. */
+function filesWithPreview(): Record<string, Uint8Array> {
+  return {
+    "manifest.json": jsonBytes(manifestJson()),
+    "document.json": jsonBytes(documentWithPreview()),
+    "preview.png": Uint8Array.from(PREVIEW_BYTES),
+    "assets/png-1.png": PNG_BYTES,
+    "assets/font-1.ttf": FONT_BYTES,
+  };
+}
+
+describe("deserializeOpub — a declared preview asset", () => {
+  it("reads the thumbnail from the declared asset and verifies its digest", () => {
+    const result = deserializeOpub(buildZip(filesWithPreview()));
+    expect(result.document.assets[PREVIEW_ASSET_ID]?.sha256).toBe(sha256HexOf(PREVIEW_BYTES));
+    expect(Buffer.from(result.preview!)).toEqual(Buffer.from(PREVIEW_BYTES));
+  });
+
+  it("rejects a tampered preview.png with asset-sha256-mismatch", () => {
+    const tampered = Uint8Array.from(PREVIEW_BYTES);
+    tampered[tampered.length - 1]! ^= 0xff;
+    const files = filesWithPreview();
+    files["preview.png"] = tampered;
+
+    let caught: unknown;
+    try {
+      deserializeOpub(buildZip(files));
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(OpubError);
+    expect((caught as OpubError).code).toBe("asset-sha256-mismatch");
+    expect((caught as OpubError).message).toContain('"preview.png"');
+  });
+
+  it("rejects a declared preview whose entry is missing with missing-asset-entry", () => {
+    const files = filesWithPreview();
+    delete files["preview.png"];
+
+    let caught: unknown;
+    try {
+      deserializeOpub(buildZip(files));
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(OpubError);
+    expect((caught as OpubError).code).toBe("missing-asset-entry");
+  });
+
+  it("still returns a legacy undeclared preview.png, with no digest to check it against", () => {
+    // An archive written before thumbnails were declared: the entry is there, the document is not.
+    const files = validFiles();
+    files["preview.png"] = Uint8Array.from(PREVIEW_BYTES);
+    const result = deserializeOpub(buildZip(files));
+    expect(Buffer.from(result.preview!)).toEqual(Buffer.from(PREVIEW_BYTES));
+    expect(result.document.assets[PREVIEW_ASSET_ID]).toBeUndefined();
     expect(Object.keys(result.assets).sort()).toEqual(["font-1", "png-1"]);
   });
 });

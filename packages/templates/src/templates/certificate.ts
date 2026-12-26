@@ -4,7 +4,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
 
 export const CERTIFICATE_ID = "certificate";
 
@@ -22,7 +22,7 @@ export function buildCertificate(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-cert-title": {
           id: "ps-cert-title",
@@ -99,7 +99,7 @@ export function buildCertificate(): DocumentInput {
           color: "#6b6257",
         },
       },
-    },
+    }),
     stories: {
       "s-cert-title": {
         id: "s-cert-title",

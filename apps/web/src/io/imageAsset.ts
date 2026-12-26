@@ -1,5 +1,6 @@
-import { sha256Hex, type AssetEntry } from "@opub/core";
+import { MAX_PDF_ASSET_BYTES, sha256Hex, type AssetEntry } from "@opub/core";
 import { sanitizeSvg } from "@opub/pdf";
+import { PDFDocument } from "pdf-lib";
 
 import { readFileBytes } from "./files.js";
 
@@ -13,13 +14,20 @@ import { readFileBytes } from "./files.js";
  * dimensions omitted — they are optional in `AssetEntrySchema`.
  */
 
-const SUPPORTED_MIME = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml"]);
+const SUPPORTED_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/svg+xml",
+  "application/pdf",
+]);
 
 const MIME_LABEL: Record<string, string> = {
   "image/png": "PNG",
   "image/jpeg": "JPEG",
   "image/webp": "WebP",
   "image/svg+xml": "SVG",
+  "application/pdf": "PDF",
 };
 
 /** PNG's 8-byte signature: `89 50 4E 47 0D 0A 1A 0A`. */
@@ -67,6 +75,9 @@ export function sniffImageType(bytes: Uint8Array): AssetEntry["mimeType"] | null
   if (bytesMatch(bytes, 0, PNG_SIGNATURE)) return "image/png";
   if (bytesMatch(bytes, 0, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (asciiAt(bytes, 0, 4) === "RIFF" && asciiAt(bytes, 8, 4) === "WEBP") return "image/webp";
+  // `%PDF-` at byte 0: the same signature core's `hasPdfSignature` enforces when the container is
+  // written, checked here so a `.pdf` that is not one never reaches the asset store.
+  if (asciiAt(bytes, 0, 5) === "%PDF-") return "application/pdf";
   if (looksLikeSvg(bytes)) return "image/svg+xml";
   return null;
 }
@@ -80,7 +91,7 @@ function assertContentMatchesType(
   const actual = sniffImageType(bytes);
   if (actual === null) {
     throw new Error(
-      `"${filename}" is not a valid image: its content is not PNG, JPEG, WebP or SVG.`,
+      `"${filename}" is not a valid image or PDF: its content is not PNG, JPEG, WebP, SVG or PDF.`,
     );
   }
   if (actual !== declared) {
@@ -106,13 +117,17 @@ function mebibytes(bytes: number): string {
 }
 
 /**
- * Refuses a file over {@link MAX_IMAGE_BYTES}. Called with `File.size` before the bytes are read and
- * again with the actual byte length, so a `Blob` that under-reports its size cannot slip past.
+ * Refuses a file over its format's cap. Called with `File.size` before the bytes are read and again
+ * with the actual byte length, so a `Blob` that under-reports its size cannot slip past. A placed
+ * PDF uses core's {@link MAX_PDF_ASSET_BYTES} — the same limit `serializeOpub` enforces, so a file
+ * the editor accepted can always be written to an `.opub`.
  */
-function assertWithinSizeCap(sizeBytes: number): void {
-  if (sizeBytes > MAX_IMAGE_BYTES) {
+function assertWithinSizeCap(sizeBytes: number, mimeType: string): void {
+  const cap = mimeType === "application/pdf" ? MAX_PDF_ASSET_BYTES : MAX_IMAGE_BYTES;
+  const what = mimeType === "application/pdf" ? "PDF" : "Image";
+  if (sizeBytes > cap) {
     throw new Error(
-      `Image is too large (${mebibytes(sizeBytes)}); the limit is ${mebibytes(MAX_IMAGE_BYTES)}.`,
+      `${what} is too large (${mebibytes(sizeBytes)}); the limit is ${mebibytes(cap)}.`,
     );
   }
 }
@@ -123,6 +138,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   jpeg: "image/jpeg",
   webp: "image/webp",
   svg: "image/svg+xml",
+  pdf: "application/pdf",
 };
 
 /**
@@ -154,12 +170,29 @@ async function intrinsicSize(
   bytes: Uint8Array,
   mimeType: string,
 ): Promise<{ widthPx: number; heightPx: number } | null> {
-  if (mimeType === "image/svg+xml" || typeof createImageBitmap !== "function") return null;
+  // An SVG has no pixel size of its own, and a PDF's page box is not an image's pixel size: the
+  // frame's placed geometry comes from the layout, so both omit the optional fields.
+  if (mimeType === "image/svg+xml" || mimeType === "application/pdf") return null;
+  if (typeof createImageBitmap !== "function") return null;
   try {
     const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mimeType }));
     const size = { widthPx: bitmap.width, heightPx: bitmap.height };
     bitmap.close?.();
     return size;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Page count of a placed PDF, so `validateDocument` can range-check `pdfPageIndex` without the
+ * bytes. Best effort: the signature was already verified by the sniff, and a document that loads
+ * badly simply omits the count (the schema treats it as optional) rather than failing the import.
+ */
+async function pdfPageCount(bytes: Uint8Array): Promise<number | null> {
+  try {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    return doc.getPageCount();
   } catch {
     return null;
   }
@@ -186,13 +219,14 @@ export async function readImageAsset(
   file: File,
 ): Promise<{ asset: AssetEntry; bytes: Uint8Array }> {
   const mimeType = imageMimeType(file);
-  assertWithinSizeCap(file.size);
+  assertWithinSizeCap(file.size, mimeType);
   const bytes = await readFileBytes(file);
-  assertWithinSizeCap(bytes.length);
+  assertWithinSizeCap(bytes.length, mimeType);
   assertContentMatchesType(mimeType as AssetEntry["mimeType"], bytes, file.name);
   if (mimeType === "image/svg+xml") assertSafeSvg(bytes, file.name);
   const sha256 = sha256Hex(bytes);
   const size = await intrinsicSize(bytes, mimeType);
+  const pageCount = mimeType === "application/pdf" ? await pdfPageCount(bytes) : null;
   return {
     bytes,
     asset: {
@@ -201,6 +235,7 @@ export async function readImageAsset(
       mimeType: mimeType as AssetEntry["mimeType"],
       sha256,
       ...(size === null ? {} : size),
+      ...(pageCount === null ? {} : { pdfPageCount: pageCount }),
     },
   };
 }

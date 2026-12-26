@@ -1,5 +1,5 @@
+import { createBrowserImageDownsampler } from "@opub/pdf/image-optimize-browser";
 import { DEFAULT_JPEG_QUALITY } from "@opub/pdf/raster-browser";
-import { createFetchFontLoader } from "@opub/templates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useModalFocus } from "../a11y/dialogFocus.js";
@@ -8,6 +8,8 @@ import { ExportSheetPreview } from "./ExportSheetPreview.js";
 import {
   buildExportPlan,
   controlsFor,
+  createPrintPackage,
+  DEFAULT_IMAGE_QUALITY,
   describeExportPlan,
   EXPORT_MODE_LABELS,
   EXPORT_MODES,
@@ -19,10 +21,15 @@ import {
   EXPORT_PRESETS,
   IMAGE_DPI_LABELS,
   IMAGE_DPIS,
+  IMAGE_QUALITY_LABELS,
+  IMAGE_QUALITY_OPTIONS,
   isImageOutput,
   loadImageOptions,
   parseImageDpi,
   presetFor,
+  printPackageFileName,
+  printPackageGate,
+  PrintPackageBlockedError,
   presetSettings,
   previewPageCount,
   runExport,
@@ -36,10 +43,13 @@ import {
   type ExportPlan,
   type ExportProgress,
   type ImageOptions,
+  type ImageQuality,
   type StorageLike,
 } from "../export/index.js";
 import { useDocumentLayout } from "../hooks/useDocumentLayout.js";
+import { OPUB_APP_VERSION } from "../version.js";
 import { assetsForDocument, currentAssets } from "../io/assetStore.js";
+import { createDocumentFontLoader } from "../io/fontAsset.js";
 import {
   mergedPageBudget,
   mergedPdfFileName,
@@ -90,6 +100,7 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
     loadImageOptions(browserStorage()),
   );
   const [quality, setQuality] = useState<number>(DEFAULT_JPEG_QUALITY);
+  const [imageQuality, setImageQuality] = useState<ImageQuality>(DEFAULT_IMAGE_QUALITY);
   const [mode, setMode] = useState<ExportMode>("standard");
   const [pageRange, setPageRange] = useState("all");
   const [bleed, setBleed] = useState(false);
@@ -106,7 +117,19 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
   const mountedRef = useRef(true);
   const nextRunId = useRef(0);
 
-  const loadFont = useMemo(() => createFetchFontLoader(`${import.meta.env.BASE_URL}fonts`), []);
+  /**
+   * The exporter's face loader: an embedded font is served from the document's own bytes (by asset
+   * id), a bundled face from `/fonts` — issue #477. Without this an export that used an imported
+   * font would ask for `/fonts/asset_ab12….ttf` and fail although the canvas had painted it.
+   */
+  const loadFont = useMemo(() => createDocumentFontLoader(), []);
+
+  /**
+   * The browser raster backend for M9.2 downsampling: `createImageBitmap` + `OffscreenCanvas` (or
+   * a detached `<canvas>`). Memoised so a re-render keeps the same function identity, and never
+   * imported from the package barrel, which must stay free of canvas globals.
+   */
+  const downsampleImage = useMemo(() => createBrowserImageDownsampler(), []);
 
   // Modal focus contract (#40, A10): focus moves to the first control, Tab stays inside, and
   // closing returns focus to the toolbar button that opened the dialog.
@@ -114,6 +137,11 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
   useModalFocus(open, dialogRef);
 
   const running = status.kind === "running";
+  /**
+   * The print-package gate is the export gate (#495): the same preflight report, so the two buttons
+   * cannot disagree, and `null` (fonts still loading) disables packaging rather than guessing.
+   */
+  const printGate = printPackageGate(preflight);
   const pageCount = documentLayout?.document.pages.length ?? 0;
   const output = imageOptions.output;
   const controls = controlsFor(output);
@@ -199,6 +227,7 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
     registration,
     rows,
     cols,
+    imageQuality,
     pageCount,
     title: documentLayout?.document.title ?? "document",
   };
@@ -310,11 +339,12 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
         });
         // The merged PDF is re-parsed inside runMergeExport; the ZIP holds runExport's bytes.
         // A cancelled or unmounted run must not download, even if the bytes arrived anyway.
-        // The ZIP always downloads (there is no native ZIP dialog); a merged PDF takes the
-        // desktop app's native Save PDF dialog when there is one (#183).
+        // Both take the desktop app's native Save dialog when there is one — PDF (#183) and
+        // ZIP (#463) — and fall back to the browser download otherwise.
         if (!isActiveRun(runId)) return;
         let cancelled = false;
-        if (result.kind === "zip") saveZip(result.bytes, result.fileName);
+        if (result.kind === "zip")
+          cancelled = (await saveZip(result.bytes, result.fileName)) === "cancelled";
         else cancelled = (await savePdfForExport(result.bytes, result.fileName)) === "cancelled";
         if (!isActiveRun(runId)) return;
         // A cancelled native dialog wrote nothing: no error line, no false "Saved".
@@ -357,6 +387,9 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
               loadFont,
               // Only the assets the exported document references: a frame with no bytes throws.
               images: assetsForDocument(document, currentAssets()),
+              // Photos are re-encoded at export time for a PDF; an image-per-page export must not
+              // pre-shrink the source it is about to rasterise at the chosen dpi.
+              ...(plan.kind === "pdf" ? { downsampleImage } : {}),
               onProgress: (progress) =>
                 setRunStatus({
                   kind: "running",
@@ -371,8 +404,12 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
           if (!isActiveRun(runId)) return false;
           return (await savePdfForExport(bytes, fileName)) === "saved";
         },
-        save: (file) => {
-          if (isActiveRun(runId)) saveImage(file.bytes, file.mimeType, file.fileName);
+        // One image per page, so each page gets its own save — on desktop a native Save image
+        // dialog pre-filled with that page's numbered name (#463). `false` stops the loop when the
+        // user cancels, so the remaining pages are not written and nothing is thrown.
+        save: async (file) => {
+          if (!isActiveRun(runId)) return false;
+          return (await saveImage(file.bytes, file.mimeType, file.fileName)) !== "cancelled";
         },
         onProgress: (progress) => setRunStatus({ kind: "running", progress }),
       });
@@ -380,6 +417,20 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
       // A cancelled native Save PDF dialog wrote nothing: no error, no false "Saved" (#183).
       if (result.kind === "pdf" && !result.saved) {
         setRunStatus({ kind: "idle" });
+        return;
+      }
+      // Same rule for images (#463): a cancelled Save image dialog stops the run, so only the
+      // images that were actually written may be announced — and none at all is silence.
+      if (result.kind === "image" && result.cancelled) {
+        if (result.saved === 0) {
+          setRunStatus({ kind: "idle" });
+          return;
+        }
+        announce(
+          setRunStatus,
+          "success",
+          `Saved ${result.saved} of ${result.files.length} ${result.format.toUpperCase()} image${result.files.length === 1 ? "" : "s"} at ${result.dpi} dpi; the remaining save dialogs were cancelled.`,
+        );
         return;
       }
       announce(
@@ -397,6 +448,80 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
     }
   };
 
+  /**
+   * "Package for print shop" (#495): one ZIP with the print-ready PDF, the `.opub` source, the font
+   * binaries and OFL notices the layout used, and `PRINT-INSTRUCTIONS.txt`. The container writer is
+   * `@opub/core`'s `packPrintPackage`; this handler supplies the PDF through the same `runExport`
+   * the Export button uses, so the package can never carry a different render.
+   */
+  const startPrintPackage = async (): Promise<void> => {
+    if (documentLayout === null) return;
+
+    const controller = new AbortController();
+    const runId = ++nextRunId.current;
+    runRef.current = { controller, runId };
+    const document = documentLayout.document;
+    const layout = documentLayout.layout;
+    setStatus({
+      kind: "running",
+      progress: { stage: "rendering", message: "Packaging for the print shop…" },
+    });
+    try {
+      const result = await createPrintPackage({
+        document,
+        layout,
+        assets: assetsForDocument(document, currentAssets()),
+        preflight,
+        pageRange,
+        registration,
+        imageQuality,
+        producePdf: async (request) =>
+          (
+            await runExport(document, layout, {
+              request,
+              loadFont,
+              images: assetsForDocument(document, currentAssets()),
+              downsampleImage,
+              onProgress: (progress) =>
+                setStatus({
+                  kind: "running",
+                  progress: { stage: "rendering", message: progress.message },
+                }),
+            })
+          ).bytes,
+        // The dialog's own face loader already answers embedded assets first and bundled faces from
+        // `/fonts`, which is where the OFL notices live too.
+        readBundledFile: async (path) => {
+          const bytes = await loadFont(path);
+          return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        },
+        appVersion: OPUB_APP_VERSION,
+        now: new Date(),
+      });
+      if (!isActiveRun(runId)) return;
+      // The archive goes through the desktop app's native Save dialog when there is one (#463),
+      // and through the browser download otherwise. A cancelled dialog wrote nothing, so the
+      // package is not announced as saved.
+      if ((await saveZip(result.bytes, result.fileName)) === "cancelled") {
+        setStatus({ kind: "idle" });
+        return;
+      }
+      const message = `Packaged ${printPackageFileName(document.title)} — ${result.faces.length} font${result.faces.length === 1 ? "" : "s"}, print PDF and source.`;
+      setStatus({ kind: "done", message });
+      showToast(message, "success");
+    } catch (error) {
+      if (controller.signal.aborted || !isActiveRun(runId)) return;
+      const message =
+        error instanceof PrintPackageBlockedError
+          ? `Preflight blocks the print package: ${error.gate.summary}.`
+          : errorMessage(error);
+      setStatus({ kind: "error", message });
+      showToast(message, "error");
+    } finally {
+      if (runRef.current?.runId === runId) runRef.current = null;
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -408,7 +533,7 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-dialog-title"
-        className="w-full max-w-md rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-baseline justify-between">
@@ -486,6 +611,35 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
                 {EXPORT_OUTPUT_DESCRIPTIONS[output]}
               </span>
             </label>
+
+            {controls.arrangement ? (
+              <label className="block">
+                <span className="mb-1 block text-xs text-neutral-400">Image quality</span>
+                <select
+                  data-testid="export-image-quality"
+                  aria-label="Image quality"
+                  aria-describedby="export-image-quality-description"
+                  value={imageQuality}
+                  disabled={running}
+                  onChange={(event) => setImageQuality(event.target.value as ImageQuality)}
+                  className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                >
+                  {IMAGE_QUALITY_OPTIONS.map((value) => (
+                    <option key={value} value={value}>
+                      {IMAGE_QUALITY_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+                <span
+                  id="export-image-quality-description"
+                  data-testid="export-image-quality-description"
+                  className="mt-1 block text-xs text-neutral-400"
+                >
+                  Photos placed smaller than the preset allows are re-encoded on export. The
+                  original assets and the page layout are never changed.
+                </span>
+              </label>
+            ) : null}
 
             {controls.dpi ? (
               <label className="block">
@@ -728,6 +882,21 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
                 className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:opacity-50"
               >
                 {running ? "Cancel export" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                data-testid="export-package"
+                data-blocked={printGate.canExport ? "false" : "true"}
+                title={
+                  printGate.canExport
+                    ? "One ZIP with the print-ready PDF, the source, the fonts and print instructions"
+                    : `Preflight: ${printGate.summary}`
+                }
+                disabled={running || !printGate.canExport || documentLayout === null}
+                onClick={() => void startPrintPackage()}
+                className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:opacity-50"
+              >
+                Package for print shop (.zip)
               </button>
               <button
                 type="button"

@@ -9,7 +9,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./raster": "./src/raster.ts",
-    "./raster-browser": "./src/rasterBrowser.ts"
+    "./raster-browser": "./src/rasterBrowser.ts",
+    "./image-optimize-node": "./src/imageOptimizeNode.ts",
+    "./image-optimize-browser": "./src/imageOptimizeBrowser.ts"
   },
   "dependencies": {
     "@opub/core": "workspace:*",

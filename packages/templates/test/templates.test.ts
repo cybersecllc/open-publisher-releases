@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   BUNDLED_FAMILIES,
   BUNDLED_FONTS,
+  QUARTER_FOLD_PANEL,
   TEMPLATE_IDS,
   TEMPLATE_MANIFEST,
   createTemplate,
@@ -348,6 +349,45 @@ describe("structural intent", () => {
       "Street",
       "CityStateZip",
     ]);
+  });
+
+  it("imposes the quarter-fold card as four panels of a twice-folded Letter sheet", () => {
+    const doc = docs.get("greeting-card-quarter-fold")!;
+    // One page per finished panel: front cover, inside upper, inside lower, back cover.
+    expect(doc.pages).toHaveLength(4);
+    expect(doc.pages.map((page) => page.id)).toEqual([
+      "pg-qgc-front",
+      "pg-qgc-inside-upper",
+      "pg-qgc-inside-lower",
+      "pg-qgc-back",
+    ]);
+
+    // US Letter is 612 × 792 pt; a quarter fold is two half-folds, so the panel is half in both
+    // directions: 612 / 2 = 306 pt (4.25 in) wide, 792 / 2 = 396 pt (5.5 in) tall.
+    expect(doc.pageSetup.widthPt).toBe(612 / 2);
+    expect(doc.pageSetup.heightPt).toBe(792 / 2);
+    expect(doc.pageSetup.widthPt).toBe(4.25 * 72);
+    expect(doc.pageSetup.heightPt).toBe(5.5 * 72);
+    expect(doc.pageSetup.widthPt).toBe(QUARTER_FOLD_PANEL.widthPt);
+    expect(doc.pageSetup.heightPt).toBe(QUARTER_FOLD_PANEL.heightPt);
+    // Four such panels tile the sheet exactly, with no remainder to trim.
+    expect(doc.pageSetup.widthPt * 2).toBe(612);
+    expect(doc.pageSetup.heightPt * 2).toBe(792);
+
+    for (const page of doc.pages) {
+      expect(page.panelLabels, page.id).toEqual([]);
+      expect(page.masterPageId ?? null, page.id).toBeNull();
+      for (const object of page.objects) {
+        expect(object.x, `${page.id} ${object.id}`).toBeGreaterThanOrEqual(0);
+        expect(object.y, `${page.id} ${object.id}`).toBeGreaterThanOrEqual(0);
+        expect(object.x + object.width, `${page.id} ${object.id}`).toBeLessThanOrEqual(
+          doc.pageSetup.widthPt,
+        );
+        expect(object.y + object.height, `${page.id} ${object.id}`).toBeLessThanOrEqual(
+          doc.pageSetup.heightPt,
+        );
+      }
+    }
   });
 
   it("folds the greeting card down the centre on both sides", () => {

@@ -91,4 +91,40 @@ describe("syncWindowTitle", () => {
     expect(applied).toBe("Spring flyer * — Open Publisher");
     expect(titles).toEqual(["Spring flyer * — Open Publisher"]);
   });
+
+  it("survives a shell that refuses the title promise (#459)", async () => {
+    // Tauri v2 answers `setTitle` with a promise that rejects when the capability grant is
+    // missing — the failure the installed v0.3.0 build shipped with. A synchronous try/catch
+    // cannot see it, and an unhandled rejection fails this whole run, so the sync helper must
+    // detach the promise deliberately. The title is still decided and the editor still works.
+    let calls = 0;
+    (globalThis as { __TAURI__?: unknown }).__TAURI__ = {
+      window: {
+        getCurrentWindow: () => ({
+          setTitle: () => {
+            calls += 1;
+            return Promise.reject(new Error("window.set_title not allowed"));
+          },
+        }),
+      },
+    };
+
+    expect(syncWindowTitle("Spring flyer")).toBe("Spring flyer — Open Publisher");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toBe(1);
+  });
+
+  it("keeps the editor working when the shell throws before any promise exists", () => {
+    (globalThis as { __TAURI__?: unknown }).__TAURI__ = {
+      window: {
+        getCurrentWindow: () => ({
+          setTitle: () => {
+            throw new Error("no window");
+          },
+        }),
+      },
+    };
+
+    expect(syncWindowTitle("Spring flyer")).toBe("Spring flyer — Open Publisher");
+  });
 });

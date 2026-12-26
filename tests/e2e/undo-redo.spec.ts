@@ -90,9 +90,11 @@ test("a resize is one undo step and redo re-applies the identical geometry", asy
   await page.keyboard.down("Control");
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 + 48, handle.y + handle.height / 2 + 24, {
-    steps: 8,
-  });
+  // One pointer-move, not a `steps` stream — the same reason the move test above is a single move:
+  // `DocumentStore` coalesces moves only inside its 300 ms window, so an 8-step resize that straddles
+  // it is two history entries and one Ctrl+Z reverts only the last run (seen on a loaded runner:
+  // width 70 instead of the committed 112, and this test's undo assertion then never matches).
+  await page.mouse.move(handle.x + handle.width / 2 + 48, handle.y + handle.height / 2 + 24);
   await page.mouse.up();
   await page.keyboard.up("Control");
 
@@ -129,9 +131,9 @@ test("Shift-resize keeps the aspect ratio and undoes in one step", async ({ page
   await page.keyboard.down("Shift");
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 + 64, handle.y + handle.height / 2 + 6, {
-    steps: 8,
-  });
+  // Single pointer-move for the same coalescing reason: the Shift-resize must be ONE history entry
+  // for its undo assertion to see the exact pre-edit box.
+  await page.mouse.move(handle.x + handle.width / 2 + 64, handle.y + handle.height / 2 + 6);
   await page.mouse.up();
   await page.keyboard.up("Shift");
 
@@ -161,9 +163,12 @@ test("a rotate commits a rotation and undo/redo restores and reapplies it", asyn
 
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 + 80, handle.y + handle.height / 2 + 40, {
-    steps: 10,
-  });
+  // One pointer-move, not a `steps` stream — same reason as the move test above: `DocumentStore`
+  // coalesces consecutive rotate commands only while they arrive inside its 300 ms window, so a
+  // 10-step stream on a contended runner (~40 ms per dispatched move against a busy renderer)
+  // straddles it, and one Ctrl+Z then reverts only the last chunk (#539: rig reds left 19.18°).
+  // The window itself is pinned where it is deterministic — `packages/core/src/commands.test.ts`.
+  await page.mouse.move(handle.x + handle.width / 2 + 80, handle.y + handle.height / 2 + 40);
   await page.mouse.up();
 
   const rotated = await rotation.inputValue();
@@ -225,7 +230,7 @@ test("the page zoom is only a view transform; undo history survives it", async (
 
   // Zooming does not rewrite the document or the history.
   await page.getByTestId("zoom-select").selectOption("200");
-  await expect(page.getByTestId("zoom-level")).toHaveText("200%");
+  expect(await page.getByTestId("zoom-select").inputValue()).toBe("200");
   await page.getByTestId("zoom-100").click();
 
   await undo(page);

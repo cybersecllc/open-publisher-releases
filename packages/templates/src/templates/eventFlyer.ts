@@ -4,7 +4,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
 
 export const EVENT_FLYER_ID = "event-flyer";
 
@@ -22,7 +22,7 @@ export function buildEventFlyer(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-flyer-kicker": {
           id: "ps-flyer-kicker",
@@ -79,7 +79,7 @@ export function buildEventFlyer(): DocumentInput {
           color: "#ffffff",
         },
       },
-    },
+    }),
     stories: {
       "s-flyer-kicker": {
         id: "s-flyer-kicker",

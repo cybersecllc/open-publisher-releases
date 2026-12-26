@@ -42,6 +42,7 @@ import {
 import { useAssetStore } from "../io/assetStore.js";
 import { readImageAsset } from "../io/imageAsset.js";
 import {
+  flipObjectsCommand,
   groupObjectsCommand,
   setObjectLockedCommand,
   ungroupObjectsCommand,
@@ -114,6 +115,17 @@ export function CanvasContextMenu({ anchor, bounds, onClose }: CanvasContextMenu
 
   const arrange = (operation: ZOrderOperation) => {
     if (pageId !== undefined) run(zOrderCommand(pageId, selectedObjectIds, operation));
+  };
+
+  /**
+   * One flip per selected shape/image (#483). Each object is its own `SetObjectStyle`, so the loop
+   * issues one command per object and each flip is its own undo step — the same contract the brand
+   * kit's colour action follows. `selected` is the live objects, so the toggle reads the current
+   * flag rather than assuming the object is unflipped.
+   */
+  const flip = (axis: "horizontal" | "vertical") => {
+    if (pageId === undefined) return;
+    for (const command of flipObjectsCommand(pageId, selected, axis)) run(command);
   };
 
   const replaceImage = async (file: File) => {
@@ -275,6 +287,31 @@ export function CanvasContextMenu({ anchor, bounds, onClose }: CanvasContextMenu
         onClick={() => closeAfter(() => duplicateSelection())}
       >
         Duplicate
+      </button>
+
+      <div className="my-1 border-t border-neutral-700" role="separator" />
+      <p className={MENU_HEADING} aria-hidden="true">
+        Transform
+      </p>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="context-menu-flip-horizontal"
+        disabled={!available.flip}
+        className={MENU_ITEM}
+        onClick={() => closeAfter(() => flip("horizontal"))}
+      >
+        Flip horizontal
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="context-menu-flip-vertical"
+        disabled={!available.flip}
+        className={MENU_ITEM}
+        onClick={() => closeAfter(() => flip("vertical"))}
+      >
+        Flip vertical
       </button>
 
       <div className="my-1 border-t border-neutral-700" role="separator" />

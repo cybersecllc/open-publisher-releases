@@ -20,6 +20,12 @@
  * Family choices follow the bundled faces (`Inter`, `Lora`, `JetBrains Mono`), so a part renders in
  * the same fonts the templates ship and the PDF exporter embeds.
  */
+import {
+  DEFAULT_CALENDAR_MONTH,
+  calendarGrid,
+  type CalendarGrid,
+  type CalendarMonth,
+} from "./calendar.js";
 import type { PagePartSpec, PartParagraph, PartTableCell, PartTableBlock } from "./spec.js";
 
 /** Font families the parts draw with; all three ship in `packages/templates/fonts`. */
@@ -87,38 +93,29 @@ function weekdayCell(text: string): PartTableCell {
 }
 
 /**
- * Six week rows for a month that starts on `startColumn` (0 = Sunday) and has `daysInMonth` days.
- * July 2026 opens on a Wednesday, so the first row carries three blank cells; every day number
- * appears exactly once, which is the property the layout test pins.
+ * The week rows of a grid: six rows of seven cells, day numbers where the month has a day and blank
+ * cells elsewhere (#490). The offsets are the real weekday of the 1st, so February 2028 opens on
+ * Tuesday and its 29th lands in the last row — the properties the grid test pins.
  */
-function monthWeeks(startColumn: number, daysInMonth: number): PartTableCell[][] {
-  const cells: PartTableCell[][] = [];
-  for (let week = 0; week < 6; week += 1) {
-    const row: PartTableCell[] = [];
-    for (let column = 0; column < 7; column += 1) {
-      const dateNumber = week * 7 + column - startColumn + 1;
-      row.push(
-        dateNumber >= 1 && dateNumber <= daysInMonth ? dayCell(String(dateNumber)) : dayCell(""),
-      );
-    }
-    cells.push(row);
-  }
-  return cells;
+function monthWeeks(grid: CalendarGrid): PartTableCell[][] {
+  return grid.weeks.map((row) =>
+    row.map((dateNumber) => (dateNumber === null ? dayCell("") : dayCell(String(dateNumber)))),
+  );
 }
 
-/** The seven-column grid: one header row plus six week rows. */
-function calendarTable(): PartTableBlock {
+/** The seven-column grid: one header row plus six week rows, laid out from `grid`. */
+function calendarTable(grid: CalendarGrid): PartTableBlock {
   const columnWidth = 60;
   const headerHeight = 22;
   const weekHeight = 25;
-  const weeks = monthWeeks(3, 31);
+  const weeks = monthWeeks(grid);
   return {
     kind: "table",
     name: "Calendar grid",
     box: { x: 0, y: 18, width: columnWidth * 7, height: headerHeight + weekHeight * 6 },
     columnWidthsPt: Array.from({ length: 7 }, () => columnWidth),
     rowHeightsPt: [headerHeight, ...Array.from({ length: 6 }, () => weekHeight)],
-    rows: [["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(weekdayCell), ...weeks],
+    rows: [grid.header.map(weekdayCell), ...weeks],
     borderColor: "$rule",
     borderWidthPt: 0.75,
     headerRowFill: "$accent",
@@ -363,23 +360,37 @@ const HEADER_BANNER: PagePartSpec<PagePartId> = {
   ],
 };
 
-const MONTHLY_CALENDAR: PagePartSpec<PagePartId> = {
-  id: MONTHLY_CALENDAR_ID,
-  title: "Monthly Calendar",
-  description: "A seven-column calendar grid with Sun–Sat headers and the days of the month.",
-  groupName: "Monthly calendar",
-  widthPt: 420,
-  heightPt: 190,
-  blocks: [
-    {
-      kind: "text",
-      name: "Month title",
-      box: { x: 0, y: 0, width: 420, height: 14 },
-      paragraphs: [label("JULY 2026", { align: "right" })],
-    },
-    calendarTable(),
-  ],
-};
+/**
+ * The Monthly Calendar part for one `(month, year, weekStart)`.
+ *
+ * A calendar is the one part whose content is a function of its arguments, so its spec is built
+ * rather than declared: same inputs, same grid, no clock and no randomness (#490). The design box
+ * never changes — six week rows hold any month — so the gallery card, the inserted group and the
+ * page all share one geometry.
+ */
+export function calendarPagePart(calendar: CalendarMonth): PagePartSpec<PagePartId> {
+  const grid = calendarGrid(calendar);
+  return {
+    id: MONTHLY_CALENDAR_ID,
+    title: "Monthly Calendar",
+    description:
+      "A seven-column calendar grid with day-of-week headers and the days of the chosen month.",
+    groupName: "Monthly calendar",
+    widthPt: 420,
+    heightPt: 190,
+    blocks: [
+      {
+        kind: "text",
+        name: "Month title",
+        box: { x: 0, y: 0, width: 420, height: 14 },
+        paragraphs: [label(grid.title, { align: "right" })],
+      },
+      calendarTable(grid),
+    ],
+  };
+}
+
+const MONTHLY_CALENDAR: PagePartSpec<PagePartId> = calendarPagePart(DEFAULT_CALENDAR_MONTH);
 
 const FACT_BOX: PagePartSpec<PagePartId> = {
   id: FACT_BOX_ID,
@@ -505,7 +516,24 @@ export function isPagePartId(value: string): value is PagePartId {
   return (PAGE_PART_IDS as readonly string[]).includes(value);
 }
 
-/** The spec for `id`, or `undefined` for an id this build does not know. */
-export function pagePartSpec(id: string): PagePartSpec<PagePartId> | undefined {
+/** Options a caller may pass when resolving a part's spec; only the calendar reads them (#490). */
+export interface PagePartOptions {
+  /** Which month the Monthly Calendar part draws; defaults to July 2026. */
+  readonly calendar?: CalendarMonth;
+}
+
+/**
+ * The spec for `id`, or `undefined` for an id this build does not know.
+ *
+ * `options.calendar` re-derives the Monthly Calendar's spec from that month; every other part has
+ * one fixed spec, so omitting the options always answers with the gallery's default.
+ */
+export function pagePartSpec(
+  id: string,
+  options?: PagePartOptions,
+): PagePartSpec<PagePartId> | undefined {
+  if (id === MONTHLY_CALENDAR_ID && options?.calendar !== undefined) {
+    return calendarPagePart(options.calendar);
+  }
   return PAGE_PARTS.find((part) => part.id === id);
 }

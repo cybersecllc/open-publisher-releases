@@ -7,6 +7,7 @@ import {
   BUNDLED_FONTS,
   FontRegistry,
   classifyFontFamily,
+  describeFontBinary,
   loadFontRegistry,
   registerEmbeddedFonts,
   type FontBinaryLoader,
@@ -226,6 +227,31 @@ describe("unknown font fallback", () => {
     expect(() => tiny.resolveFace({ family: "Georgia", weight: 400, style: "normal" })).toThrow(
       /No font face for Georgia 400 normal/,
     );
+  });
+});
+
+describe("describeFontBinary", () => {
+  it("returns the face the binary declares, without borrowing a file name", async () => {
+    expect(describeFontBinary(await readFont("Inter-Bold.ttf"))).toEqual({
+      family: "Inter",
+      weight: 700,
+      style: "normal",
+    });
+    expect(describeFontBinary(await readFont("Lora-Italic.ttf"))).toEqual({
+      family: "Lora",
+      weight: 400,
+      style: "italic",
+    });
+  });
+
+  it("throws for bytes that are not a single face, so the importer can wrap the failure", () => {
+    // fontkit rejects an unparseable header itself ("Unknown font format"); the shape of the throw
+    // is the contract `readFontAsset` relies on — it catches and replaces the message with one fit
+    // to show a user, so the exact text is deliberately not asserted here.
+    expect(() => describeFontBinary(new Uint8Array([1, 2, 3, 4]))).toThrow();
+    // A truncated real face parses far enough to fail later, which must also throw rather than
+    // return a half-derived face.
+    expect(() => describeFontBinary(new Uint8Array(64))).toThrow();
   });
 });
 

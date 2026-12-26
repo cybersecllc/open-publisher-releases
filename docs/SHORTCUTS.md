@@ -30,6 +30,8 @@ tables list them, and accessibility gaps are recorded in [`ACCESSIBILITY.md`](./
 | `Mod+X` | Cut |
 | `Mod+V` | Paste |
 | `Mod+A` | Select all objects on the page |
+| `Mod+F` | Find in the document |
+| `Mod+H` | Find and replace in the document |
 | `Mod+D` | Duplicate in place |
 | `Mod+G` | Group |
 | `Mod+Shift+G` | Ungroup |
@@ -48,6 +50,7 @@ tables list them, and accessibility gaps are recorded in [`ACCESSIBILITY.md`](./
 | `Mod+=`, `Mod++` | Zoom in, stepped |
 | `Mod+-` | Zoom out, stepped |
 | `Mod+0` | Zoom to 100 % |
+| `W` | Preview Mode: show only the page, with the editor chrome hidden |
 
 Fit page, fit width and the preset menu are pointer-only (status-bar buttons); the zoom chords above
 drive the same stops, and the detail table records each row's status.
@@ -133,6 +136,21 @@ open, and `TextEditingOverlay` a sixth scoped to its `<textarea>` while a text f
 | Redo | `Mod+Shift+Z`, `Ctrl/Cmd+Y` | Implemented | `shortcuts.ts:117`, `shortcuts.ts:121` → `redo()` at `editor.ts:69` |
 | Coalesce a drag or typing run into one undo step | — (implicit, 300 ms) | Implemented in the engine | `DEFAULT_COALESCE_WINDOW_MS` at `packages/core/src/commands.ts:1789`; every pointer-move fires one command and the engine merges the run |
 
+## Find and replace
+
+Find & Replace is a non-modal dialog: the page stays visible, so `Next` / `Prev` can move the view to
+the page that paints the match and select the frame it is in. Only story run text is searched — never
+object ids, style names or table cells — and a story painted by a locked frame (or a frame inside a
+locked group) is skipped and counted in the dialog rather than silently rewritten. `{{pageNumber}}`
+and `{{pageCount}}` belong to the layout engine, so a query that would land inside one of those
+tokens is not a match.
+
+| Action | Binding | Status | Implementation |
+| --- | --- | --- | --- |
+| Find in the document | `Mod+F` | Implemented — opens the dialog on its find field; the counter reads "n of m", and typing has no other effect on the document | `matchEditingShortcut` → `find` (`apps/web/src/editing/shortcuts.ts`), opened by `runFindAction` at `apps/web/src/editing/EditingLayer.tsx` → `openFindReplace` on `apps/web/src/state/documentStore.ts`; matching is `findDocumentMatches` in `packages/core/src/findReplace.ts`, rendered by `apps/web/src/components/FindReplaceDialog.tsx` |
+| Find and replace in the document | `Mod+H` | Implemented — the same dialog on its replace field; `Replace all` is ONE undo step because every story's `UpdateText` goes through `executeBatch` | `matchEditingShortcut` → `replace` → `runFindAction` → `openFindReplace("replace")`; `replaceMatch` / `replaceAllMatches` (`packages/core/src/findReplace.ts`) → `useDocumentStore.executeBatch` → `DocumentStore.executeBatch` (`packages/core/src/commands.ts`) |
+| Close the dialog | `Escape`, or its close button | Implemented (only while the dialog is open) — focus returns to the page pane, and while focus is in a text field the dialog's own inputs keep their own keys | key handler on the dialog element in `apps/web/src/components/FindReplaceDialog.tsx` |
+
 ## Clipboard and objects
 
 | Action | Binding | Status | Implementation |
@@ -176,6 +194,7 @@ open, and `TextEditingOverlay` a sixth scoped to its `<textarea>` while a text f
 | Zoom in, stepped | `Mod+=`, `Mod++` | Implemented — one stop up, the same step the status bar's `+` button takes; the listener's `preventDefault` keeps the browser/WebView2 page zoom out of it | `matchEditingShortcut` → `zoomIn` (`shortcuts.ts`), run by `runViewAction` in `EditingLayer.tsx` → `useDocumentStore.zoomIn()` (`apps/web/src/state/documentStore.ts`) |
 | Zoom out, stepped | `Mod+-` | Implemented — the mirror row; `Shift+=` and `Shift+-` (`+` / `_`) match the same chords on a US layout | `matchEditingShortcut` → `zoomOut` → `runViewAction` → `zoomOut()` |
 | Zoom to 100 % | `Mod+0` | Implemented — the `zoom-100` button's handler, not a fit | `matchEditingShortcut` → `zoomReset` → `runViewAction` → `setZoom(1)` |
+| Preview Mode: show only the page, with the editor chrome hidden | `W` | Implemented — a plain-key view toggle that yields while a text field has focus; it hides the toolbar, rails, inspector, rulers, guides, grid, selection handles, fold labels and flow arrows, and clips each sheet to its trim box. No command, no dirty flag and no `layoutDocument`; `Escape`, `W` again or the floating exit control leave it | `matchEditingShortcut` → `togglePreview` (`apps/web/src/editing/shortcuts.ts`), run by `runViewAction` → `togglePreviewMode()` (`apps/web/src/state/documentStore.ts`); the chrome is unmounted in `apps/web/src/components/PageView.tsx` and hidden by the `[data-preview="on"]` block in `apps/web/src/styles.css`; leaving is `leavePreviewMode()` in `apps/web/src/editing/EditingLayer.tsx` |
 | Fit page | — (**no keyboard chord**) | Pointer only | `zoom-fit-page` button, `StatusBar.tsx:118-124` → `zoomToFitPage()` in `apps/web/src/state/documentStore.ts:571` |
 | Fit width | — (**no keyboard chord**) | Pointer only | `zoom-fit-width` button, `StatusBar.tsx:127-133` → `zoomToFitWidth()` |
 | Zoom range | — | 10 %–800 % | `ZOOM_MIN` / `ZOOM_MAX` at `documentStore.ts:29-30`, stops at `:44` |

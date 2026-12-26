@@ -5,6 +5,7 @@
  * memory and hashes it, so a dropped 2 GB file cannot stall the editor. The tests build `File`s in
  * Node (no DOM): only `name`, `type`, `size` and `arrayBuffer()` are touched by the import path.
  */
+import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 
 import { MAX_IMAGE_BYTES, readImageAsset } from "../apps/web/src/io/imageAsset.js";
@@ -105,5 +106,32 @@ describe("readImageAsset SVG sanitising", () => {
         ),
       ),
     ).rejects.toThrow(/unsafe svg/i);
+  });
+});
+
+/**
+ * A placed PDF is an artwork asset like any other (#492): the importer sniffs the `%PDF-` signature
+ * rather than trusting the extension, records the page count so `validateDocument` can range-check
+ * `pdfPageIndex`, and refuses a file that only claims to be a PDF.
+ */
+describe("readImageAsset PDF artwork", () => {
+  it("accepts a real PDF, reports its type and page count, and omits pixel size", async () => {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([400, 400]);
+    pdf.addPage([400, 400]);
+    const bytes = new Uint8Array(await pdf.save());
+
+    const { asset } = await readImageAsset(fileOf(bytes, "artwork.pdf"));
+    expect(asset.mimeType).toBe("application/pdf");
+    expect(asset.pdfPageCount).toBe(2);
+    expect(asset.widthPx).toBeUndefined();
+    expect(asset.heightPx).toBeUndefined();
+  });
+
+  it("rejects bytes that only claim to be a PDF", async () => {
+    const text = new TextEncoder().encode("<?php system($_GET['c']); ?>");
+    await expect(readImageAsset(fileOf(text, "payload.pdf", "application/pdf"))).rejects.toThrow(
+      /not a valid|does not match/i,
+    );
   });
 });

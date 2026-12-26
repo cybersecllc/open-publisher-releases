@@ -7,8 +7,8 @@
  * page is missing) is exercised in Node without a canvas or a download.
  *
  * The pixel arithmetic is not re-derived here: the expectations are the issue's own numbers — US
- * Letter 612 × 792 at 72 dpi, 1275 × 1650 at 150, 2550 × 3300 at 300 — so a drift in
- * `@opub/pdf/raster-browser`'s `rasterPixelSize` fails this file.
+ * Letter 612 × 792 at 72 dpi, 816 × 1056 at 96, 1275 × 1650 at 150, 2550 × 3300 at 300 — so a
+ * drift in `@opub/pdf/raster-browser`'s `rasterPixelSize` fails this file.
  */
 import { describe, expect, it } from "vitest";
 
@@ -53,6 +53,7 @@ function page(pageIndex: number, widthPx = 10, heightPx = 20): RasterPage {
 describe("buildRasterRequest", () => {
   it("computes US Letter pixels at every offered dpi", () => {
     expect(buildRasterRequest(state({ dpi: 72 }))).toMatchObject({ widthPx: 612, heightPx: 792 });
+    expect(buildRasterRequest(state({ dpi: 96 }))).toMatchObject({ widthPx: 816, heightPx: 1056 });
     expect(buildRasterRequest(state({ dpi: 150 }))).toMatchObject({
       widthPx: 1275,
       heightPx: 1650,
@@ -98,9 +99,9 @@ describe("buildRasterRequest", () => {
   });
 
   it("rejects a dpi, format, quality or page selection the exporter cannot serve", () => {
-    expect(() => buildRasterRequest(state({ dpi: 96 as never }))).toThrow(RasterRequestError);
-    expect(() => buildRasterRequest(state({ dpi: 96 as never }))).toThrow(
-      /Unsupported resolution: 96 dpi\. Choose 72, 150, 300\./,
+    expect(() => buildRasterRequest(state({ dpi: 75 as never }))).toThrow(RasterRequestError);
+    expect(() => buildRasterRequest(state({ dpi: 75 as never }))).toThrow(
+      /Unsupported resolution: 75 dpi\. Choose 72, 96, 150, 300\./,
     );
     expect(() => buildRasterRequest(state({ format: "webp" as never }))).toThrow(
       /Unknown image format: webp/,
@@ -128,9 +129,9 @@ describe("buildRasterRequest", () => {
     expect(describeRasterOutput(jpeg)).toBe("2 JPEG images · 72 dpi · 612 × 792 px");
   });
 
-  it("offers the two formats and three resolutions the exporter accepts", () => {
+  it("offers the two formats and four resolutions the exporter accepts", () => {
     expect(RASTER_FORMATS).toEqual(["png", "jpeg"]);
-    expect(RASTER_DPIS).toEqual([72, 150, 300]);
+    expect(RASTER_DPIS).toEqual([72, 96, 150, 300]);
     expect(rasterExtension("png")).toBe("png");
     expect(rasterExtension("jpeg")).toBe("jpg");
     expect(rasterMimeType("png")).toBe("image/png");
@@ -158,7 +159,9 @@ describe("runRasterExport", () => {
         calls.push({ bytes, options });
         return [page(0, 1275, 1650), page(3, 1275, 1650)];
       },
-      save: (file) => saved.push(file),
+      save: (file) => {
+        saved.push(file);
+      },
       onProgress: (progress) => stages.push(progress.stage),
     });
 
@@ -184,7 +187,9 @@ describe("runRasterExport", () => {
         request,
         producePdf: async () => new Uint8Array([1]),
         rasterise: async () => [page(0)],
-        save: (file) => saved.push(file),
+        save: (file) => {
+          saved.push(file);
+        },
       }),
     ).rejects.toThrow(/returned 1 image\(s\) for 2 requested page\(s\)/);
     expect(saved).toEqual([]);
@@ -199,7 +204,9 @@ describe("runRasterExport", () => {
         request,
         producePdf: async () => new Uint8Array([1]),
         rasterise: async () => [page(1), page(0)],
-        save: (file) => saved.push(file),
+        save: (file) => {
+          saved.push(file);
+        },
       }),
     ).rejects.toThrow(/returned page 2 where page 1 was requested/);
     expect(saved).toEqual([]);

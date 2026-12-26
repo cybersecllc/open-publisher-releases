@@ -1,5 +1,5 @@
 /**
- * `rasterisePdf` — PNG/JPEG page export at 72, 150 and 300 dpi.
+ * `rasterisePdf` — PNG/JPEG page export at 72, 96, 150 and 300 dpi.
  *
  * This is the production form of the rasteriser the parity gate already relies on
  * (`packages/pdf/test/raster.ts`): the same pdf.js page render, the same MediaBox-derived

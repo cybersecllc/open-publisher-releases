@@ -3,7 +3,12 @@ import { groupObjectsCommand, ungroupObjectsCommand } from "../selection/objectA
 import { selectedObjects } from "../selection/objects.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import { runEditingAction } from "./editor.js";
-import { matchEditingShortcut, type GroupingAction, type ViewAction } from "./shortcuts.js";
+import {
+  matchEditingShortcut,
+  type FindShortcutAction,
+  type GroupingAction,
+  type ViewAction,
+} from "./shortcuts.js";
 
 /**
  * `Mod+G` / `Mod+Shift+G` (#217) through the store's one command engine.
@@ -74,16 +79,17 @@ export function runGroupingAction(action: GroupingAction): boolean {
 }
 
 /**
- * `Mod+=` / `Mod++`, `Mod+-` and `Mod+0` (#470) through the store's view state.
+ * `Mod+=` / `Mod++`, `Mod+-`, `Mod+0` and `W` (#470, #479) through the store's view state.
  *
- * Zoom is session state, so nothing here reaches the command engine or the undo stack; the three
- * actions are the exact functions the status bar's buttons call (`zoomIn`, `zoomOut`, and
- * `setZoom(1)` for the 100 % button), so the chord and the pointer route land on the same stops.
+ * Zoom and Preview Mode are session state, so nothing here reaches the command engine or the undo
+ * stack; the zoom actions are the exact functions the status bar's buttons call (`zoomIn`,
+ * `zoomOut`, and `setZoom(1)` for the 100 % button), and `togglePreview` is the same store action
+ * the toolbar's Preview button calls, so the chord and the pointer route flip the same boolean.
  * Returns `true` when the view changed.
  */
 export function runViewAction(action: ViewAction): boolean {
   const store = useDocumentStore.getState();
-  const before = store.zoom;
+  const before = { zoom: store.zoom, preview: store.previewMode };
   switch (action) {
     case "zoomIn":
       store.zoomIn();
@@ -95,8 +101,37 @@ export function runViewAction(action: ViewAction): boolean {
       // `setZoom(1)` is the 100 % button's handler, not a fit or a preset lookup.
       store.setZoom(1);
       break;
+    case "togglePreview":
+      store.togglePreviewMode();
+      break;
   }
-  return useDocumentStore.getState().zoom !== before;
+  const after = useDocumentStore.getState();
+  return after.zoom !== before.zoom || after.previewMode !== before.preview;
+}
+
+/**
+ * `Escape` while Preview Mode is on (#479): leaves the mode, and reports `true` so the press does
+ * not also clear the selection — the selection the user had is part of the chrome state the mode
+ * must give back. With the mode off it returns `false` and `Escape` keeps its documented meaning
+ * (clear the selection, `editor.ts`). Returns `true` when it left the mode.
+ */
+export function leavePreviewMode(): boolean {
+  if (!useDocumentStore.getState().previewMode) return false;
+  useDocumentStore.getState().setPreviewMode(false);
+  return true;
+}
+
+/**
+ * `Mod+F` / `Mod+H` (#480): opens the Find & Replace dialog in the half the chord names.
+ *
+ * The dialog is session state on the one document store, so this only flips `findReplace`; the
+ * replacements themselves go through `executeBatch` when the user runs them. Returns `true` when
+ * the dialog opened.
+ */
+export function runFindAction(action: FindShortcutAction): boolean {
+  const store = useDocumentStore.getState();
+  store.openFindReplace(action === "replace" ? "replace" : "find");
+  return useDocumentStore.getState().findReplace.open;
 }
 
 /**
@@ -125,6 +160,19 @@ export function EditingLayer() {
       }
       if (action === "zoomIn" || action === "zoomOut" || action === "zoomReset") {
         runViewAction(action);
+        return;
+      }
+      // Preview Mode (#479): `W` toggles it, `Escape` leaves it. Once the mode is on the toolbar —
+      // and so its Preview button — is hidden, which is why both keys are handled here: the user can
+      // always get the chrome back without a pointer.
+      if (action === "togglePreview") {
+        runViewAction(action);
+        return;
+      }
+      if (action === "escape" && leavePreviewMode()) return;
+
+      if (action === "find" || action === "replace") {
+        runFindAction(action);
         return;
       }
       void runEditingAction(action).catch((error: unknown) => {

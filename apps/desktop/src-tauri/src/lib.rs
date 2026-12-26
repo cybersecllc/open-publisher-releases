@@ -19,7 +19,8 @@
 //!
 //!   1. **Deny by default.** `read_document` and `write_document` only accept a path that the
 //!      shell itself put into [`AuthorizedPaths`] this session: the answer to `pick_document`,
-//!      `pick_save_path`, `pick_pdf_save_path` or `pick_image_save_path`, a path from `argv`,
+//!      `pick_save_path`, `pick_pdf_save_path`, `pick_image_save_path` or
+//!      `pick_zip_save_path`, a path from `argv`,
 //!      an association event, or the document a second instance forwards. Anything else — a
 //!      path the page invented, a `..` walk, a symlink out of the chosen directory — is
 //!      rejected before `std::fs` sees it.
@@ -49,7 +50,7 @@ use std::sync::Mutex;
 
 use tauri::async_runtime::channel;
 use tauri::webview::NewWindowResponse;
-use tauri::{Emitter, Manager, Url, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 /// Association events only exist on Apple platforms; Windows and Linux hand the path over in
 /// `argv` and through the single-instance callback instead. Gated together with the arm that
@@ -61,6 +62,13 @@ use tauri_plugin_updater::UpdaterExt;
 
 /// Event the web layer listens on to receive a document to open.
 pub const OPEN_PATH_EVENT: &str = "opub://open-path";
+
+/// Event the web layer listens on when the user asked to close a dirty window (issue #464).
+///
+/// Rust cannot ask a question: the platform's `CloseRequested` is a yes/no, and a native
+/// Save / Discard / Cancel prompt is a webview dialog. So the shell refuses the close and tells
+/// the page, which raises the prompt and answers with `resolve_close_request`.
+pub const CLOSE_REQUESTED_EVENT: &str = "opub://close-requested";
 
 /// File extension this shell claims; mirrors `bundle.fileAssociations` in tauri.conf.json.
 pub const DOCUMENT_EXTENSION: &str = "opub";
@@ -93,6 +101,13 @@ const SAVE_DOCUMENT_EXTENSIONS: &[&str] = &[DOCUMENT_EXTENSION];
 
 /// Extensions `pick_pdf_save_path` grants: the PDF export, and nothing else.
 const SAVE_PDF_EXTENSIONS: &[&str] = &[PDF_EXTENSION];
+
+/// Extensions `pick_zip_save_path` grants: the archive bundle, and nothing else.
+///
+/// A ZIP save is its own dialog for the same reason the PDF and image ones are separate: the
+/// answer grants only what the dialog asked for, so a `.opub` or a `.pdf` chosen through it is
+/// refused rather than widening the allowlist.
+const SAVE_ARCHIVE_EXTENSIONS: &[&str] = &[ARCHIVE_EXTENSION];
 
 /// One raster format `pick_image_save_path` can ask the OS dialog for.
 ///
@@ -242,6 +257,93 @@ impl FrontendReady {
     }
 }
 
+/// What a close request should do (issue #464): close now, ask the user, or refuse it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// The document is clean (or the user already said Save/Discard): let the close through.
+    Close,
+    /// The document has unsaved edits: refuse this request and tell the page to prompt.
+    Prompt,
+    /// A prompt is already up: refuse without prompting a second time.
+    Ignore,
+}
+
+/// The window-close state machine, as managed state.
+///
+/// Three flags, no window and no dialog: `on_close_requested` is pure over them, so the whole
+/// protocol is unit-testable on a host where the Tauri build script cannot even run.
+///
+///   - `dirty`     the document has edits no `.opub` file holds (`set_document_dirty`);
+///   - `prompting` a Save / Discard / Cancel prompt is up, so a second close click is ignored
+///                 rather than stacking a second prompt;
+///   - `allowed`   the user chose Save-and-close or Discard-and-close (`resolve_close_request`),
+///                 so the next request closes without asking again.
+///
+/// A clean document closes with no prompt at all — the guard is not a "are you sure" on every
+/// exit, only a way to keep unsaved edits from disappearing silently.
+#[derive(Default)]
+pub struct CloseGuard {
+    dirty: AtomicBool,
+    prompting: AtomicBool,
+    allowed: AtomicBool,
+}
+
+impl CloseGuard {
+    /// Records whether the document has unsaved edits.
+    ///
+    /// A clean document cannot be mid-prompt, so the prompt flag is dropped with the dirt: a save
+    /// that finishes while the prompt is still up (the async Save branch of the web dialog) must
+    /// not leave the guard stuck in `prompting`, which would swallow the next close request.
+    pub fn set_dirty(&self, dirty: bool) {
+        self.dirty.store(dirty, Ordering::SeqCst);
+        if !dirty {
+            self.prompting.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// True while the document has unsaved edits.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::SeqCst)
+    }
+
+    /// True while a close prompt is up.
+    pub fn is_prompting(&self) -> bool {
+        self.prompting.load(Ordering::SeqCst)
+    }
+
+    /// Decides what one close request does, and records the transition.
+    ///
+    /// `Close` consumes its permission, so it can only ever release a single request: a stale
+    /// `allowed` flag can never turn every later close into a silent one.
+    pub fn on_close_requested(&self) -> CloseAction {
+        if self.allowed.swap(false, Ordering::SeqCst) {
+            return CloseAction::Close;
+        }
+        if !self.is_dirty() {
+            return CloseAction::Close;
+        }
+        if self.prompting.swap(true, Ordering::SeqCst) {
+            return CloseAction::Ignore;
+        }
+        CloseAction::Prompt
+    }
+
+    /// The user chose "save and close" or "discard and close": allow the next close.
+    pub fn allow_close(&self) {
+        self.prompting.store(false, Ordering::SeqCst);
+        self.allowed.store(true, Ordering::SeqCst);
+    }
+
+    /// The user chose Cancel: the window stays open and a later click prompts again.
+    ///
+    /// The document is still dirty, so re-arming is dropping the prompt flag — nothing else. The
+    /// edits are untouched, which is the whole point of Cancel.
+    pub fn cancel_close(&self) {
+        self.allowed.store(false, Ordering::SeqCst);
+        self.prompting.store(false, Ordering::SeqCst);
+    }
+}
+
 /// True when `path` ends in one of `allowed`, case-insensitively.
 ///
 /// A path whose extension is not valid UTF-8 can never match, which is the safe answer: the
@@ -363,9 +465,12 @@ fn accept_document(app: &tauri::AppHandle, path: PathBuf) {
         return;
     };
     if let Some(paths) = app.try_state::<AuthorizedPaths>() {
-        if let Err(error) = paths.grant(&path) {
-            eprintln!("opub: could not authorize {}: {error}", path.display());
-            return;
+        match paths.grant(&path) {
+            Ok(canonical) => remember_granted_document(app, &canonical),
+            Err(error) => {
+                eprintln!("opub: could not authorize {}: {error}", path.display());
+                return;
+            }
         }
     }
     deliver(app, path);
@@ -404,6 +509,45 @@ fn take_pending_document(pending: tauri::State<'_, PendingDocument>) -> Option<S
 #[tauri::command]
 fn frontend_ready(state: tauri::State<'_, FrontendReady>) {
     state.mark();
+}
+
+/// Records whether the document has edits no `.opub` file holds (issue #464).
+///
+/// The web layer calls this whenever the dirty flag flips, so the shell's `CloseRequested`
+/// handler can tell a clean document (close immediately) from an unsaved one (ask first). The
+/// flag lives in Rust rather than as an event because the close request is a synchronous platform
+/// callback: by the time the shell could ask the page anything, the window is already going away.
+#[tauri::command]
+fn set_document_dirty(state: tauri::State<'_, CloseGuard>, dirty: bool) {
+    state.set_dirty(dirty);
+}
+
+/// Answers a close request the shell refused in order to prompt (issue #464).
+///
+/// `action` is `"close"` (Save succeeded, or the user chose Discard: the window closes now) or
+/// `"cancel"` (keep it open; a later click asks again). Anything else is refused rather than
+/// treated as a default — closing a window is not something a typo may decide.
+#[tauri::command]
+fn resolve_close_request(
+    window: WebviewWindow,
+    state: tauri::State<'_, CloseGuard>,
+    action: String,
+) -> Result<(), String> {
+    match action.as_str() {
+        "close" => {
+            state.allow_close();
+            // `destroy`, not `close`: `close` would raise `CloseRequested` again and prompt for
+            // an answer the user already gave.
+            window.destroy().map_err(|error| error.to_string())
+        }
+        "cancel" => {
+            state.cancel_close();
+            Ok(())
+        }
+        other => Err(format!(
+            "resolve_close_request expects action \"close\" or \"cancel\", not {other:?}"
+        )),
+    }
 }
 
 /// `flyer.opub` -> `flyer.pdf`, `flyer` -> `flyer.pdf`, empty -> `document.pdf`. Keeps the
@@ -544,10 +688,17 @@ fn grant_choice(
         return None;
     }
     let paths = app.try_state::<AuthorizedPaths>()?;
-    if let Err(error) = paths.grant(&path) {
-        eprintln!("opub: could not authorize {}: {error}", path.display());
-        return None;
-    }
+    let canonical = match paths.grant(&path) {
+        Ok(canonical) => canonical,
+        Err(error) => {
+            eprintln!("opub: could not authorize {}: {error}", path.display());
+            return None;
+        }
+    };
+    // A dialog answer is a grant site, so a chosen `.opub` becomes the most recent document.
+    // `remember_granted_document` re-checks the allowlist and the extension: a PDF or image save
+    // target passes through here without entering the recent menu.
+    remember_granted_document(app, &canonical);
     path.to_str().map(str::to_owned)
 }
 
@@ -645,6 +796,29 @@ async fn pick_image_save_path(
     grant_choice(&app, chosen, image.extensions)
 }
 
+/// Native save dialog for the mail-merge ZIP bundle, filtered to `.zip`.
+///
+/// The archive is serialized by the web layer; Rust only asks where it goes and grants that one
+/// path. A separate command again, for the same reason as the PDF and image dialogs: the answer
+/// grants [`SAVE_ARCHIVE_EXTENSIONS`] and nothing else, so a ZIP save cannot be pointed at a
+/// document or an image.
+#[tauri::command]
+async fn pick_zip_save_path(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    suggested_name: String,
+) -> Option<String> {
+    let chosen = save_dialog(
+        window,
+        "Save archive",
+        "ZIP archive",
+        SAVE_ARCHIVE_EXTENSIONS,
+        with_extension(&sanitize_file_name(&suggested_name), ARCHIVE_EXTENSION),
+    )
+    .await;
+    grant_choice(&app, chosen, SAVE_ARCHIVE_EXTENSIONS)
+}
+
 /// Rejects a path that is not an authorized `.opub`/`.pdf`/`.zip`/`.png`/`.jpg` target.
 ///
 /// Returns the canonical path that was actually checked, and the file commands open *that*:
@@ -706,6 +880,316 @@ fn authorize_read(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String>
 fn authorize_write(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
     let paths = app.state::<AuthorizedPaths>();
     authorize(&paths, Path::new(path.trim()), WRITE_EXTENSIONS, "write")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recently opened documents (issue #478)
+// ---------------------------------------------------------------------------------------------
+
+/// How many recent documents the shell keeps. Mirrors `RECENT_DOCUMENTS_LIMIT` in
+/// `apps/web/src/io/recentDocuments.ts`: the cap is part of the protocol, not a taste decision.
+pub const RECENT_DOCUMENTS_LIMIT: usize = 10;
+
+/// File in the app config directory that holds the list.
+pub const RECENT_DOCUMENTS_FILE: &str = "recent-documents.json";
+
+/// Largest `recent-documents.json` the shell will read. Ten absolute paths are a couple of
+/// kilobytes; anything past this is not a list this build wrote and is treated as corrupt.
+const MAX_RECENT_DOCUMENTS_BYTES: u64 = 64 * 1024;
+
+/// Comparison key for a path: trimmed and case-folded, because Windows and macOS are.
+fn same_recent_path(left: &str, right: &str) -> bool {
+    left.trim().eq_ignore_ascii_case(right.trim())
+}
+
+/// Adds `path` at the front of `documents` and returns the bounded list.
+///
+/// Newest first, one row per path (re-opening moves an entry instead of adding a second) and at
+/// most [`RECENT_DOCUMENTS_LIMIT`] entries. Pure: the caller persists the answer, which is what
+/// makes the ordering and cap testable without a config directory.
+pub fn remember_document(documents: &[String], path: &str) -> Vec<String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return documents.to_vec();
+    }
+    let mut next: Vec<String> = Vec::with_capacity(RECENT_DOCUMENTS_LIMIT.min(documents.len()) + 1);
+    next.push(path.to_owned());
+    for existing in documents {
+        let existing = existing.trim();
+        if existing.is_empty() || same_recent_path(existing, path) {
+            continue;
+        }
+        next.push(existing.to_owned());
+        if next.len() == RECENT_DOCUMENTS_LIMIT {
+            break;
+        }
+    }
+    next
+}
+
+/// Parses the stored value. Anything that is not the JSON array of strings this shell writes —
+/// truncated JSON, an object, a number, a list of objects — is an empty list, and one malformed
+/// entry is skipped rather than discarding its readable neighbours.
+pub fn sanitize_recent_documents(raw: &str) -> Vec<String> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut documents: Vec<String> = Vec::with_capacity(items.len().min(RECENT_DOCUMENTS_LIMIT));
+    for item in items {
+        let serde_json::Value::String(path) = item else {
+            continue;
+        };
+        let path = path.trim();
+        if path.is_empty() || documents.iter().any(|kept| same_recent_path(kept, path)) {
+            continue;
+        }
+        documents.push(path.to_owned());
+        if documents.len() == RECENT_DOCUMENTS_LIMIT {
+            break;
+        }
+    }
+    documents
+}
+
+/// `path` as the canonical existing `.opub` file it names, or `None`.
+///
+/// Both the spelling the caller sent and the canonical target are checked for the extension: a
+/// symlink called `flyer.opub` may point at a file of another type, and canonicalization follows
+/// it. `is_file` is what keeps a directory, a device or a deleted path out of the menu.
+fn recent_file(path: &str) -> Option<PathBuf> {
+    let candidate = Path::new(path.trim());
+    if !extension_allowed(candidate, READ_EXTENSIONS) {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(candidate).ok()?;
+    if !canonical.is_file() || !extension_allowed(&canonical, READ_EXTENSIONS) {
+        return None;
+    }
+    Some(canonical)
+}
+
+/// `path` when this session already granted it and it is a readable document.
+///
+/// The allowlist half is [`AuthorizedPaths::canonical_grant`] — the same check `read_document`
+/// makes — so a path can only be remembered once the shell itself authorized it.
+pub fn recent_grantable(paths: &AuthorizedPaths, path: &Path) -> Option<PathBuf> {
+    let canonical = paths.canonical_grant(path)?;
+    extension_allowed(&canonical, READ_EXTENSIONS).then_some(canonical)
+}
+
+/// The canonical path to re-open for `requested`, or `None` when it may not be opened.
+///
+/// `requested` must already be an entry in `documents` — that is what makes a compromised page
+/// unable to open an arbitrary path — and it must still resolve to an existing regular `.opub`
+/// file whose canonical form carries the extension too.
+pub fn authorized_recent_document(documents: &[String], requested: &str) -> Option<PathBuf> {
+    let requested = requested.trim();
+    if requested.is_empty()
+        || !documents
+            .iter()
+            .any(|document| same_recent_path(document, requested))
+    {
+        return None;
+    }
+    recent_file(requested)
+}
+
+/// The shell's bounded recent list and the file it is persisted to.
+///
+/// The list is only ever written through [`RecentDocuments::record`] — called from the shell's
+/// grant sites — so the webview can read and forget entries but cannot insert one. `file` is
+/// `None` when no config directory could be named, which degrades to a session-only list.
+struct RecentDocuments {
+    file: Option<PathBuf>,
+    documents: Mutex<Vec<String>>,
+}
+
+impl RecentDocuments {
+    /// Loads the persisted list. A missing, corrupt or oversized file is an empty list: the
+    /// recent menu is a convenience, and a bad file must not stop the shell from starting.
+    fn load(file: Option<PathBuf>) -> Self {
+        let documents = match file.as_deref() {
+            Some(file) => read_recent_documents(file),
+            None => Vec::new(),
+        };
+        Self {
+            file,
+            documents: Mutex::new(documents),
+        }
+    }
+
+    fn documents(&self) -> Vec<String> {
+        self.documents
+            .lock()
+            .map(|documents| documents.clone())
+            .unwrap_or_default()
+    }
+
+    fn store(&self, documents: Vec<String>) -> Vec<String> {
+        if let Ok(mut guard) = self.documents.lock() {
+            *guard = documents.clone();
+        }
+        self.persist(&documents);
+        documents
+    }
+
+    fn persist(&self, documents: &[String]) {
+        let Some(file) = self.file.as_deref() else {
+            return;
+        };
+        if let Some(parent) = file
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                eprintln!("opub: could not create {}: {error}", parent.display());
+                return;
+            }
+        }
+        let mut text = match serde_json::to_string_pretty(documents) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("opub: could not serialize the recent documents: {error}");
+                return;
+            }
+        };
+        text.push('\n');
+        if let Err(error) = write_atomically(file, text.as_bytes()) {
+            eprintln!(
+                "opub: could not persist the recent documents to {}: {error}",
+                file.display()
+            );
+        }
+    }
+
+    /// Remembers one granted document. A path that is not a `.opub` is ignored, so the save
+    /// dialogs for PDF and raster images cannot put their targets in the recent menu.
+    fn record(&self, canonical: &Path) -> Vec<String> {
+        if !extension_allowed(canonical, READ_EXTENSIONS) {
+            return self.documents();
+        }
+        let Some(path) = canonical.to_str() else {
+            return self.documents();
+        };
+        let next = remember_document(&self.documents(), path);
+        self.store(next)
+    }
+
+    fn forget(&self, path: &str) -> Vec<String> {
+        let next: Vec<String> = self
+            .documents()
+            .into_iter()
+            .filter(|document| !same_recent_path(document, path))
+            .collect();
+        self.store(next)
+    }
+
+    fn clear(&self) -> Vec<String> {
+        self.store(Vec::new())
+    }
+
+    /// The list, newest first, minus entries that no longer name an existing `.opub` file.
+    ///
+    /// Pruning is also a write: what the menu shows and what the next launch loads are the same
+    /// list, so a deleted document cannot reappear after a restart. Entries are replaced by their
+    /// canonical form, which is the path the open command will hand back.
+    fn list(&self) -> Vec<String> {
+        let current = self.documents();
+        let mut next: Vec<String> = Vec::with_capacity(current.len());
+        for path in &current {
+            let Some(canonical) = recent_file(path) else {
+                continue;
+            };
+            let Some(canonical) = canonical.to_str() else {
+                continue;
+            };
+            if next.iter().any(|kept| same_recent_path(kept, canonical)) {
+                continue;
+            }
+            next.push(canonical.to_owned());
+        }
+        if next == current {
+            current
+        } else {
+            self.store(next)
+        }
+    }
+}
+
+/// The persisted list, or an empty one when the file is missing, unreadable, too big or not JSON.
+fn read_recent_documents(file: &Path) -> Vec<String> {
+    let Ok(bytes) = read_limited(file, MAX_RECENT_DOCUMENTS_BYTES) else {
+        return Vec::new();
+    };
+    match String::from_utf8(bytes) {
+        Ok(text) => sanitize_recent_documents(&text),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// `recent-documents.json` in this app's config directory, or `None` where there is none.
+fn recent_documents_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    match app.path().app_config_dir() {
+        Ok(dir) => Some(dir.join(RECENT_DOCUMENTS_FILE)),
+        Err(error) => {
+            eprintln!("opub: no config directory for the recent documents: {error}");
+            None
+        }
+    }
+}
+
+/// Remembers a path the shell just granted — and only such a path (issue #478).
+///
+/// Called from the three grant sites: a dialog answer, a launch argument, and the association /
+/// second-instance hand-off. It re-checks [`AuthorizedPaths`] instead of trusting its caller, so
+/// nothing the web layer sends can reach the list: only paths the shell itself authorized do.
+fn remember_granted_document(app: &tauri::AppHandle, canonical: &Path) {
+    let Some(paths) = app.try_state::<AuthorizedPaths>() else {
+        return;
+    };
+    let Some(path) = recent_grantable(&paths, canonical) else {
+        return;
+    };
+    if let Some(recent) = app.try_state::<RecentDocuments>() {
+        recent.record(&path);
+    }
+}
+
+/// Paths in the shell's recent list, newest first, files that no longer exist removed.
+#[tauri::command]
+fn list_recent_documents(recent: tauri::State<'_, RecentDocuments>) -> Vec<String> {
+    recent.list()
+}
+
+/// Re-authorizes one recent path and returns its canonical form, or `None` when refused.
+///
+/// The path must be in the shell's list and still be an existing `.opub` file; only then is it
+/// granted for this session, which is what lets `read_document` open it. Resolving to the
+/// canonical path is the point — the page must read the file that was checked, not its spelling.
+#[tauri::command]
+fn open_recent_document(
+    app: tauri::AppHandle,
+    recent: tauri::State<'_, RecentDocuments>,
+    path: String,
+) -> Option<String> {
+    let canonical = authorized_recent_document(&recent.documents(), &path)?;
+    let paths = app.try_state::<AuthorizedPaths>()?;
+    let granted = paths.grant(&canonical).ok()?;
+    // Opening a document makes it the most recent one, exactly as a dialog answer does.
+    recent.record(&granted);
+    granted.to_str().map(str::to_owned)
+}
+
+/// Forgets one path (a file the user deleted, or one that no longer opens).
+#[tauri::command]
+fn forget_recent_document(recent: tauri::State<'_, RecentDocuments>, path: String) -> Vec<String> {
+    recent.forget(&path)
+}
+
+/// Empties the list — File → Open Recent → Clear recent documents.
+#[tauri::command]
+fn clear_recent_documents(recent: tauri::State<'_, RecentDocuments>) -> Vec<String> {
+    recent.clear()
 }
 
 /// The message a size rejection carries, in one place so both sides say it the same way.
@@ -913,6 +1397,32 @@ fn print_window(window: WebviewWindow) -> Result<(), String> {
     window.print().map_err(|error| error.to_string())
 }
 
+/// Applies the editor's workspace theme to the native window (#465).
+///
+/// Windows paints a title bar from the window's theme, and only from that: the page's
+/// `data-theme` recolours the document but leaves the non-client area bright white under a dark
+/// shell. The web layer owns the preference (`opub.theme`, `App.tsx`) and calls this whenever it
+/// changes; `app.windows[].theme` in `tauri.conf.json` is the launch value, so the first frame is
+/// already dark and this call only corrects it once the stored preference has been read.
+///
+/// Only the two documented values are accepted — anything else is refused rather than silently
+/// mapped to dark, so a typo in the page cannot leave a window wearing a theme nobody chose.
+#[tauri::command]
+fn set_window_theme(window: WebviewWindow, theme: String) -> Result<(), String> {
+    let requested = match theme.as_str() {
+        "dark" => tauri::Theme::Dark,
+        "light" => tauri::Theme::Light,
+        other => {
+            return Err(format!(
+                "unknown theme {other:?}: expected \"dark\" or \"light\""
+            ))
+        }
+    };
+    window
+        .set_theme(Some(requested))
+        .map_err(|error| error.to_string())
+}
+
 /// What an available update exposes to the web layer.
 ///
 /// Version, current version and notes only. The download URL and its signature stay inside the
@@ -945,6 +1455,34 @@ async fn check_for_updates(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, 
         current_version: update.current_version,
         notes: update.body,
     }))
+}
+
+/// Downloads and installs the update the endpoint is offering (#458).
+///
+/// Only ever runs because the user asked for it: the notice in `apps/web` shows the version and
+/// passes its own unsaved-changes guard before the button is enabled. On Windows installing
+/// replaces the running binary by exiting this process, which is exactly why nothing here runs at
+/// startup. The manifest is re-checked first so the build installed is the one the user was
+/// looking at, and the plugin's signature verification happens inside `download_and_install` —
+/// the page never sees a URL or a signature.
+///
+/// Answers the version it installed (`null` when there is nothing newer), and reports a failed
+/// download or a rejected signature as an error string for the notice to show.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let updater = app.updater().map_err(|error| error.to_string())?;
+    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
+        return Ok(None);
+    };
+    let version = update.version.clone();
+    update
+        .download_and_install(
+            |_chunk_length: usize, _content_length: Option<u64>| {},
+            || {},
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(Some(version))
 }
 
 /// Host the bundled app is served from on Windows and Android.
@@ -1070,25 +1608,67 @@ pub fn run() {
         .manage(AuthorizedPaths::default())
         .manage(PendingDocument(Mutex::new(initial)))
         .manage(FrontendReady::default())
+        .manage(CloseGuard::default())
         .invoke_handler(tauri::generate_handler![
             take_pending_document,
             frontend_ready,
+            set_document_dirty,
+            resolve_close_request,
             pick_document,
             pick_save_path,
             pick_pdf_save_path,
             pick_image_save_path,
+            pick_zip_save_path,
             read_document,
             write_document,
+            list_recent_documents,
+            open_recent_document,
+            forget_recent_document,
+            clear_recent_documents,
             print_window,
-            check_for_updates
+            set_window_theme,
+            check_for_updates,
+            install_update
         ])
+        // A dirty document must not vanish on a close click (issue #464). The guard decides, and
+        // the page owns the question: Rust refuses the close and tells the webview, which raises
+        // Save / Discard / Cancel and answers through `resolve_close_request`.
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            let Some(guard) = window.app_handle().try_state::<CloseGuard>() else {
+                return;
+            };
+            match guard.on_close_requested() {
+                // The user answered the prompt, or there was nothing to save.
+                CloseAction::Close => {
+                    let _ = window.destroy();
+                }
+                // A prompt is already up: a second click on × must not stack another one.
+                CloseAction::Ignore => api.prevent_close(),
+                CloseAction::Prompt => {
+                    api.prevent_close();
+                    let _ = window
+                        .app_handle()
+                        .emit_to(window.label(), CLOSE_REQUESTED_EVENT, ());
+                }
+            }
+        })
         .setup(move |app| {
+            // The recent list (issue #478) is loaded before anything can grant a path: both the
+            // launch argument below and later dialog answers append to this one instance.
+            let recent_file = recent_documents_file(app.handle());
+            app.manage(RecentDocuments::load(recent_file));
             // A document named on the command line is as authorized as one from the dialog:
             // the user named it by launching the shell with it.
             if let Some(path) = initial_for_grant.as_deref() {
                 if let Some(paths) = app.try_state::<AuthorizedPaths>() {
-                    if let Err(error) = paths.grant(path) {
-                        eprintln!("opub: could not authorize {}: {error}", path.display());
+                    match paths.grant(path) {
+                        Ok(canonical) => remember_granted_document(app.handle(), &canonical),
+                        Err(error) => {
+                            eprintln!("opub: could not authorize {}: {error}", path.display());
+                        }
                     }
                 }
             }
@@ -1129,12 +1709,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        authorize, document_path, ensure_extension, existing_document_os, extension_allowed,
-        image_format, is_app_origin, launch_document, navigation_allowed, percent_decode,
-        read_capped, read_limited, sanitize_file_name, smoke_document_line, smoke_test_requested,
-        with_extension, write_atomically, AuthorizedPaths, DOCUMENT_EXTENSION, JPEG_FORMAT,
-        MAX_DOCUMENT_BYTES, PDF_EXTENSION, PNG_FORMAT, READ_EXTENSIONS, SAVE_DOCUMENT_EXTENSIONS,
-        SAVE_PDF_EXTENSIONS, WRITE_EXTENSIONS,
+        authorize, authorized_recent_document, document_path, ensure_extension,
+        existing_document_os, extension_allowed, image_format, is_app_origin, launch_document,
+        navigation_allowed, percent_decode, read_capped, read_limited, recent_grantable,
+        remember_document, sanitize_file_name, sanitize_recent_documents, smoke_document_line,
+        smoke_test_requested, with_extension, write_atomically, AuthorizedPaths, CloseAction,
+        CloseGuard, RecentDocuments, ARCHIVE_EXTENSION, DOCUMENT_EXTENSION, JPEG_FORMAT,
+        MAX_DOCUMENT_BYTES, MAX_RECENT_DOCUMENTS_BYTES, PDF_EXTENSION, PNG_FORMAT,
+        READ_EXTENSIONS, RECENT_DOCUMENTS_FILE, RECENT_DOCUMENTS_LIMIT, SAVE_ARCHIVE_EXTENSIONS,
+        SAVE_DOCUMENT_EXTENSIONS, SAVE_PDF_EXTENSIONS, WRITE_EXTENSIONS,
     };
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
@@ -1689,6 +2272,7 @@ mod tests {
         // though `write_document` accepts `.pdf` and `.zip` for a path already granted.
         assert_eq!(SAVE_DOCUMENT_EXTENSIONS, &[DOCUMENT_EXTENSION]);
         assert_eq!(SAVE_PDF_EXTENSIONS, &[PDF_EXTENSION]);
+        assert_eq!(SAVE_ARCHIVE_EXTENSIONS, &[ARCHIVE_EXTENSION]);
 
         for granted in ["flyer.opub", "Flyer.OPUB"] {
             assert!(
@@ -1711,6 +2295,17 @@ mod tests {
             assert!(
                 !extension_allowed(Path::new(refused), SAVE_PDF_EXTENSIONS),
                 "{refused} is not an answer to the PDF dialog"
+            );
+        }
+
+        assert!(extension_allowed(
+            Path::new("flyer.zip"),
+            SAVE_ARCHIVE_EXTENSIONS
+        ));
+        for refused in ["flyer.opub", "flyer.pdf", "flyer.png", "flyer"] {
+            assert!(
+                !extension_allowed(Path::new(refused), SAVE_ARCHIVE_EXTENSIONS),
+                "{refused} is not an answer to the archive dialog"
             );
         }
     }
@@ -1788,5 +2383,272 @@ mod tests {
     #[allow(dead_code)]
     fn _assert_os_string_is_used(value: OsString) -> OsString {
         value
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Window close guard (issue #464)
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn a_clean_document_closes_without_a_prompt() {
+        let guard = CloseGuard::default();
+        assert!(!guard.is_dirty());
+        assert_eq!(guard.on_close_requested(), CloseAction::Close);
+        // Nothing was armed: a second request is still a plain close.
+        assert_eq!(guard.on_close_requested(), CloseAction::Close);
+        assert!(!guard.is_prompting());
+    }
+
+    #[test]
+    fn a_dirty_document_prompts_once_and_ignores_the_second_click() {
+        let guard = CloseGuard::default();
+        guard.set_dirty(true);
+
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+        assert!(
+            guard.is_prompting(),
+            "the prompt is up until it is answered"
+        );
+        // Clicking × again while the dialog is open must not stack a second prompt.
+        assert_eq!(guard.on_close_requested(), CloseAction::Ignore);
+        assert_eq!(guard.on_close_requested(), CloseAction::Ignore);
+    }
+
+    #[test]
+    fn cancel_re_arms_the_guard_and_keeps_the_document_dirty() {
+        let guard = CloseGuard::default();
+        guard.set_dirty(true);
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+
+        guard.cancel_close();
+
+        assert!(!guard.is_prompting());
+        assert!(guard.is_dirty(), "Cancel must not touch the edits");
+        // The next click asks again: Cancel is not a way to get the window closed later.
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+    }
+
+    #[test]
+    fn a_resolved_close_closes_exactly_once() {
+        let guard = CloseGuard::default();
+        guard.set_dirty(true);
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+
+        guard.allow_close();
+
+        assert_eq!(guard.on_close_requested(), CloseAction::Close);
+        // The permission is consumed by the close it granted, so a stale flag cannot silence
+        // the prompt for the next document.
+        guard.set_dirty(true);
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+    }
+
+    #[test]
+    fn saving_while_the_prompt_is_up_does_not_wedge_the_guard() {
+        let guard = CloseGuard::default();
+        guard.set_dirty(true);
+        assert_eq!(guard.on_close_requested(), CloseAction::Prompt);
+
+        // The web dialog's Save branch awaited a write that cleared the dirty flag while the
+        // prompt was still on screen: a clean document must close, not sit in `prompting`.
+        guard.set_dirty(false);
+
+        assert!(!guard.is_prompting());
+        assert_eq!(guard.on_close_requested(), CloseAction::Close);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Recent documents (issue #478)
+    // -----------------------------------------------------------------------------------------
+
+    /// A real `.opub` fixture, written and canonicalized the way a granted path would be.
+    fn recent_fixture(temp: &TempDir, name: &str) -> PathBuf {
+        let path = temp.join(name);
+        std::fs::write(&path, b"PK\x03\x04").expect("write the document fixture");
+        std::fs::canonicalize(&path).expect("canonicalize the fixture")
+    }
+
+    fn as_string(path: &Path) -> String {
+        path.to_str().expect("a UTF-8 fixture path").to_owned()
+    }
+
+    #[test]
+    fn an_ungranted_recent_path_is_refused() {
+        let temp = TempDir::new("recent-ungranted");
+        let granted = recent_fixture(&temp, "granted.opub");
+        let stranger = recent_fixture(&temp, "stranger.opub");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&granted).expect("grant the fixture");
+
+        assert_eq!(recent_grantable(&paths, &granted), Some(granted.clone()));
+        assert_eq!(
+            recent_grantable(&paths, &stranger),
+            None,
+            "a path this session never granted must not be rememberable"
+        );
+        // Re-opening is checked against the persisted list, not the session allowlist, so a
+        // listed path can be opened after a restart — but only if it is still a real `.opub`.
+        let documents = vec![as_string(&stranger)];
+        assert_eq!(
+            authorized_recent_document(&documents, &as_string(&stranger)),
+            Some(stranger)
+        );
+    }
+
+    #[test]
+    fn a_granted_path_that_is_not_an_opub_is_refused() {
+        let temp = TempDir::new("recent-extension");
+        let notes = temp.join("notes.txt");
+        std::fs::write(&notes, b"x").expect("write the fixture");
+        let notes = std::fs::canonicalize(&notes).expect("canonicalize");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&notes).expect("grant the text file");
+
+        assert_eq!(
+            recent_grantable(&paths, &notes),
+            None,
+            "a granted .txt is still not a document"
+        );
+
+        // A hand-edited list naming a non-.opub is refused by the extension check as well.
+        let documents = vec![as_string(&notes)];
+        assert_eq!(authorized_recent_document(&documents, &documents[0]), None);
+        // And a path that is in no list at all is refused.
+        let opub = recent_fixture(&temp, "flyer.opub");
+        assert_eq!(authorized_recent_document(&[], &as_string(&opub)), None);
+    }
+
+    #[test]
+    fn recent_documents_dedupe_cap_and_keep_the_newest_first() {
+        let mut documents: Vec<String> = Vec::new();
+        for index in 0..(RECENT_DOCUMENTS_LIMIT + 3) {
+            documents = remember_document(&documents, &format!("/docs/doc{index}.opub"));
+        }
+        assert_eq!(documents.len(), RECENT_DOCUMENTS_LIMIT);
+        assert_eq!(
+            documents[0],
+            format!("/docs/doc{}.opub", RECENT_DOCUMENTS_LIMIT + 2),
+            "the newest document is first"
+        );
+
+        let older = format!("/docs/doc{}.opub", RECENT_DOCUMENTS_LIMIT + 1);
+        let again = remember_document(&documents, &older);
+        assert_eq!(
+            again.len(),
+            RECENT_DOCUMENTS_LIMIT,
+            "re-opening adds no row"
+        );
+        assert_eq!(again[0], older);
+        assert_eq!(
+            again.iter().filter(|path| **path == older).count(),
+            1,
+            "one row per path"
+        );
+
+        // Windows and macOS compare paths case-insensitively, so another spelling is one row.
+        let respelled = format!("/DOCS/DOC{}.OPUB", RECENT_DOCUMENTS_LIMIT + 2);
+        let merged = remember_document(&again, &respelled);
+        assert_eq!(merged.len(), RECENT_DOCUMENTS_LIMIT);
+        assert_eq!(merged[0], respelled);
+        assert!(
+            !merged
+                .iter()
+                .any(|path| path.ends_with(&format!("doc{}.opub", RECENT_DOCUMENTS_LIMIT + 2))),
+            "the older spelling of the same file is gone"
+        );
+    }
+
+    #[test]
+    fn a_corrupt_or_foreign_recent_value_is_an_empty_list() {
+        for raw in [
+            "",
+            "   ",
+            "{not json",
+            "{\"path\":\"/tmp/flyer.opub\"}",
+            "42",
+            "null",
+            "[1, null, [], {}]",
+            "[\"\"]",
+        ] {
+            assert!(
+                sanitize_recent_documents(raw).is_empty(),
+                "{raw:?} is not a recent list"
+            );
+        }
+
+        assert_eq!(
+            sanitize_recent_documents(r#"[" /a.opub ", "/a.opub", "/b.opub"]"#),
+            vec!["/a.opub".to_owned(), "/b.opub".to_owned()],
+            "blank and duplicate entries are dropped, order is kept"
+        );
+    }
+
+    #[test]
+    fn the_recent_list_round_trips_and_tolerates_a_corrupt_file() {
+        let temp = TempDir::new("recent-store");
+        let file = temp.join(RECENT_DOCUMENTS_FILE);
+        let first = recent_fixture(&temp, "first.opub");
+        let second = recent_fixture(&temp, "second.opub");
+
+        let recent = RecentDocuments::load(Some(file.clone()));
+        assert!(recent.documents().is_empty(), "no file yet");
+        recent.record(&first);
+        recent.record(&second);
+        assert_eq!(recent.list(), vec![as_string(&second), as_string(&first)]);
+        assert!(file.is_file(), "recording persists the list");
+
+        // A new launch loads the same list, newest first.
+        let reloaded = RecentDocuments::load(Some(file.clone()));
+        assert_eq!(reloaded.list(), vec![as_string(&second), as_string(&first)]);
+
+        // A document that no longer exists is pruned from both the menu and the file.
+        std::fs::remove_file(&first).expect("remove one fixture");
+        assert_eq!(reloaded.list(), vec![as_string(&second)]);
+        assert_eq!(
+            RecentDocuments::load(Some(file.clone())).list(),
+            vec![as_string(&second)]
+        );
+
+        // Forgetting drops a row; clearing empties the file.
+        assert_eq!(reloaded.forget(&as_string(&second)), Vec::<String>::new());
+        assert!(RecentDocuments::load(Some(file.clone()))
+            .documents()
+            .is_empty());
+        reloaded.record(&second);
+        assert_eq!(reloaded.clear(), Vec::<String>::new());
+        assert!(RecentDocuments::load(Some(file.clone()))
+            .documents()
+            .is_empty());
+
+        // A corrupt value loads as an empty list instead of an error.
+        std::fs::write(&file, b"{ this is not the list we wrote").expect("corrupt the file");
+        assert!(RecentDocuments::load(Some(file.clone()))
+            .documents()
+            .is_empty());
+
+        // ... and an oversized one is not read at all.
+        std::fs::write(&file, vec![b'['; (MAX_RECENT_DOCUMENTS_BYTES + 1) as usize])
+            .expect("write an oversized file");
+        assert!(RecentDocuments::load(Some(file)).documents().is_empty());
+    }
+
+    #[test]
+    fn a_save_tool_that_is_not_a_document_never_enters_the_list() {
+        let temp = TempDir::new("recent-save-targets");
+        let recent = RecentDocuments::load(None);
+
+        recent.record(&temp.join("flyer.pdf"));
+        recent.record(&temp.join("flyer.png"));
+        recent.record(&temp.join("bundle.zip"));
+        assert!(recent.documents().is_empty(), "only .opub is a document");
+
+        recent.record(&temp.join("new-save-target.opub"));
+        assert_eq!(
+            recent.documents(),
+            vec![as_string(&temp.join("new-save-target.opub"))],
+            "a granted .opub save target is remembered even before the file exists"
+        );
     }
 }

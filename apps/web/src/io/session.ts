@@ -1,5 +1,10 @@
-import type { Document } from "@opub/core";
-import { deserializeOpub, serializeOpub } from "@opub/core";
+import type { Document, PubImportWarning } from "@opub/core";
+import {
+  deserializeOpub,
+  importPubToDocument,
+  serializeOpub,
+  withoutPreviewAsset,
+} from "@opub/core";
 import { create } from "zustand";
 import { useDocumentStore, type DocumentStore } from "../state/documentStore.js";
 import { showToast } from "../state/toastStore.js";
@@ -14,15 +19,21 @@ import {
   type AutosaveStore,
   type DebouncedAutosave,
 } from "./autosave.js";
-import { describeOpubError, type OpubErrorSummary } from "./errors.js";
-import { cachedPreviewPng } from "./preview.js";
+import { describeOpubError, describePubImportError, type OpubErrorSummary } from "./errors.js";
+import { saveInputWithPreview, seedPreviewPng } from "./preview.js";
 import {
   desktopBridge,
   fileNameFromPath,
+  watchDesktopCloseRequests,
   watchDesktopOpenRequests,
   type OpubDesktopBridge,
 } from "./desktop.js";
 import { downloadBytes, opubFileName, readFileBytes } from "./files.js";
+import {
+  forgetRecentDocumentEverywhere,
+  refreshRecentDocumentsFromShell,
+  useRecentDocuments,
+} from "./recentDocuments.js";
 
 /**
  * Editor-facing `.opub` session: open, save, and the autosave/crash-recovery lifecycle.
@@ -75,9 +86,36 @@ export interface UnsavedChangesDialogState {
   kind: "unsaved";
   /** "another .opub file", "the “Q3 newsletter” template", … */
   target: string;
+  /**
+   * True when the target is the native window itself (issue #464): the shell refused a close and
+   * the answers are Save / Discard / Cancel where Discard and a successful Save close the window,
+   * while Cancel only re-arms the shell's guard.
+   */
+  close?: boolean;
 }
 
-export type IoDialog = ErrorDialogState | RestoreDialogState | UnsavedChangesDialogState | null;
+/**
+ * The report shown after a legacy `.pub` was converted (issue #497): what came across, and every
+ * construct the `.opub` model could not carry. Warning copy is the importer's own plain English
+ * (`PubImportWarning.message`), so the dialog adds the page number and nothing else.
+ */
+export interface ImportReportDialogState {
+  kind: "import-report";
+  /** The file the user chose, for the headline. */
+  fileName: string;
+  pageCount: number;
+  /** Objects across every converted page — the "how much came across" half of the summary. */
+  objectCount: number;
+  /** Everything dropped, in the order the importer encountered it. Empty means a clean import. */
+  warnings: readonly PubImportWarning[];
+}
+
+export type IoDialog =
+  | ErrorDialogState
+  | RestoreDialogState
+  | UnsavedChangesDialogState
+  | ImportReportDialogState
+  | null;
 
 /** What the user can answer an unsaved-changes prompt with. */
 export type UnsavedChoice = "save" | "discard" | "cancel";
@@ -103,8 +141,13 @@ export interface IoStore {
 
   showError: (error: OpubErrorSummary) => void;
   showRestore: (restore: Omit<RestoreDialogState, "kind">) => void;
-  /** Raises the Save / Discard / Cancel prompt for a replacement of a dirty document. */
-  showUnsavedChanges: (target: string) => void;
+  /**
+   * Raises the Save / Discard / Cancel prompt for a replacement of a dirty document, or for a
+   * refused window close (`{ close: true }`, issue #464).
+   */
+  showUnsavedChanges: (target: string, options?: { close?: boolean }) => void;
+  /** Reports a converted `.pub` (issue #497): counts plus every dropped construct. */
+  showImportReport: (report: Omit<ImportReportDialogState, "kind">) => void;
   dismissDialog: () => void;
   setBusy: (busy: boolean) => void;
   markSaved: (iso: string) => void;
@@ -122,7 +165,9 @@ export const useIoStore = create<IoStore>()((set) => ({
 
   showError: (error) => set({ dialog: { kind: "error", ...error } }),
   showRestore: (restore) => set({ dialog: { kind: "restore", ...restore } }),
-  showUnsavedChanges: (target) => set({ dialog: { kind: "unsaved", target } }),
+  showUnsavedChanges: (target, options) =>
+    set({ dialog: { kind: "unsaved", target, ...(options?.close ? { close: true } : {}) } }),
+  showImportReport: (report) => set({ dialog: { kind: "import-report", ...report } }),
   dismissDialog: () => set({ dialog: null }),
   setBusy: (busy) => set({ busy }),
   markSaved: (iso) => set({ lastSavedAtIso: iso }),
@@ -142,6 +187,15 @@ export const useIoStore = create<IoStore>()((set) => ({
 let pendingReplacement: (() => void) | null = null;
 
 /**
+ * True when the armed question is the native window close rather than a replacement (issue #464).
+ *
+ * One prompt serves both because the three answers mean the same thing; only what happens to the
+ * affirmative one differs — a close tells the shell the window may go, a replacement runs the
+ * deferred Open / template load.
+ */
+let pendingCloseRequest = false;
+
+/**
  * Runs `proceed` now when the document is clean, and otherwise raises the prompt and arms `proceed`
  * for Discard. Returns `true` when it proceeded synchronously.
  *
@@ -154,6 +208,7 @@ export function replaceDocumentWhenClean(target: string, proceed: () => void): b
     return true;
   }
   pendingReplacement = proceed;
+  pendingCloseRequest = false;
   useIoStore.getState().showUnsavedChanges(target);
   return false;
 }
@@ -166,34 +221,129 @@ export function hasPendingReplacement(): boolean {
 /**
  * Answers the unsaved-changes prompt.
  *
- * - `cancel` drops the armed replacement; the document, its edits and its history stay as they were.
- * - `discard` runs it, accepting that the edits are gone.
- * - `save` writes the `.opub` first. A browser save is synchronous — the bytes are handed to the
- *   download and the dirty flag is clear — so the replacement then runs. A desktop save can still
- *   be cancelled inside the native dialog, so it is left to run on its own and the user re-triggers
- *   the open/template afterwards; racing a write that may never happen would lose the edits.
+ * - `cancel` drops the armed action; the document, its edits and its history stay as they were.
+ *   For a close request it also tells the shell to re-arm, so a later click asks again.
+ * - `discard` runs it, accepting that the edits are gone — or closes the window.
+ * - `save` writes the `.opub` first and the answer is only acted on once the write completed: a
+ *   successful save proceeds (or closes), while a cancelled native dialog or a write failure
+ *   leaves the window open with the prompt re-armed and the edits intact. Awaiting the write is
+ *   why this is async; callers may fire and forget, since every failure is already reported
+ *   through the IO store.
  */
-export function resolveUnsavedChanges(choice: UnsavedChoice): void {
+export async function resolveUnsavedChanges(choice: UnsavedChoice): Promise<void> {
   const proceed = pendingReplacement;
+  const closing = pendingCloseRequest;
   pendingReplacement = null;
+  pendingCloseRequest = false;
   useIoStore.setState({ dialog: null });
 
-  if (choice === "cancel") return;
-  if (choice === "discard") {
-    proceed?.();
+  if (choice === "cancel") {
+    if (closing) resolveCloseRequest("cancel");
     return;
   }
-  const started = saveDocument();
-  if (started && desktopBridge() === null) proceed?.();
+  if (choice === "discard") {
+    if (closing) resolveCloseRequest("close");
+    else proceed?.();
+    return;
+  }
+
+  const saved = await saveDocumentAndWait();
+  if (!saved) {
+    // Nothing was written, so the window must stay: Cancel re-arms the shell's guard (and a
+    // replacement simply does not run, leaving the user where they were).
+    if (closing) resolveCloseRequest("cancel");
+    return;
+  }
+  if (closing) resolveCloseRequest("close");
+  else proceed?.();
 }
 
 /**
- * Keeps the browser's own "leave site?" prompt armed while the document is dirty (issue #203).
+ * Saves and reports whether the write actually completed, rather than whether it started.
+ *
+ * `saveDocument()` returns as soon as the native save flow is under way, and that flow can still
+ * be cancelled inside the dialog — so it cannot answer "is the document on disk now?". The close
+ * guard needs that answer: acting on a save that never happened would discard the edits.
+ */
+async function saveDocumentAndWait(): Promise<boolean> {
+  const bridge = desktopBridge();
+  if (bridge === null) return saveDocument();
+  if (useIoStore.getState().busy) return false;
+  const path = getCurrentFilePath();
+  return path !== null ? writeDocumentToPath(bridge, path) : promptAndWriteDocument(bridge);
+}
+
+/**
+ * Tells the shell how the close request was answered (issue #464).
+ *
+ * Fire and forget: the window closing is the shell's job, and a failure here is logged rather
+ * than raised, because the only alternative would be a second modal on top of the prompt the user
+ * just answered.
+ */
+function resolveCloseRequest(action: "close" | "cancel"): void {
+  const bridge = desktopBridge();
+  if (bridge === null || typeof bridge.resolveClose !== "function") return;
+  void Promise.resolve(bridge.resolveClose(action)).catch((error: unknown) => {
+    console.warn(`Could not answer the close request with "${action}":`, error);
+  });
+}
+
+/**
+ * Keeps the shell's copy of the dirty flag in step with the document store (issue #464).
+ *
+ * The shell decides inside a synchronous platform callback whether a close needs a prompt, so it
+ * cannot read the page at that moment — it has to be told as edits happen. Pushing only on change
+ * keeps a busy session from spending one IPC call per keystroke, and the returned unsubscribe is
+ * the effect's cleanup.
+ */
+function syncDocumentDirtyToShell(bridge: OpubDesktopBridge): () => void {
+  let last: boolean | null = null;
+  const push = () => {
+    const dirty = useDocumentStore.getState().dirty;
+    if (dirty === last) return;
+    last = dirty;
+    void Promise.resolve(bridge.setDocumentDirty?.(dirty)).catch((error: unknown) => {
+      console.warn("Could not tell the shell whether the document is unsaved:", error);
+    });
+  };
+  push();
+  return useDocumentStore.subscribe(push);
+}
+
+/**
+ * A close the shell refused because the document is dirty: raise the same three-way prompt, with
+ * the window itself as the target.
+ *
+ * A duplicate request is dropped: the shell already ignores a second click while its guard is
+ * prompting, but the dialog must not be re-raised (and its focus stolen) if one slips through.
+ * A request for an already-clean document means the shell's flag is stale — the page is the
+ * authority on `dirty` — so it lets the close through instead of asking a pointless question.
+ */
+function handleCloseRequest(): void {
+  const dialog = useIoStore.getState().dialog;
+  if (dialog?.kind === "unsaved" && dialog.close === true) return;
+  if (!useDocumentStore.getState().dirty) {
+    resolveCloseRequest("close");
+    return;
+  }
+  pendingReplacement = null;
+  pendingCloseRequest = true;
+  useIoStore.getState().showUnsavedChanges("this window", { close: true });
+}
+
+/**
+ * Keeps the browser's own "leave site?" prompt armed while the document is dirty (issue #203),
+ * and in the desktop shell keeps the window close guarded the same way (issue #464).
  *
  * `beforeunload` cannot ask a question by itself, so the listener stands down when nothing is
  * unsaved: a clean document closes without a dialog, and the check reads the live store rather than
- * a captured boolean so a save followed by a close cannot leave a stale guard behind. Returns the
- * cleanup, so `OpubIo` owns the effect like every other I/O side effect.
+ * a captured boolean so a save followed by a close cannot leave a stale guard behind.
+ *
+ * In the shell the question is the editor's own Save / Discard / Cancel dialog instead: the page
+ * reports `dirty` to Rust and answers `opub://close-requested`. A browser has neither the event
+ * nor the commands, so both halves are inert there — this is the same function in both builds.
+ *
+ * Returns the cleanup, so `OpubIo` owns the effect like every other I/O side effect.
  */
 export function installUnsavedChangesCloseGuard(): () => void {
   if (typeof window === "undefined") return () => {};
@@ -204,7 +354,19 @@ export function installUnsavedChangesCloseGuard(): () => void {
     event.returnValue = "";
   };
   window.addEventListener("beforeunload", onBeforeUnload);
-  return () => window.removeEventListener("beforeunload", onBeforeUnload);
+
+  const bridge = desktopBridge();
+  const unsubscribeDirty =
+    bridge !== null && typeof bridge.setDocumentDirty === "function"
+      ? syncDocumentDirtyToShell(bridge)
+      : () => {};
+  const unsubscribeClose = watchDesktopCloseRequests(handleCloseRequest);
+
+  return () => {
+    window.removeEventListener("beforeunload", onBeforeUnload);
+    unsubscribeDirty();
+    unsubscribeClose();
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -243,11 +405,21 @@ export function getCurrentFilePath(): string | null {
  * Records where the current document lives. `null` (or no call, on a browser) leaves Save As as
  * the only option. The document id is captured here so the watcher above can tell an edit of this
  * document (same id, new Immer patch) from a replacement (different id).
+ *
+ * Recording the path also makes the document a *recent* one (issue #478). It sits here because
+ * this is the single place the session learns "this document now lives in that file", so an open,
+ * a Save As and an in-place save all reach the recent list through one call rather than three.
  */
 export function setCurrentFilePath(path: string | null): void {
   trackedDocumentId = path === null ? null : useDocumentStore.getState().document.id;
   useIoStore.setState({ currentFilePath: path });
-  if (path !== null) watchDocumentReplacement();
+  if (path !== null) {
+    watchDocumentReplacement();
+    useRecentDocuments.getState().record({
+      path,
+      title: useDocumentStore.getState().document.title,
+    });
+  }
 }
 
 /** Forgets the tracked path: New / template load, or a deliberate reset in tests. */
@@ -272,6 +444,21 @@ export function registerFilePicker(picker: Picker): () => void {
   registeredPicker = picker;
   return () => {
     if (registeredPicker === picker) registeredPicker = null;
+  };
+}
+
+/**
+ * The `.pub` counterpart of {@link registerFilePicker} (issue #497): a second registry rather than a
+ * parameter on the first, because the two pickers accept different files and each has one owner —
+ * `OpubIo` owns the `.opub` input, the File menu renders its own `.pub` input.
+ */
+let registeredPubPicker: Picker | null = null;
+
+/** Lets the File menu own the hidden `<input type="file" accept=".pub">` the toolbar triggers. */
+export function registerPubImportPicker(picker: Picker): () => void {
+  registeredPubPicker = picker;
+  return () => {
+    if (registeredPubPicker === picker) registeredPubPicker = null;
   };
 }
 
@@ -316,8 +503,25 @@ export async function openOpubBytes(bytes: Uint8Array, fileName: string): Promis
   try {
     // Validate everything first: nothing below this line runs for a rejected archive.
     const opened = deserializeOpub(bytes);
-    useDocumentStore.getState().setDocument(opened.document);
-    useAssetStore.getState().setAssets(opened.assets);
+    // The thumbnail is derived data, not authored content (issue #472): the editor installs the
+    // document without its `role: "preview"` asset and keeps the bytes only in the preview cache,
+    // which the save path re-declares with a fresh digest. Its bytes are therefore dropped from the
+    // side-car too — nothing in the document points at that id once the declaration is gone.
+    const document = withoutPreviewAsset(opened.document);
+    const previewIds = new Set(
+      Object.entries(opened.document.assets)
+        .filter(([, entry]) => entry?.role === "preview")
+        .map(([assetId]) => assetId),
+    );
+    const assets: Record<string, Uint8Array> = {};
+    for (const [assetId, assetBytes] of Object.entries(opened.assets)) {
+      if (!previewIds.has(assetId)) assets[assetId] = assetBytes;
+    }
+    useDocumentStore.getState().setDocument(document);
+    useAssetStore.getState().setAssets(assets);
+    // Seeded with the document object just installed, so the cache is bound by identity and the
+    // first edit invalidates it exactly like a freshly rendered one.
+    if (opened.preview !== undefined) seedPreviewPng(document, opened.preview);
     useIoStore.setState({
       dialog: null,
       lastSavedAtIso: new Date().toISOString(),
@@ -339,6 +543,88 @@ export async function openOpubFile(file: Blob & { name?: string }): Promise<bool
   } catch (error) {
     useIoStore.getState().showError(describeOpubError(error, { fileName, operation: "open" }));
     return false;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Legacy Microsoft Publisher (.pub) import (issue #497)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Asks for a legacy `.pub` to convert (File → Import Microsoft Publisher (.pub)…).
+ *
+ * A dirty document is guarded first, exactly like File → Open (#203): the prompt goes up *before* the
+ * file picker opens, so Discard is what actually starts the import and Cancel leaves the user where
+ * they were — importing a `.pub` over unsaved work must not be the one path that skips the question.
+ *
+ * The desktop shell's native `.pub` dialog is deliberately not part of this slice; the hidden
+ * `<input type="file">` works there too, because it is the same page.
+ */
+export function requestPubImport(): void {
+  if (useIoStore.getState().busy) return;
+  replaceDocumentWhenClean("a Microsoft Publisher (.pub) file", startPubImportPicker);
+}
+
+/** The unguarded half: what Import does once the unsaved-changes prompt has been answered. */
+function startPubImportPicker(): void {
+  if (useIoStore.getState().busy) return;
+  registeredPubPicker?.();
+}
+
+/**
+ * A converted document's title: the chosen file's own name without `.pub`, because a `.pub` carries
+ * no title the importer can read. Falls back to the importer's default for an unnamed blob.
+ */
+function importTitle(fileName: string): string | undefined {
+  const trimmed = fileName.replace(/\.pub$/i, "").trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/** Objects across every converted page — counted, never measured; the report's headline number. */
+function countObjects(document: Document): number {
+  return document.pages.reduce((total, page) => total + page.objects.length, 0);
+}
+
+/**
+ * Converts a picked `.pub` and installs the result as the working document.
+ *
+ * The order is the same promise {@link openOpubBytes} makes, and it is the whole point of the slice:
+ * `importPubToDocument` runs to completion — a file it refuses throws a `PubImportError` — *before*
+ * the document store, the asset side-car or the tracked path are touched. A rejected or corrupt
+ * `.pub` therefore cannot leave a half-applied state: the current document, its assets, its
+ * selection and its undo history are exactly as they were, and the plain-English dialog says why.
+ *
+ * Nothing is laid out or re-measured here. The importer already returns a `Document` that passed
+ * `parseDocument` and `assertValidDocument`, with every position in points (1 in = 72 pt); the editor
+ * only adopts it. On success the report dialog lists what could not be carried across, because a
+ * silently dropped WordArt frame is the kind of loss a user has to be told about.
+ */
+export async function importPubFile(file: Blob & { name?: string }): Promise<boolean> {
+  const fileName = file.name ?? "the chosen .pub file";
+  useIoStore.getState().setBusy(true);
+  try {
+    const bytes = await readFileBytes(file);
+    const imported = importPubToDocument(bytes, { title: importTitle(fileName) });
+    const document = imported.document;
+    useDocumentStore.getState().setDocument(document);
+    useAssetStore.getState().setAssets(imported.assets);
+    // The document now lives in no file at all: the next save must ask for a path rather than write
+    // back over the `.pub` it was converted from (which it could never write anyway). `setDocument`
+    // already cleared `dirty` — a replacement is not an edit.
+    clearCurrentFilePath();
+    useIoStore.setState({ lastSavedAtIso: null });
+    useIoStore.getState().showImportReport({
+      fileName,
+      pageCount: document.pages.length,
+      objectCount: countObjects(document),
+      warnings: imported.warnings,
+    });
+    return true;
+  } catch (error) {
+    useIoStore.getState().showError(describePubImportError(error, { fileName }));
+    return false;
+  } finally {
+    useIoStore.getState().setBusy(false);
   }
 }
 
@@ -434,6 +720,96 @@ export function installDesktopOpenHandling(bus?: EventTarget): () => void {
   }, bus);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Re-opening a recent document (issue #478)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Opens a document from File → Open Recent, through the same unsaved-changes guard as File → Open.
+ *
+ * A dirty document asks first — Discard runs the open, Save writes the `.opub` before it, Cancel
+ * leaves everything as it was — because "recent" is a shortcut for an open, not a second way to
+ * replace a document. Outside the desktop shell this is inert: a browser has no path to re-open,
+ * so nothing recent is ever recorded there either (see `io/recentDocuments.ts`).
+ */
+export function openRecentDocument(path: string): void {
+  if (useIoStore.getState().busy) return;
+  const bridge = desktopBridge();
+  if (bridge === null || path.trim().length === 0) return;
+  const entry = useRecentDocuments.getState().entries.find((candidate) => candidate.path === path);
+  const label = entry?.title ?? fileNameFromPath(path);
+  replaceDocumentWhenClean(`the recent document “${label}”`, () => {
+    void openRecentDocumentNow(bridge, path);
+  });
+}
+
+/**
+ * The unguarded half: re-authorize the path in the shell, then read it through the ordinary
+ * `.opub` loader. Returns `false` in every case where the working document was left alone.
+ *
+ * A path the shell no longer grants (deleted, moved, or never granted) is dropped from *both*
+ * recent lists and reported in one plain sentence, so the menu cannot offer the same dead row
+ * twice. The shell's refusal is the authority here: the web layer's copy of the list is only a
+ * display cache, and this is the point where the two are reconciled.
+ */
+export async function openRecentDocumentNow(
+  bridge: OpubDesktopBridge,
+  path: string,
+): Promise<boolean> {
+  const trimmed = path.trim();
+  if (trimmed.length === 0) return false;
+  if (useIoStore.getState().busy) return false;
+
+  const label = fileNameFromPath(trimmed);
+  let target = trimmed;
+  if (typeof bridge.openRecent === "function") {
+    try {
+      const authorized = await bridge.openRecent(trimmed);
+      if (typeof authorized !== "string" || authorized.trim().length === 0) {
+        await dropUnavailableRecentDocument(trimmed, label);
+        return false;
+      }
+      // The shell answers with the canonical path — the one it granted — and that is what is read.
+      target = authorized.trim();
+    } catch (error) {
+      console.warn(`Could not re-open the recent document ${trimmed}:`, error);
+      await dropUnavailableRecentDocument(trimmed, label);
+      return false;
+    }
+  }
+
+  const opened = await openOpubFromDesktopPath(bridge, target);
+  // A file that no longer opens — deleted, moved, unreadable, or no longer an `.opub` — does not
+  // stay in the menu. The error dialog above already says why; this only says it is gone from the
+  // list, so the next click is not the same disappointment.
+  if (!opened) await dropUnavailableRecentDocument(trimmed, label);
+  return opened;
+}
+
+/** Removes one dead row from both lists and says so, once. */
+async function dropUnavailableRecentDocument(path: string, label: string): Promise<void> {
+  await forgetRecentDocumentEverywhere(path);
+  showToast(`“${label}” could not be opened, so it was removed from Recent documents.`, "error");
+}
+
+/**
+ * Loads the shell's bounded recent list into the web layer at startup (issue #478).
+ *
+ * Called once from `OpubIo`'s mount effect. The list is drawn from the shell rather than from
+ * `localStorage` alone, so a document deleted while the editor was closed disappears from
+ * File → Open Recent and from the startup picker without a failed click first. A browser resolves
+ * without doing anything.
+ */
+export function installDesktopRecentDocuments(): () => void {
+  let cancelled = false;
+  void refreshRecentDocumentsFromShell().catch((error: unknown) => {
+    if (!cancelled) console.warn("Could not refresh the recent documents list:", error);
+  });
+  return () => {
+    cancelled = true;
+  };
+}
+
 /** The bridge may answer with a typed array, an ArrayBuffer or a JSON number array. */
 function toBytes(bytes: Uint8Array | ArrayBuffer | number[]): Uint8Array {
   if (bytes instanceof Uint8Array) return bytes;
@@ -461,21 +837,20 @@ function clearAutosaveAfterSave(): void {
  * when an image paste or a `ReplaceImageAsset` is undone, and `serializeOpub` rejects bytes no
  * declaration can name.
  *
- * `preview.png` (issue #472, `docs/SPEC.md` §3.7) comes from {@link cachedPreviewPng} — a thumbnail
- * rendered off this path, from the layout the canvas already computed, while the user was editing.
- * Reading a cache is all a save does, so a missing preview (not rendered yet, or a backend that
- * refused) is an archive without the optional entry: never a failed save, never a slower one.
+ * `preview.png` (issue #472, `docs/SPEC.md` §3.7) is a declared asset, not a side-channel entry:
+ * {@link saveInputWithPreview} folds the thumbnail cached by {@link cachedPreviewPng} — rendered off
+ * this path, from the layout the canvas already computed, while the user was editing — into both the
+ * document and the bytes map. Reading a cache is all a save does, so a missing preview (not rendered
+ * yet, or a backend that refused) is an archive without the optional asset: never a failed save,
+ * never a slower one.
  */
 function serializeCurrentDocument(): { bytes: Uint8Array; fileName: string } {
   const document = useDocumentStore.getState().document;
   const fileName = opubFileName(document.title);
-  const preview = cachedPreviewPng(document);
   const bytes = serializeOpub({
-    document,
-    assets: assetsForDocument(document, currentAssets()),
+    ...saveInputWithPreview(document),
     appVersion: OPUB_APP_VERSION,
     now: () => new Date(),
-    ...(preview === undefined ? {} : { preview }),
   });
   return { bytes, fileName };
 }
@@ -874,6 +1249,8 @@ export function resetIoSessionForTests(): void {
   pendingRestore = undefined;
   activeAutosave = undefined;
   pendingReplacement = null;
+  pendingCloseRequest = false;
+  registeredPubPicker = null;
   clearCurrentFilePath();
   useIoStore.setState({
     dialog: null,

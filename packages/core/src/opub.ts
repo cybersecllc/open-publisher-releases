@@ -8,7 +8,7 @@
  * my-newsletter.opub (ZIP)
  * ├── manifest.json        # format version, app version, created/modified timestamps
  * ├── document.json        # canonical Document JSON validated against DocumentSchema
- * ├── preview.png          # optional thumbnail
+ * ├── preview.png          # optional thumbnail of page 1, declared in document.assets
  * └── assets/
  *     └── <assetId>.<ext>  # embedded images and fonts, one file per asset
  * ```
@@ -24,14 +24,19 @@
  *     names are rejected with `unsafe-entry-path`, and every lookup uses the normalized POSIX
  *     name, so a Windows host cannot resolve an entry the container meant literally.
  *   - Asset file names are derived from the asset's `mimeType` (never from its `filename`,
- *     which is user-visible metadata, not a container path).
+ *     which is user-visible metadata, not a container path). One role is the exception: an asset
+ *     with `role: "preview"` is the page-1 thumbnail and is stored at the root `preview.png` the
+ *     format names, so the thumbnail is declared in `document.assets` and digest-verified like any
+ *     other asset rather than riding along as an unchecked extra entry (issue #472).
  *   - Asset digests live in `AssetEntry.sha256` in `document.json` (the only place the format
  *     provides them — the manifest has no digest field), and every stored asset is verified
  *     against it on read. `serializeOpub` therefore trusts the digests the caller put in the
  *     document (computing them is the caller's job, e.g. via WebCrypto — this module stays
  *     synchronous and browser-safe).
  *   - Entries the format does not know (extra files at the root, extra files under `assets/`)
- *     are ignored on read, never fatal.
+ *     are ignored on read, never fatal. A `preview.png` that no asset declares is an archive
+ *     written before thumbnails were declared: it is still returned as the preview, with no digest
+ *     to check it against.
  *   - `.opub` files arrive from other people, so the reader is also a guard against hostile
  *     archives (#48): the ZIP end-of-central-directory record and central directory are parsed
  *     before fflate inflates anything, and an archive is refused with `zip-too-many-entries`,
@@ -71,6 +76,9 @@ export type OpubErrorCode =
   // write path
   | "missing-asset-bytes"
   | "undeclared-asset-bytes"
+  | "duplicate-preview-asset"
+  // print package (#495): an extra entry may not shadow the package's own files
+  | "invalid-extra-path"
   // read path
   | "unreadable-zip"
   | "missing-manifest"
@@ -83,6 +91,9 @@ export type OpubErrorCode =
   | "missing-asset-entry"
   | "unknown-asset-extension"
   | "asset-sha256-mismatch"
+  // a placed PDF artwork asset (#492): the bytes must be a PDF and small enough to hold
+  | "pdf-asset-invalid"
+  | "pdf-asset-too-large"
   | "unsafe-entry-path"
   // read path — input safety limits (#48)
   | "zip-too-many-entries"
@@ -100,7 +111,12 @@ export type OpubErrorCode =
   // Raised by the app, not this package (#502): the SVG sanitizer lives in `@opub/pdf`, so
   // `.opub-template` import cannot run it here without inverting the package layering. The code
   // lives in this closed union so the picker's dialog copy stays exhaustive.
-  | "unsafe-template-asset";
+  | "unsafe-template-asset"
+  // Text import (#489): a `.docx` is a ZIP archive from an untrusted source and is opened by the
+  // same hardened reader as `.opub`, so its rejections surface here too. Kept in the one union
+  // because the dialog copy table is exhaustive over it.
+  | "docx-unreadable"
+  | "docx-too-large";
 
 /** Thrown for every rejected `.opub` archive (or inconsistent `serializeOpub` input). */
 export class OpubError extends Error {
@@ -152,6 +168,13 @@ export const MAX_MANIFEST_UNCOMPRESSED_BYTES = 1 * 1024 * 1024;
  * for a real document while keeping a JSON bomb far from the 250 MiB asset ceiling.
  */
 export const MAX_DOCUMENT_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Maximum bytes for a placed PDF artwork asset (#492). A sponsor ad or a venue map is a print-ready
+ * PDF; 25 MiB is far above what that is and still small enough to hash, autosave and hand to
+ * `pdfDoc.embedPdf` without a visible stall — the same ceiling the editor's image import uses.
+ */
+export const MAX_PDF_ASSET_BYTES = 25 * 1024 * 1024;
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -806,6 +829,7 @@ const MIME_TO_EXT: Record<AssetEntry["mimeType"], string> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/svg+xml": "svg",
+  "application/pdf": "pdf",
   "font/ttf": "ttf",
   "font/otf": "otf",
 };
@@ -814,9 +838,75 @@ const MIME_TO_EXT: Record<AssetEntry["mimeType"], string> = {
  * Container path for one asset: the extension comes from the declared mime type, never from the
  * user-visible `filename`. Exported so the `.opub-template` writer/reader (`template.ts`) stores
  * assets under exactly the same names the `.opub` container does.
+ *
+ * A `role: "preview"` asset is the one exception: the format names the page-1 thumbnail
+ * `preview.png` at the archive root, and that is where its bytes live, so one digest covers it.
  */
 export const assetPath = (assetId: string, mimeType: AssetEntry["mimeType"]): string =>
   `assets/${assetId}.${MIME_TO_EXT[mimeType]}`;
+
+/** Root entry the format reserves for the page-1 thumbnail (`docs/DOCUMENT_SCHEMA.md` §1). */
+export const PREVIEW_ENTRY = "preview.png";
+
+// ---------------------------------------------------------------------------------------------
+// Placed PDF artwork (#492)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The PDF header a `.pdf` asset must carry. The PDF spec puts `%PDF-` at offset 0, but allows up to
+ * 1024 bytes of leading junk (a prepended MIME header, a BOM, mail-gateway padding) that readers
+ * skip — so the signature is searched in the same window every PDF reader searches.
+ */
+const PDF_HEADER = "%PDF-";
+const PDF_HEADER_SEARCH_BYTES = 1024;
+
+/** True when `%PDF-` appears in the first kilobyte of `bytes`. */
+export function hasPdfSignature(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, PDF_HEADER_SEARCH_BYTES);
+  const header = PDF_HEADER.split("").map((char) => char.charCodeAt(0));
+  for (let start = 0; start + header.length <= limit; start += 1) {
+    let matched = true;
+    for (let index = 0; index < header.length; index += 1) {
+      if (bytes[start + index] !== header[index]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+/**
+ * Refuses a PDF asset whose bytes are over {@link MAX_PDF_ASSET_BYTES} or are not a PDF at all.
+ *
+ * Shared by the writer and the reader so a `.opub` this build produces is one this build opens: an
+ * `application/pdf` asset with a PNG's bytes behind it would fail inside `embedPdf` at export time,
+ * far from the cause. The message names the entry, and both refusals are `OpubError`s with stable
+ * codes, so the picker can show plain English instead of a stack trace.
+ */
+export function assertPdfAssetBytes(assetId: string, bytes: Uint8Array, verb: string): void {
+  if (bytes.length > MAX_PDF_ASSET_BYTES) {
+    throw new OpubError(
+      "pdf-asset-too-large",
+      `${verb}: PDF asset "${assetId}" is ${sizeLabel(bytes.length)}, over the ${sizeLabel(MAX_PDF_ASSET_BYTES)} limit for a placed PDF (MAX_PDF_ASSET_BYTES).`,
+    );
+  }
+  if (!hasPdfSignature(bytes)) {
+    throw new OpubError(
+      "pdf-asset-invalid",
+      `${verb}: PDF asset "${assetId}" does not start with a "%PDF-" header — its bytes are not a PDF file.`,
+    );
+  }
+}
+
+/** Asset id `withPreviewAsset` declares the thumbnail under; ids are UUID-suffixed, so it is free. */
+export const PREVIEW_ASSET_ID = "preview";
+
+/** The archive path one declared asset is stored at — `preview.png` for the thumbnail role. */
+export function assetEntryPath(assetId: string, entry: AssetEntry): string {
+  return entry.role === "preview" ? PREVIEW_ENTRY : assetPath(assetId, entry.mimeType);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Write
@@ -827,11 +917,10 @@ export interface SerializeOpubInput {
   /**
    * Raw asset bytes keyed by asset id. Must contain exactly the assets declared in
    * `document.assets` — neither missing (the container could not load) nor extra (there is no
-   * declared mime type to derive a file name from).
+   * declared mime type to derive a file name from). The page-1 thumbnail is one of these: declare
+   * it with {@link withPreviewAsset} and pass its PNG bytes here under the same id.
    */
   assets: Record<string, Uint8Array>;
-  /** Optional `preview.png` payload (not validated — the format does not constrain it). */
-  preview?: Uint8Array;
   /** Recorded in `manifest.json`; defaults to `"0.0.0"`. */
   appVersion?: string;
   /** Injectable clock; defaults to the system time. `createdIso` and `modifiedIso` both use it. */
@@ -841,6 +930,10 @@ export interface SerializeOpubInput {
 /**
  * Serializes a document plus its asset bytes into an `.opub` ZIP archive (deterministic: same
  * input + same clock → same bytes). See the module header for the layout and ordering.
+ *
+ * The thumbnail is not a side channel: it is the asset whose `role` is `"preview"`, written to
+ * `preview.png` from the same `assets` map every other asset comes from. Its bytes are therefore
+ * covered by the `sha256` the document declares for it, and the reader checks them on open.
  */
 export function serializeOpub(input: SerializeOpubInput): Uint8Array {
   const now = (input.now ?? (() => new Date()))();
@@ -856,9 +949,9 @@ export function serializeOpub(input: SerializeOpubInput): Uint8Array {
   const files: Zippable = {};
   files["manifest.json"] = new TextEncoder().encode(JSON.stringify(manifest));
   files["document.json"] = new TextEncoder().encode(JSON.stringify(input.document));
-  if (input.preview !== undefined) files["preview.png"] = input.preview;
 
   const assetIds = Object.keys(input.document.assets).sort();
+  let previewBytes: Uint8Array | undefined;
   for (const assetId of assetIds) {
     const entry = input.document.assets[assetId]!;
     const bytes = input.assets[assetId];
@@ -868,8 +961,23 @@ export function serializeOpub(input: SerializeOpubInput): Uint8Array {
         `serializeOpub: asset "${assetId}" is declared in document.assets but no bytes were provided for it.`,
       );
     }
+    if (entry.role === "preview") {
+      if (previewBytes !== undefined) {
+        throw new OpubError(
+          "duplicate-preview-asset",
+          `serializeOpub: asset "${assetId}" declares the preview role, but a preview.png was already written — a document carries one thumbnail.`,
+        );
+      }
+      previewBytes = bytes;
+      continue;
+    }
+    // A placed PDF (#492) must be one the reader will accept: same cap, same `%PDF-` signature.
+    if (entry.mimeType === "application/pdf") assertPdfAssetBytes(assetId, bytes, "serializeOpub");
     files[assetPath(assetId, entry.mimeType)] = bytes;
   }
+
+  // `preview.png` sits between `document.json` and the assets, as the format documents.
+  if (previewBytes !== undefined) files[PREVIEW_ENTRY] = previewBytes;
 
   for (const assetId of Object.keys(input.assets)) {
     if (!Object.hasOwn(input.document.assets, assetId)) {
@@ -915,7 +1023,7 @@ export function verifyDeclaredAssets(
   const assets: Record<string, Uint8Array> = {};
   for (const assetId of Object.keys(declared).sort()) {
     const entry = declared[assetId]!;
-    const expected = assetPath(assetId, entry.mimeType);
+    const expected = assetEntryPath(assetId, entry);
     const found = entries[expected];
     if (found === undefined) {
       const misplaced = misplacedAssetFile(entries, assetId, expected);
@@ -937,6 +1045,11 @@ export function verifyDeclaredAssets(
         "asset-sha256-mismatch",
         `Asset "${assetId}" sha256 mismatch: ${declaredIn} declares "${entry.sha256}" but the stored bytes in "${expected}" hash to "${actual}".`,
       );
+    }
+    // A declared PDF artwork asset (#492): the digest proves the bytes are the ones declared, this
+    // proves the declared bytes are a PDF this build can embed and small enough to hold.
+    if (entry.mimeType === "application/pdf") {
+      assertPdfAssetBytes(assetId, found, "deserializeOpub");
     }
     assets[assetId] = found;
   }
@@ -1029,12 +1142,99 @@ export function deserializeOpub(bytes: Uint8Array): DeserializedOpub {
   // -- assets: every declared asset stored, under the right name, with a matching digest ----
   const assets = verifyDeclaredAssets(document.assets, entries);
 
-  // `preview.png` and everything else the format does not define (extra entries at the root or
-  // under assets/) are either taken as-is or ignored — extra entries are never fatal.
+  // The thumbnail is one of those declared assets (role `"preview"`), so its bytes were just
+  // digest-checked above. An archive written before thumbnails were declared still carries a
+  // bare `preview.png`; it is returned as-is, with no digest to check it against.
+  const declaredPreviewId = Object.keys(document.assets)
+    .sort()
+    .find((assetId) => document.assets[assetId]?.role === "preview");
   let preview: Uint8Array | undefined;
-  if (Object.hasOwn(entries, "preview.png")) preview = entries["preview.png"];
+  if (declaredPreviewId !== undefined) preview = assets[declaredPreviewId];
+  else if (Object.hasOwn(entries, PREVIEW_ENTRY)) preview = entries[PREVIEW_ENTRY];
+
+  // Everything else the format does not define (extra entries at the root or under assets/) is
+  // ignored — extra entries are never fatal.
 
   return { document, assets, preview, manifest };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Thumbnail declaration (#472)
+//
+// The generated page-1 thumbnail travels through the document, not beside it: `withPreviewAsset`
+// returns a document that declares the PNG under `PREVIEW_ASSET_ID` with its sha256 (computed by
+// the in-package digest above, so the writer stays browser-safe and synchronous), and
+// `serializeOpub` stores those bytes at `preview.png` because of the `role`. The reader then
+// verifies them with every other asset, so a preview is never the one unverified entry in an
+// archive. `withoutPreviewAsset` is the inverse: the editor opens a document with its thumbnail
+// stripped, because the thumbnail is derived from a layout the editor is about to recompute.
+// ---------------------------------------------------------------------------------------------
+
+/** PNG signature, then `IHDR` length/type, then big-endian width and height. */
+const PNG_SIGNATURE_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
+/** Pixel size read straight out of a PNG's IHDR chunk, or `undefined` for non-PNG bytes. */
+function pngPixelSize(bytes: Uint8Array): { widthPx: number; heightPx: number } | undefined {
+  if (bytes.length < 24) return undefined;
+  if (!PNG_SIGNATURE_BYTES.every((byte, index) => bytes[index] === byte)) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // 8 signature + 4 length + 4 "IHDR"; width and height are the first two IHDR fields.
+  if (view.getUint32(12, false) !== 0x49484452) return undefined;
+  const widthPx = view.getUint32(16, false);
+  const heightPx = view.getUint32(20, false);
+  if (widthPx === 0 || heightPx === 0) return undefined;
+  return { widthPx, heightPx };
+}
+
+/**
+ * A copy of `document` that declares `png` as its page-1 thumbnail asset.
+ *
+ * Pure: the input is never mutated, and any thumbnail the document already declared is replaced.
+ * The digest is recomputed from `png` here, so the archive the writer produces can never carry a
+ * stale one; the pixel dimensions come from the PNG's own header when it has one.
+ */
+export function withPreviewAsset(document: Document, png: Uint8Array): Document {
+  const size = pngPixelSize(png);
+  const entry: AssetEntry = {
+    id: PREVIEW_ASSET_ID,
+    filename: PREVIEW_ENTRY,
+    mimeType: "image/png",
+    sha256: sha256Hex(png),
+    ...(size === undefined ? {} : { widthPx: size.widthPx, heightPx: size.heightPx }),
+    role: "preview",
+  };
+  const assets: Record<string, AssetEntry> = {};
+  for (const [assetId, declared] of Object.entries(document.assets)) {
+    if (declared.role !== "preview" && assetId !== PREVIEW_ASSET_ID) assets[assetId] = declared;
+  }
+  assets[PREVIEW_ASSET_ID] = entry;
+  return { ...document, assets };
+}
+
+/**
+ * A copy of `document` with every thumbnail declaration removed.
+ *
+ * The editor opens an archive without its preview: the thumbnail is a function of a layout the
+ * editor recomputes, so keeping it in the working document would let a stale render be saved back
+ * over a fresh one. Exposes nothing else — a document that never had a thumbnail is returned as a
+ * shallow copy with the same asset entries.
+ */
+export function withoutPreviewAsset(document: Document): Document {
+  const assets: Record<string, AssetEntry> = {};
+  let removed = false;
+  for (const [assetId, declared] of Object.entries(document.assets)) {
+    if (declared.role === "preview") {
+      removed = true;
+      continue;
+    }
+    assets[assetId] = declared;
+  }
+  return removed ? { ...document, assets } : document;
+}
+
+/** True when `document` declares a page-1 thumbnail asset. */
+export function hasPreviewAsset(document: Document): boolean {
+  return Object.values(document.assets).some((entry) => entry.role === "preview");
 }
 
 /**

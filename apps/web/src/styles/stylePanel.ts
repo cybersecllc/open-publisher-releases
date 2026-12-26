@@ -16,6 +16,8 @@
  * paragraph.
  */
 import {
+  MAX_LETTER_SPACING_PT,
+  MIN_LETTER_SPACING_PT,
   resolveRunStyle,
   type ApplyNamedStyle,
   type CreateStyle,
@@ -26,6 +28,7 @@ import {
   type Paragraph,
   type SetParagraphStyleCharacterStyle,
   type TextFrameObject,
+  type TextTransform,
   type UpdateNamedStyle,
 } from "@opub/core";
 import { BUNDLED_FAMILIES } from "@opub/templates";
@@ -255,6 +258,9 @@ export const STYLE_FONT_SIZE_MIN = 0.1;
 export const STYLE_FONT_SIZE_MAX = 2_000;
 export const STYLE_LINE_HEIGHT_MIN = 0.1;
 export const STYLE_LINE_HEIGHT_MAX = 50;
+/** Tracking bounds, taken from the schema itself rather than re-typed here (#482). */
+export const STYLE_LETTER_SPACING_MIN = MIN_LETTER_SPACING_PT;
+export const STYLE_LETTER_SPACING_MAX = MAX_LETTER_SPACING_PT;
 
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
@@ -265,6 +271,10 @@ export interface StyleCharacterValues {
   readonly fontWeight: 400 | 700;
   readonly italic: boolean;
   readonly underline: boolean;
+  /** Tracking in points (#482), resolved through the one cascade — `0` is the default. */
+  readonly letterSpacingPt: number;
+  /** Non-destructive text case (#482), resolved the same way. */
+  readonly textTransform: TextTransform;
   readonly color: string;
 }
 
@@ -319,6 +329,8 @@ export function stylePreview(
     fontWeight: resolved.fontWeight,
     italic: resolved.italic,
     underline: resolved.underline,
+    letterSpacingPt: resolved.letterSpacingPt,
+    textTransform: resolved.textTransform,
     color: resolved.color,
   };
 }
@@ -367,6 +379,13 @@ export function styleEditorIssue(values: StyleEditorValues): string | null {
     return "Spacing after must be zero or more points.";
   }
   if (!COLOR_PATTERN.test(values.color)) return "Colour must be a #rrggbb hex value.";
+  if (!Number.isFinite(values.letterSpacingPt)) return "Tracking must be a number.";
+  if (
+    values.letterSpacingPt < STYLE_LETTER_SPACING_MIN ||
+    values.letterSpacingPt > STYLE_LETTER_SPACING_MAX
+  ) {
+    return `Tracking must be ${STYLE_LETTER_SPACING_MIN}–${STYLE_LETTER_SPACING_MAX} pt.`;
+  }
   return null;
 }
 
@@ -378,6 +397,8 @@ function editableFields(kind: NamedStyleKind): readonly (keyof StyleEditorValues
     "fontWeight",
     "italic",
     "underline",
+    "letterSpacingPt",
+    "textTransform",
     "color",
   ];
   return kind === "paragraph"
@@ -500,6 +521,8 @@ export function selectionStyleValues(
         fontWeight: resolved.fontWeight,
         italic: resolved.italic,
         underline: resolved.underline,
+        letterSpacingPt: resolved.letterSpacingPt,
+        textTransform: resolved.textTransform,
         color: resolved.color,
         align: geometry.align,
         lineHeight: geometry.lineHeight,

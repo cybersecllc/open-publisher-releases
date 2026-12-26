@@ -4,6 +4,7 @@ import { matchDocumentShortcut } from "../editing/shortcuts.js";
 import { readImageAsset, isImageFile } from "../io/imageAsset.js";
 import {
   installDesktopOpenHandling,
+  installDesktopRecentDocuments,
   installUnsavedChangesCloseGuard,
   openOpubFile,
   registerFilePicker,
@@ -26,6 +27,7 @@ import { objectBounds } from "../selection/objects.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import { newObjectId } from "../state/newDocument.js";
 import { ErrorDialog, RestorePrompt, UnsavedChangesPrompt } from "./ErrorDialog";
+import { ImportReportDialog } from "./ImportReportDialog";
 
 /** The frame a dropped image gets, the same default the Insert → Image tool uses. */
 const DROPPED_IMAGE_SIZE = createObjectSize("image");
@@ -241,6 +243,11 @@ export function OpubIo() {
   // a browser build listens and does nothing.
   useEffect(() => installDesktopOpenHandling(), []);
 
+  // The shell's recent list is the authority on desktop (#478): read once at mount so a document
+  // deleted while the editor was closed leaves File → Open Recent before the user clicks it. A
+  // browser resolves without doing anything.
+  useEffect(() => installDesktopRecentDocuments(), []);
+
   // `beforeunload` while dirty (#203): the browser's own "leave site?" prompt, armed from the
   // store's dirty flag so a save disarms it without this effect re-running.
   useEffect(() => installUnsavedChangesCloseGuard(), []);
@@ -433,6 +440,9 @@ export function OpubIo() {
           onDiscard={() => resolveUnsavedChanges("discard")}
           onCancel={() => resolveUnsavedChanges("cancel")}
         />
+      )}
+      {dialog?.kind === "import-report" && (
+        <ImportReportDialog dialog={dialog} onClose={dismissDialog} />
       )}
     </>
   );

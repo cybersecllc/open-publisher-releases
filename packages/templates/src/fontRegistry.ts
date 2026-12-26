@@ -314,6 +314,22 @@ export function registerEmbeddedFonts(
 }
 
 /**
+ * The `font-invalid` warning for a font asset the document declares but whose bytes the caller does
+ * not hold.
+ *
+ * One builder for both readers — `layoutDocument` and the editor's `documentFontRegistry` — so a
+ * document that is already missing bytes reports the same code, `assetId` and wording in the
+ * editor as it does in a print/export layout.
+ */
+export function missingEmbeddedFontWarning(assetId: string): EmbeddedFontWarning {
+  return {
+    code: "font-invalid",
+    assetId,
+    message: `document declares asset "${assetId}" as a font but no bytes were supplied`,
+  };
+}
+
+/**
  * Whether a binary is italic, from either signal it can carry: the `OS/2.fsSelection.italic` bit and
  * a non-zero `post.italicAngle`.
  *
@@ -331,22 +347,34 @@ function faceFromBinary(
   file: string,
   data: Uint8Array | ArrayBuffer,
 ): FontFaceRef & { file: string } {
+  return { ...describeFontBinary(data), file };
+}
+
+/**
+ * The family/weight/style a font binary actually provides — read from its own tables, never from a
+ * file name or a user-typed label.
+ *
+ * Exported because the editor's import flow (issue #477) must show and register the same face the
+ * document will later resolve: deriving it twice, in two modules, is how the canvas and the PDF
+ * exporter drift apart. Throws for bytes that are not a single parseable face.
+ */
+export function describeFontBinary(data: Uint8Array | ArrayBuffer): FontFaceRef {
   const parsed = create(toUint8Array(data));
   const font = isSingleFace(parsed) ? parsed : null;
   if (!font) {
-    throw new Error(`fontkit could not parse a single font face from asset ${file}`);
+    throw new Error("fontkit could not parse a single font face from these bytes");
   }
 
   const family = font.familyName?.trim();
   if (family === undefined || family.length === 0) {
-    throw new Error(`font asset ${file} declares no family name`);
+    throw new Error("the font declares no family name");
   }
 
   const weightClass = font["OS/2"]?.usWeightClass;
   const weight: FontWeight = typeof weightClass === "number" && weightClass >= 600 ? 700 : 400;
   const italic = isItalicFont(font);
 
-  return { family, weight, style: italic ? "italic" : "normal", file };
+  return { family, weight, style: italic ? "italic" : "normal" };
 }
 
 /** Loads every face through the supplied binary loader, in declaration order. */

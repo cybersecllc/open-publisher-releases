@@ -15,12 +15,13 @@
  * No DOM and no browser: the desktop path uses a fake bridge, the picker is a registry callback.
  */
 import { DocumentSchema, type Document } from "@opub/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAssetStore } from "../../apps/web/src/io/assetStore.js";
 import { setDesktopBridgeForTests, type OpubDesktopBridge } from "../../apps/web/src/io/desktop.js";
 import {
   hasPendingReplacement,
+  installUnsavedChangesCloseGuard,
   registerFilePicker,
   replaceDocumentWhenClean,
   requestOpenFilePicker,
@@ -226,5 +227,118 @@ describe("unsaved-changes guard", () => {
     expect(picker).toHaveBeenCalledTimes(1);
     expect(useIoStore.getState().dialog).toBeNull();
     unregister();
+  });
+});
+
+/**
+ * The native window close (issue #464).
+ *
+ * In the desktop shell the platform's `CloseRequested` cannot ask a question, so Rust refuses the
+ * close and keeps the answer: the page must report `dirty` to the shell, turn a refused close into
+ * the Save / Discard / Cancel prompt, and only ever let the window go on an answer that says so.
+ * These cases pin the whole loop — including that Cancel and a failed save leave the window open.
+ */
+describe("window close guard", () => {
+  let bridge: OpubDesktopBridge;
+  let closeRequested: () => void;
+  let stop: () => void;
+
+  beforeEach(() => {
+    // `installUnsavedChangesCloseGuard` is inert without a window; the node test environment has
+    // none, so a bare `EventTarget` stands in for the `beforeunload` listener's home.
+    vi.stubGlobal("window", new EventTarget());
+    let notify: (() => void) | null = null;
+    bridge = fakeBridge({
+      setDocumentDirty: vi.fn(async () => undefined),
+      resolveClose: vi.fn(async () => undefined),
+      onCloseRequest: vi.fn((callback: () => void) => {
+        notify = callback;
+        return () => {
+          notify = null;
+        };
+      }),
+    });
+    setDesktopBridgeForTests(bridge);
+    closeRequested = () => {
+      if (notify === null) throw new Error("the app never subscribed to close requests");
+      notify();
+    };
+    stop = installUnsavedChangesCloseGuard();
+  });
+
+  afterEach(() => {
+    stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("reports the dirty flag to the shell as it flips", async () => {
+    // Installed on a clean document: the shell starts out knowing there is nothing to save.
+    await vi.waitFor(() => expect(bridge.setDocumentDirty).toHaveBeenLastCalledWith(false));
+
+    edit();
+    await vi.waitFor(() => expect(bridge.setDocumentDirty).toHaveBeenLastCalledWith(true));
+
+    saveDocument();
+    await vi.waitFor(() => expect(bridge.setDocumentDirty).toHaveBeenLastCalledWith(false));
+  });
+
+  it("turns a refused close into the close variant of the prompt", () => {
+    edit();
+    closeRequested();
+    expect(useIoStore.getState().dialog).toEqual({
+      kind: "unsaved",
+      target: "this window",
+      close: true,
+    });
+  });
+
+  it("Cancel keeps the window open and re-arms the shell's guard", async () => {
+    edit();
+    const before = useDocumentStore.getState().document;
+    closeRequested();
+
+    await resolveUnsavedChanges("cancel");
+
+    expect(bridge.resolveClose).toHaveBeenCalledWith("cancel");
+    expect(bridge.resolveClose).not.toHaveBeenCalledWith("close");
+    expect(useIoStore.getState().dialog).toBeNull();
+    // Nothing was written and nothing replaced: same document object, still unsaved, so a later
+    // click on × asks again.
+    expect(useDocumentStore.getState().document).toBe(before);
+    expect(useDocumentStore.getState().dirty).toBe(true);
+  });
+
+  it("Save closes the window once the write completed", async () => {
+    edit();
+    closeRequested();
+
+    await resolveUnsavedChanges("save");
+
+    expect(bridge.writeDocument).toHaveBeenCalledTimes(1);
+    expect(useDocumentStore.getState().dirty).toBe(false);
+    expect(bridge.resolveClose).toHaveBeenCalledWith("close");
+    // The prompt is gone and no replacement was armed: the close was the only pending action.
+    expect(useIoStore.getState().dialog).toBeNull();
+    expect(hasPendingReplacement()).toBe(false);
+  });
+
+  it("a failed save keeps the window open with the edits intact", async () => {
+    edit();
+    bridge = fakeBridge({
+      setDocumentDirty: vi.fn(async () => undefined),
+      resolveClose: vi.fn(async () => undefined),
+      writeDocument: vi.fn(async () => {
+        throw new Error("disk is full");
+      }),
+    });
+    setDesktopBridgeForTests(bridge);
+    closeRequested();
+
+    await resolveUnsavedChanges("save");
+
+    expect(bridge.resolveClose).toHaveBeenCalledWith("cancel");
+    expect(bridge.resolveClose).not.toHaveBeenCalledWith("close");
+    expect(useDocumentStore.getState().dirty).toBe(true);
+    expect(useIoStore.getState().dialog?.kind).toBe("error");
   });
 });

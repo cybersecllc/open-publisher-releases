@@ -212,6 +212,8 @@ describe("read_document / write_document are scoped to authorized paths (#146)",
       "pick_save_path",
       "pick_pdf_save_path",
       "pick_image_save_path",
+      // #463: a native ZIP save dialog for mail-merge and print-package exports.
+      "pick_zip_save_path",
     ]) {
       expect(lib, `${command} must grant the path it returns`).toMatch(
         new RegExp(`fn ${command}[\\s\\S]{0,900}?grant`),

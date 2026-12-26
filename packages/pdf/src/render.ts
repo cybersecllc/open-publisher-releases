@@ -31,6 +31,8 @@ import fontkit from "@pdf-lib/fontkit";
 import {
   PDFDocument,
   PDFHexString,
+  PDFName,
+  PDFString,
   popGraphicsState,
   pushGraphicsState,
   rgb,
@@ -50,6 +52,8 @@ import {
 import type { FrameLayout, LayoutLine, LayoutResult, TableLayout } from "@opub/layout";
 
 import { toPdfY } from "./coords.js";
+import type { ImageDownsampler, ImageOptimization } from "./imageOptimize.js";
+import { annotatePageLinks } from "./links.js";
 import {
   cropMarkSegments,
   DEFAULT_BLEED_PT,
@@ -69,6 +73,13 @@ import {
   type PdfImageSource,
   type PdfWarningHandler,
 } from "./objects.js";
+import { resetTracking, runTracking } from "./tracking.js";
+import {
+  createStructureTree,
+  endMarkedContent,
+  paragraphMarkedContent,
+  textBlocks,
+} from "./tags.js";
 
 /** A font binary: raw bytes as carried by a `.opub` asset or read from disk by the caller. */
 export type PdfFontBytes = Uint8Array | ArrayBuffer;
@@ -97,6 +108,14 @@ export interface PdfExportOptions {
   readonly images?: PdfImageSource;
   /** Loader invoked once per distinct image asset id, in sorted asset-id order. */
   readonly loadImage?: PdfImageLoader;
+  /**
+   * Optional export-time image downsampling (M9.2). Opaque raster images whose placed size exceeds
+   * `maxDpi` are re-encoded as JPEG at `jpegQuality`; SVG and transparent PNG assets stay
+   * lossless. Source bytes are never mutated, so the `.opub` assets are unchanged.
+   */
+  readonly imageOptimization?: ImageOptimization;
+  /** Raster backend for {@link PdfExportOptions.imageOptimization}; see `imageOptimizeNode.ts`. */
+  readonly downsampleImage?: ImageDownsampler;
   /**
    * Receives one warning per skipped SVG construct (`svg-unsupported`) or refused SVG asset
    * (`svg-rejected`). Warnings never stop the export; nothing is reported for a clean document, so
@@ -127,6 +146,13 @@ export interface PdfExportOptions {
    * Expanding by bleed makes the MediaBox `trim + 2·bleed` and offsets the content by `bleed`.
    */
   readonly bleedPt?: number;
+  /**
+   * Write a basic structure tree (`/MarkInfo`, `/StructTreeRoot` with `Document → P` and
+   * `Figure` elements). Defaults to `true`; set `false` for a plain, untagged content stream — no
+   * `BDC`/`EMC` for text blocks and no structure objects, which keeps the historical bytes. Tagging
+   * is intentionally limited: no table, list or heading elements (see `tags.ts`).
+   */
+  readonly tagged?: boolean;
 }
 
 /**
@@ -185,13 +211,36 @@ export async function exportToPdf(
   assertValidDate(timestamp);
   pdfDoc.setCreationDate(timestamp);
   pdfDoc.setModificationDate(timestamp);
-  pdfDoc.setTitle(options.title ?? doc.title);
+  // Document metadata (#494) is the default; an explicit option still wins. Empty strings mean
+  // "not authored", so the corresponding Info entry is omitted rather than written blank.
+  const metadata = doc.metadata;
+  const metadataTitle =
+    metadata?.title !== undefined && metadata.title.length > 0 ? metadata.title : undefined;
+  const metadataAuthor =
+    metadata?.author !== undefined && metadata.author.length > 0 ? metadata.author : undefined;
+  const metadataSubject =
+    metadata?.subject !== undefined && metadata.subject.length > 0 ? metadata.subject : undefined;
+  const metadataKeywords =
+    metadata !== undefined && metadata.keywords.length > 0 ? metadata.keywords : undefined;
+  pdfDoc.setTitle(options.title ?? metadataTitle ?? doc.title);
   pdfDoc.setCreator(options.creator ?? "opub-pdf");
   pdfDoc.setProducer(options.producer ?? "opub-pdf");
-  if (options.author !== undefined) pdfDoc.setAuthor(options.author);
-  if (options.subject !== undefined) pdfDoc.setSubject(options.subject);
-  if (options.keywords !== undefined) pdfDoc.setKeywords([...options.keywords]);
+  const author = options.author ?? metadataAuthor;
+  if (author !== undefined) pdfDoc.setAuthor(author);
+  const subject = options.subject ?? metadataSubject;
+  if (subject !== undefined) pdfDoc.setSubject(subject);
+  const keywords = options.keywords ?? metadataKeywords;
+  if (keywords !== undefined) pdfDoc.setKeywords([...keywords]);
+  // The catalog's `/Lang` makes the language explicit for assistive technology. Written only when
+  // metadata was authored, so a document without it exports exactly as it did before #494.
+  if (metadata !== undefined) {
+    pdfDoc.catalog.set(PDFName.of("Lang"), PDFString.of(metadata.language));
+  }
   setFixedDocumentId(pdfDoc);
+  // Structure tagging (#494): the tree is filled while the pages are painted, so it describes the
+  // exact marked content that was emitted. `tagged: false` skips it entirely and leaves the
+  // historical untagged content stream byte-for-byte.
+  const structure = options.tagged === false ? undefined : createStructureTree();
 
   const pages = doc.pages.map(() => {
     const page = pdfDoc.addPage([geometry.mediaWidthPt, geometry.mediaHeightPt]);
@@ -207,6 +256,11 @@ export async function exportToPdf(
   });
   // One ordered object list per page: master objects first, then the page's own objects.
   const pageObjects = doc.pages.map((page) => objectsOnPage(doc, page));
+  // `{ kind: "page" }` links resolve by page id, once, before any page is painted.
+  const pageIndexById = new Map<string, number>();
+  doc.pages.forEach((page, pageIndex) => {
+    if (!pageIndexById.has(page.id)) pageIndexById.set(page.id, pageIndex);
+  });
   // Cell text is placed by the layout engine, keyed by the table it belongs to on each page.
   const tableLayoutsByPage = indexTableLayouts(doc, layoutResult);
 
@@ -241,6 +295,9 @@ export async function exportToPdf(
       images,
       tableFaces,
       tableLayouts: tableLayoutsByPage[pageIndex] ?? new Map(),
+      ...(structure === undefined
+        ? {}
+        : { tagFigure: (altText: string) => structure.beginFigure(pageIndex, altText) }),
       drawTextFrame: (object, alpha) => {
         const layout = layouts?.get(object.id);
         // A text frame with no layout entry is one the layout engine does not place — currently a
@@ -260,18 +317,42 @@ export async function exportToPdf(
           );
         }
         drawFrameBox(page, plainGeometry, object, alpha);
-        for (const line of layout.lines) drawLine(page, plainGeometry, line, faces, alpha);
+        // One `/P` per paragraph block, wrapped in `BDC … EMC` with a page-local MCID that the
+        // structure tree's `P` element references. Blocks come from the layout's own
+        // `paragraphIndex`, so no boundary is inferred from spacing or geometry.
+        for (const block of textBlocks(layout.lines)) {
+          if (block.lines.length === 0) continue;
+          const mcid = structure?.beginTextBlock(pageIndex);
+          if (mcid !== undefined) page.pushOperators(paragraphMarkedContent(mcid));
+          for (const line of block.lines) drawLine(page, plainGeometry, line, faces, alpha);
+          if (mcid !== undefined) page.pushOperators(endMarkedContent());
+        }
         if (rotation !== 0) page.pushOperators(popGraphicsState());
       },
     });
 
     if (bled) page.pushOperators(popGraphicsState());
 
+    // Hyperlink annotations (#486): object and run bounds are already resolved, so this only maps
+    // those bounds into PDF user space and appends the `/Annots` entries for this page.
+    annotatePageLinks({
+      pdfDoc,
+      page,
+      objects,
+      frameLayouts: layouts ?? new Map(),
+      pages,
+      pageIndexById,
+      pageHeightPt: geometry.trimHeightPt,
+      offsetXPt: geometry.offsetXPt,
+      offsetYPt: geometry.offsetYPt,
+    });
+
     // Marks are painted last, after every content operator, so nothing the layout placed can cover
     // them; their coordinates are all outside the trim box, so they cannot cover content either.
     drawMarks(page, geometry, options.marks ?? {});
   });
 
+  structure?.finish(pdfDoc);
   return pdfDoc.save();
 }
 
@@ -430,6 +511,10 @@ function drawLine(
     if (!(size > 0)) continue;
     // The run's colour is layout's resolved value; the exporter never re-resolves style.
     const colour = parseColor(run.color ?? FALLBACK_TEXT_COLOR);
+    // Tracking (#481): the run's own `letterSpacingPt`, measured by the engine, becomes `Tc` for
+    // this `Tj` and is cleared straight after so the next run starts untracked.
+    const tracking = runTracking(run.letterSpacingPt);
+    if (tracking !== undefined) page.pushOperators(tracking);
     page.drawText(run.text, {
       x: contentX(geometry, run.x),
       y: baselineY,
@@ -438,6 +523,7 @@ function drawLine(
       font: face.pdfFont,
       color: colour.color,
     });
+    if (tracking !== undefined) page.pushOperators(resetTracking());
   }
 
   for (const decoration of line.decorations) {

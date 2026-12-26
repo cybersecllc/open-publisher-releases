@@ -8,11 +8,17 @@
  *
  *   Rust -> web   `opub://open-path` event, payload = absolute path string
  *                 (file association, CLI argument, or the cold-start queue)
+ *                 `opub://close-requested` event, no payload: the user tried to close a window
+ *                 with unsaved edits and the shell refused it (#464)
  *   web  -> Rust  commands: pick_document, pick_save_path(suggestedName),
  *                 pick_pdf_save_path(suggestedName),
- *                 pick_image_save_path(suggestedName, format), read_document(path),
+ *                 pick_image_save_path(suggestedName, format),
+ *                 pick_zip_save_path(suggestedName), read_document(path),
  *                 write_document(raw bytes + x-opub-path header), print_window,
- *                 frontend_ready, take_pending_document
+ *                 frontend_ready, take_pending_document, set_document_dirty(dirty),
+ *                 resolve_close_request(action), list_recent_documents,
+ *                 open_recent_document(path), forget_recent_document(path),
+ *                 clear_recent_documents
  *
  * The app receives open requests two ways:
  *   window.addEventListener("opub:open-document", (event) => event.detail.path)
@@ -25,6 +31,12 @@
  */
 
 const OPEN_PATH_EVENT = "opub://open-path";
+/**
+ * Fired by Rust when the user tried to close a window whose document has unsaved edits (#464).
+ * The shell refused the close; the page raises Save / Discard / Cancel and answers with
+ * `resolveClose`.
+ */
+const CLOSE_REQUESTED_EVENT = "opub://close-requested";
 /** Fired when a newer release is published; `event.detail` is `{ version, current_version, notes }`. */
 const UPDATE_AVAILABLE_EVENT = "opub:update-available";
 /** localStorage key for the user's opt-out. Absent means auto-update is on. */
@@ -96,6 +108,8 @@ narrowGlobalTauri();
 /** Last path handed to the app, replayed when listeners attach late. */
 let lastPath = null;
 const openedCallbacks = new Set();
+/** Registered `onCloseRequest` listeners. */
+const closeCallbacks = new Set();
 
 /** When the current session started; the periodic schedule counts from here, not from midnight. */
 let updateBootedAt = null;
@@ -133,6 +147,22 @@ function forwardOpen(path) {
   if (typeof path !== "string" || path.trim().length === 0) return null;
   announce(path);
   return path;
+}
+
+/**
+ * Tells every `onCloseRequest` listener that the shell refused a close and the page must ask.
+ *
+ * Same guard as `announce`: one throwing listener must not starve the others, and the app's own
+ * handler is the one that raises the dialog.
+ */
+function announceCloseRequested() {
+  for (const callback of closeCallbacks) {
+    try {
+      callback();
+    } catch (error) {
+      console.error("opubDesktop: an onCloseRequest listener threw", error);
+    }
+  }
 }
 
 function invoke(command, args, options) {
@@ -250,6 +280,19 @@ async function announceUpdate() {
 function dismissUpdate(version) {
   if (typeof version === "string" && version.length > 0) dismissedUpdateVersion = version;
   return dismissedUpdateVersion;
+}
+
+/**
+ * Downloads and installs the offered update, because the user asked for it (#458).
+ *
+ * The one call in this file that is not read-only. On Windows the installer replaces the binary
+ * by exiting this process, so it is never scheduled, never retried, and never reached from boot:
+ * the notice asks first and passes its own unsaved-changes guard before calling this. The answer
+ * is the version that was installed, or null when the endpoint no longer offers one.
+ */
+async function installUpdate() {
+  const version = await invoke("install_update");
+  return typeof version === "string" && version.length > 0 ? version : null;
 }
 
 /**
@@ -404,6 +447,14 @@ const desktop = {
     return invoke("pick_image_save_path", { suggestedName, format });
   },
   /**
+   * Shows the native save dialog filtered to `.zip`, for a mail-merge or print-package bundle
+   * (#463). Resolves to the chosen path or null; serializing the archive and writing the bytes
+   * stay in the web layer.
+   */
+  async saveZipAs(suggestedName = "export.zip") {
+    return invoke("pick_zip_save_path", { suggestedName });
+  },
+  /**
    * Reads a `.opub` the user picked with `open()`. Resolves to its bytes; parsing and validation
    * stay in the web layer, so a damaged archive fails there with the editor's own error copy.
    * The command answers with a raw body in Tauri v2, but a JSON number array is accepted too:
@@ -436,9 +487,46 @@ const desktop = {
       headers: { "x-opub-path": encodeURIComponent(path) },
     });
   },
+  /**
+   * Paths the shell remembers (issue #478), newest first and already pruned of files that no
+   * longer exist. Read-only by construction: the shell is the only component that may put a path
+   * in this list, and `openRecent` re-authorizes whatever it returns.
+   */
+  async listRecent() {
+    const listed = await invoke("list_recent_documents");
+    if (!Array.isArray(listed)) return null;
+    return listed.filter((path) => typeof path === "string" && path.trim().length > 0);
+  },
+  /**
+   * Re-opens a path from `listRecent()`. Resolves to the canonical path the shell re-authorized,
+   * or null when it refused (not listed, gone, or not a `.opub`).
+   */
+  async openRecent(path) {
+    if (typeof path !== "string" || path.trim().length === 0) return null;
+    const opened = await invoke("open_recent_document", { path });
+    return typeof opened === "string" && opened.trim().length > 0 ? opened : null;
+  },
+  /** Forgets one path in the shell's list (a file that no longer opens). */
+  async forgetRecent(path) {
+    return invoke("forget_recent_document", { path: String(path) });
+  },
+  /** Empties the shell's list, behind File → Open Recent → Clear. */
+  async clearRecent() {
+    return invoke("clear_recent_documents");
+  },
   /** Opens the webview's own print dialog; pagination and print CSS stay in the web layer. */
   async print() {
     return invoke("print_window");
+  },
+  /**
+   * Applies the editor's workspace theme to the native window (#465).
+   *
+   * Windows paints the title bar from the window theme, which the page's `data-theme` cannot
+   * reach. The web layer owns the preference (`apps/web/src/App.tsx`, key `opub.theme`) and calls
+   * this on every change; the shell refuses any value that is not `"dark"` or `"light"`.
+   */
+  async setWindowTheme(theme) {
+    return invoke("set_window_theme", { theme });
   },
   /** Registers a callback for open requests. Returns a function that unsubscribes it. */
   onOpen(callback) {
@@ -446,6 +534,34 @@ const desktop = {
     openedCallbacks.add(callback);
     if (lastPath) callback(lastPath);
     return () => openedCallbacks.delete(callback);
+  },
+  /**
+   * Records whether the document has unsaved edits (#464).
+   *
+   * The shell cannot ask the page a question from inside the platform's close callback, so it
+   * keeps this flag and uses it to decide between closing immediately, refusing silently (a
+   * prompt is already up) and refusing plus emitting `opub://close-requested`.
+   */
+  async setDocumentDirty(dirty) {
+    return invoke("set_document_dirty", { dirty: Boolean(dirty) });
+  },
+  /**
+   * Answers a refused close request (#464): `"close"` closes the window now, `"cancel"` keeps it
+   * open. Rust refuses every other value, so a typo cannot close a window.
+   */
+  async resolveClose(action) {
+    return invoke("resolve_close_request", { action: String(action) });
+  },
+  /**
+   * Registers a callback for close requests the shell refused. Returns the unsubscribe function.
+   *
+   * No replay: unlike a document path, a close request is a one-shot the user just made, and
+   * re-raising it for a listener that attaches late would put a dialog up nobody asked for.
+   */
+  onCloseRequest(callback) {
+    if (typeof callback !== "function") return () => {};
+    closeCallbacks.add(callback);
+    return () => closeCallbacks.delete(callback);
   },
   /**
    * Auto-update controls: the stored opt-out and a manual check.
@@ -460,6 +576,7 @@ const desktop = {
     setEnabled: setUpdatesEnabled,
     check: checkForUpdates,
     dismiss: dismissUpdate,
+    install: installUpdate,
   }),
 };
 
@@ -481,6 +598,10 @@ async function boot() {
     return;
   }
   await shell.event.listen(OPEN_PATH_EVENT, (event) => forwardOpen(event.payload));
+  // The shell refused a close because the document has unsaved edits (#464): tell the app, which
+  // raises Save / Discard / Cancel and answers through `resolveClose`. One targeted event, not a
+  // second channel — the callbacks above are the only way the page sees it.
+  await shell.event.listen(CLOSE_REQUESTED_EVENT, () => announceCloseRequested());
   // Tell the shell the page is listening before draining the cold-start queue: `deliver()` only
   // emits once this has run, so a path queued at startup is replayed exactly once — by the
   // `take_pending_document` below, never by a second emit that arrives before the listener.

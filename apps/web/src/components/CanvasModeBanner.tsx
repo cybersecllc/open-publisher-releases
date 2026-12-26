@@ -34,7 +34,7 @@ const DRAW_LABELS: Record<CreatableKind, string> = {
 };
 
 interface BannerMode {
-  readonly mode: "master" | "crop" | "draw";
+  readonly mode: "master" | "crop" | "draw" | "painter";
   readonly message: string;
   readonly done: () => void;
 }
@@ -48,18 +48,22 @@ export function CanvasModeBanner() {
   );
   const cropObjectId = useDocumentStore((state) => state.cropObjectId);
   const drawTool = useDocumentStore((state) => state.drawTool);
+  const painterSource = useDocumentStore((state) => state.formatPainter?.kind ?? null);
   const exitMasterEdit = useDocumentStore((state) => state.exitMasterEdit);
   const setCropObject = useDocumentStore((state) => state.setCropObject);
   const setDrawTool = useDocumentStore((state) => state.setDrawTool);
+  const cancelFormatPainter = useDocumentStore((state) => state.cancelFormatPainter);
 
   const banner = bannerFor({
     masterEditId,
     masterName,
     cropObjectId,
     drawTool,
+    painterSource,
     exitMasterEdit,
     setCropObject,
     setDrawTool,
+    cancelFormatPainter,
   });
 
   if (banner === null) return null;
@@ -91,9 +95,12 @@ function bannerFor(input: {
   readonly masterName: string | null;
   readonly cropObjectId: string | null;
   readonly drawTool: CreatableKind | null;
+  /** `null` when the Format painter is not armed, else what it captured. */
+  readonly painterSource: "object" | "text" | null;
   readonly exitMasterEdit: () => void;
   readonly setCropObject: (id: string | null) => void;
   readonly setDrawTool: (kind: CreatableKind | null) => void;
+  readonly cancelFormatPainter: () => void;
 }): BannerMode | null {
   if (input.masterEditId !== null) {
     return {
@@ -107,6 +114,14 @@ function bannerFor(input: {
       mode: "crop",
       message: "Cropping image — drag to pan, scroll to zoom",
       done: () => input.setCropObject(null),
+    };
+  }
+  if (input.painterSource !== null) {
+    const target = input.painterSource === "text" ? "text frame" : "shape or image";
+    return {
+      mode: "painter",
+      message: `Format painter — click a ${target} to apply the copied style, Esc to cancel`,
+      done: input.cancelFormatPainter,
     };
   }
   if (input.drawTool !== null) {

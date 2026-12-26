@@ -13,13 +13,16 @@ import { collectConsoleErrors, openEditor } from "./helpers";
  * These tests are the relocation contract, not a second copy of the behaviour tests: `keyboard-map`
  * still drives every control, and `editor-shell` still reads the percentage. What is new here is
  * *where* the cluster is — and that the documented zoom gesture (`Mod`+wheel) is untouched.
+ *
+ * Issue #465 then removed the duplicate readout: the static `<span data-testid="zoom-level">`
+ * printed the same number the preset select already shows. The select is the single readout, so the
+ * percentage is asserted through its selected option (`inputValue()`), not through element text.
  */
 
-/** Every test id the zoom cluster has ever exposed; each must appear exactly once, in the bar. */
+/** Every test id the zoom cluster exposes; each must appear exactly once, in the bar. */
 const ZOOM_TEST_IDS = [
   "zoom-control",
   "zoom-out",
-  "zoom-level",
   "zoom-in",
   "zoom-select",
   "zoom-fit-page",
@@ -58,8 +61,13 @@ test("the zoom cluster lives in the status bar and nowhere else", async ({ page 
     await expect(toolbar.getByTestId(testId)).toHaveCount(0);
   }
 
-  // The bar's own readout is the zoom percentage; there is no second, stale readout beside it.
-  await expect(statusBar.getByTestId("zoom-level")).toHaveText(/^\d+%$/);
+  // #465: the select *is* the one readout. The static span that printed the same number beside it
+  // is gone, so a regression that restores it shows up here as an extra element.
+  await expect(page.getByTestId("zoom-level")).toHaveCount(0);
+  const readout = statusBar.getByTestId("zoom-select");
+  expect(await readout.inputValue()).toMatch(/^\d+$/);
+  await expect(readout.locator("option:checked")).toHaveText(/^\d+%$/);
+
   await expect(page.getByTestId("status-zoom")).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -71,28 +79,30 @@ test("the status bar zoom cluster drives in, out, 100%, fit page and fit width",
   const errors = collectConsoleErrors(page);
   await openEditor(page);
 
-  const level = page.getByTestId("zoom-level");
+  // The select's selected option is the current percentage (#465), so every assertion below reads
+  // the same readout the user reads.
+  const level = page.getByTestId("zoom-select");
 
   // Reset to 100%, step out and back in on the same stops.
   await page.getByTestId("zoom-100").click();
-  await expect(level).toHaveText("100%");
+  expect(await level.inputValue()).toBe("100");
 
   await page.getByTestId("zoom-in").click();
-  await expect(level).not.toHaveText("100%");
+  expect(await level.inputValue()).not.toBe("100");
   await page.getByTestId("zoom-out").click();
-  await expect(level).toHaveText("100%");
+  expect(await level.inputValue()).toBe("100");
 
   // The preset select still sets an exact percentage.
-  await page.getByTestId("zoom-select").selectOption("200");
-  await expect(level).toHaveText("200%");
+  await level.selectOption("200");
+  expect(await level.inputValue()).toBe("200");
 
   // Fit page and fit width are distinct computed scales, and neither is the preset.
   await page.getByTestId("zoom-fit-page").click();
-  const fitted = await level.textContent();
-  expect(fitted).not.toBe("200%");
+  const fitted = await level.inputValue();
+  expect(fitted).not.toBe("200");
 
   await page.getByTestId("zoom-fit-width").click();
-  await expect(level).not.toHaveText(fitted ?? "");
+  expect(await level.inputValue()).not.toBe(fitted);
 
   expect(errors).toEqual([]);
 });
@@ -101,12 +111,12 @@ test("the documented Mod+wheel zoom gesture is unchanged by the move", async ({ 
   const errors = collectConsoleErrors(page);
   await openEditor(page);
 
-  const level = page.getByTestId("zoom-level");
+  const level = page.getByTestId("zoom-select");
   await page.getByTestId("zoom-100").click();
-  await expect(level).toHaveText("100%");
+  expect(await level.inputValue()).toBe("100");
 
   await wheelZoom(page);
-  await expect(level).not.toHaveText("100%");
+  expect(await level.inputValue()).not.toBe("100");
 
   expect(errors).toEqual([]);
 });

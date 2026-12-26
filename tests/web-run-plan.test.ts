@@ -141,7 +141,9 @@ describe("runPlannedExport — image branch", () => {
         throw new Error("an image plan must not save a PDF");
       },
       rasterise: engine.rasterise,
-      save: (file) => saved.push(file),
+      save: (file) => {
+        saved.push(file);
+      },
     });
 
     // The source (whole document, no marks) is what gets rendered…
@@ -180,7 +182,9 @@ describe("runPlannedExport — image branch", () => {
         producePdf: recordingProducer().produce,
         savePdf: () => undefined,
         rasterise: async () => [],
-        save: (file) => saved.push(file),
+        save: (file) => {
+          saved.push(file);
+        },
       }),
     ).rejects.toThrow(/returned 0 image\(s\) for 2 requested page\(s\)/);
     expect(saved).toEqual([]);

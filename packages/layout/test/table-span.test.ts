@@ -12,6 +12,7 @@
  * exactly as it did before merges existed, down to the serialized bytes of the fixture.
  */
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,14 +38,12 @@ type LayoutTables = ReturnType<typeof layoutDocument>;
  * `layoutTable` learned about spans. Compared as `JSON.stringify` output, so it pins key order and
  * every rounded number, not just deep equality.
  */
-const UNMERGED_GOLDEN: string = JSON.stringify(
-  JSON.parse(
-    readFileSync(
-      path.join(path.dirname(fileURLToPath(import.meta.url)), "golden", "table-span-unmerged.json"),
-      "utf8",
-    ),
-  ),
+const GOLDEN_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "golden",
+  "table-span-unmerged.json",
 );
+const UNMERGED_GOLDEN: string = JSON.stringify(JSON.parse(readFileSync(GOLDEN_PATH, "utf8")));
 
 function tableLayoutOf(layout: LayoutTables, tableId: string): TableLayout {
   const found = layout.tables.find((entry) => entry.tableId === tableId);
@@ -171,6 +170,11 @@ describe("merged-cell table layout (#168)", () => {
     // Byte-for-byte the pre-merge layout: the golden is what the engine emitted for this fixture
     // before `layoutTable` learned about spans, so a reordered key or a shifted number fails here
     // rather than at a renderer.
+    if (process.env.UPDATE_GOLDEN === "1") {
+      const serialized = JSON.stringify(tableLayout);
+      await writeFile(GOLDEN_PATH, `${JSON.stringify(JSON.parse(serialized), null, 2)}\n`, "utf8");
+      return;
+    }
     expect(JSON.stringify(tableLayout)).toBe(UNMERGED_GOLDEN);
   });
 });

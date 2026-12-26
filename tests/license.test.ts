@@ -94,4 +94,38 @@ describe("license contract", () => {
     expect(readme).toContain("](LICENSE)");
     expect(readme).toContain(COPYRIGHT_LINE);
   });
+
+  /**
+   * Vendored assets are somebody else's work under somebody else's terms, and the offline spell
+   * checker's word list is the one the product ships inside the app bundle. MIT covers *our* code;
+   * it does not re-license SCOWL, so the upstream grant has to travel beside the list — and a
+   * `.txt` dropped into `preflight/` without its notice is how that silently stops being true.
+   */
+  it("ships the upstream copyright notice beside every vendored word list", async () => {
+    const directory = path.join(root, "apps/web/src/preflight");
+    const lists = (await readdir(directory)).filter(
+      (name) => name.endsWith(".txt") && !name.endsWith(".COPYRIGHT.txt"),
+    );
+    expect(lists).toContain("english-words.10.txt");
+
+    const problems: string[] = [];
+    for (const list of lists) {
+      const notice = list.replace(/\.txt$/, ".COPYRIGHT.txt");
+      let text: string;
+      try {
+        text = await readFile(path.join(directory, notice), "utf8");
+      } catch {
+        problems.push(`${list}: no ${notice} beside it`);
+        continue;
+      }
+      // The grant itself, not a placeholder: the notice is what the licence requires be kept.
+      if (!/permission to use|permission is hereby granted/i.test(text)) {
+        problems.push(`${list}: ${notice} carries no permission grant`);
+      }
+      if (!/Kevin Atkinson|SCOWL/i.test(text)) {
+        problems.push(`${list}: ${notice} does not name the upstream author`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
 });

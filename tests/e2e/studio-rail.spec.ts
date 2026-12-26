@@ -32,8 +32,15 @@ test("each rail tab mounts its own drawer content", async ({ page }) => {
   await expect(page.getByTestId("rail-element-qr")).toBeVisible();
   await expect(page.getByTestId("rail-element-icon")).toBeVisible();
   await expect(page.getByTestId("rail-element-page-border")).toBeVisible();
-  // Reserved, and deliberately inert until the #263 gallery dialog lands on main.
-  await expect(page.getByTestId("rail-element-page-parts")).toBeDisabled();
+  // The gallery dialog shipped: the rail entry point is a live control, not a reserved placeholder.
+  await expect(page.getByTestId("rail-element-page-parts")).toBeEnabled();
+  // …and it opens the same dialog the top Insert menu does, not a second implementation.
+  await page.getByTestId("rail-element-page-parts").click();
+  const pageParts = page.getByTestId("page-parts-dialog");
+  await expect(pageParts).toBeVisible();
+  await expect(page.getByTestId("page-part-gallery")).toBeVisible();
+  await page.getByTestId("page-part-cancel").click();
+  await expect(pageParts).toBeHidden();
   await expect(page.getByTestId("pages-rail")).toHaveCount(0);
 
   await openStudioTab(page, "brand");

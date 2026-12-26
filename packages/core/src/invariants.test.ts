@@ -114,6 +114,7 @@ function makeTable(id: string, rows = 2, cols = 3, extra: Partial<TableObject> =
     colWidthsPt: Array.from({ length: cols }, () => 100),
     rowHeightsPt: Array.from({ length: rows }, () => 50),
     cells,
+    cellPaddingPt: 4,
     borderColor: "#000000",
     borderWidthPt: 1,
     ...BASE_OBJECT_DEFAULTS,

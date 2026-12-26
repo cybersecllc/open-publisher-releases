@@ -67,6 +67,28 @@ export {
 } from "./objects.js";
 
 export {
+  assertImageOptimization,
+  collectImageFrames,
+  DEFAULT_IMAGE_JPEG_QUALITY,
+  IMAGE_JPEG_QUALITY_MAX,
+  IMAGE_JPEG_QUALITY_MIN,
+  IMAGE_MAX_DPIS,
+  ImageOptimizationError,
+  maxPlacedSize,
+  optimizeImageAsset,
+  planImageDownsample,
+  readRasterInfo,
+  type ImageDownsampler,
+  type ImageDownsampleTask,
+  type ImageMaxDpi,
+  type ImageOptimization,
+  type OptimizeImageAssetInput,
+  type OptimizedImage,
+  type PlacedSize,
+  type RasterInfo,
+} from "./imageOptimize.js";
+
+export {
   paintSvg,
   sanitizeSvg,
   SvgError,

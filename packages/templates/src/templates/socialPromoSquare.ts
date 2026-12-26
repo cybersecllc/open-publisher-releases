@@ -9,7 +9,7 @@
  */
 import type { DocumentInput } from "@opub/core";
 
-import { page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
+import { linkStyleTwins, page, paragraph, rect, textFrame, uniformMargins } from "./shared.js";
 
 export const SOCIAL_PROMO_SQUARE_ID = "social-promo-square";
 
@@ -27,7 +27,7 @@ export function buildSocialPromoSquare(): DocumentInput {
       bleedPt: 0,
       columns: { count: 1, gutterPt: 12 },
     },
-    styles: {
+    styles: linkStyleTwins({
       paragraph: {
         "ps-sps-kicker": { id: "ps-sps-kicker", name: "Kicker", lineHeight: 1.2, spaceAfterPt: 0 },
         "ps-sps-title": { id: "ps-sps-title", name: "Headline", lineHeight: 1.02, spaceAfterPt: 0 },
@@ -74,7 +74,7 @@ export function buildSocialPromoSquare(): DocumentInput {
           color: "#7fa6b8",
         },
       },
-    },
+    }),
     stories: {
       "s-sps-kicker": {
         id: "s-sps-kicker",

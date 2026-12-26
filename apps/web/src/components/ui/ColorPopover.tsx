@@ -21,6 +21,8 @@
  */
 import type { KeyboardEvent } from "react";
 
+import { isEyeDropperSupported, pickColorFromScreen } from "../../lib/eyedropper.js";
+
 /** A curated swatch: a normalized hex and the name a screen reader hears. */
 export interface Swatch {
   readonly hex: string;
@@ -187,6 +189,32 @@ export function ColorPopover({
               className="w-20 rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 font-mono text-[11px] text-neutral-200"
             />
           </span>
+
+          {/*
+            EyeDropper (#484): a third way in, next to the wheel and the hex field. It samples the
+            composited screen and commits the normalized `#rrggbb` through the same `onChange`, so
+            the caller's typed command (and its undo step) is unchanged. Hidden where the platform
+            has no `EyeDropper` — a button that cannot pick is worse than no button.
+          */}
+          {isEyeDropperSupported() && (
+            <button
+              type="button"
+              data-testid={testId === undefined ? undefined : `${testId}-pick`}
+              aria-label={`Pick ${label} from the screen`}
+              title={`Pick ${label} from the screen`}
+              onClick={() => {
+                void pickColorFromScreen()
+                  .then((hex) => {
+                    if (hex !== null) onChange(hex);
+                  })
+                  // A picker that failed for any reason other than Escape leaves the value alone.
+                  .catch(() => undefined);
+              }}
+              className="rounded border border-neutral-600 px-1.5 py-0.5 text-[11px] text-neutral-200 hover:border-neutral-400"
+            >
+              Pick from screen
+            </button>
+          )}
 
           <button
             type="button"

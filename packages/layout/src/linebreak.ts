@@ -155,6 +155,8 @@ export interface StyledSpan {
   readonly text: string;
   readonly font: Font;
   readonly fontSizePt: number;
+  /** Tracking in points (#481); defaults to `0`, which is exactly the pre-#481 measurement. */
+  readonly letterSpacingPt?: number;
 }
 
 /** A line produced by {@link breakStyledLines}, positioned relative to its own line box. */
@@ -290,22 +292,32 @@ function advanceUnits(font: Font, codePoint: number): number {
  * The widths come from the face's advance table, which is exactly what
  * `measureRun(font, text, size, { kern: false, liga: false })` sums to. See the module comment for
  * why the breaker does not run the shaper.
+ *
+ * `letterSpacingPt` (#481) is added to every cell but the last: tracking is space *between*
+ * glyphs, so the span's cells still sum to {@link trackedAdvancePt} of its untracked advance and
+ * `widthPt` of the run the renderer draws. The last cell is the whole span's last code point — a
+ * span is a run, and a run split across lines by the breaker keeps its cells, so the total stays
+ * exact however many lines it lands on.
  */
 export function shapeText(
   font: Font,
   text: string,
   fontSizePt: number,
+  letterSpacingPt = 0,
 ): { readonly ch: string; readonly widthPt: number }[] {
   if (text === "") return [];
 
   const unitsPerEm = font.unitsPerEm;
   const cells: { ch: string; widthPt: number }[] = [];
+  const chars = [...text];
+  const last = chars.length - 1;
 
-  for (const ch of text) {
+  chars.forEach((ch, index) => {
     const codePoint = ch.codePointAt(0);
     const advance = codePoint === undefined ? 0 : advanceUnits(font, codePoint);
-    cells.push({ ch, widthPt: (advance / unitsPerEm) * fontSizePt });
-  }
+    const tracking = index === last ? 0 : letterSpacingPt;
+    cells.push({ ch, widthPt: (advance / unitsPerEm) * fontSizePt + tracking });
+  });
 
   return cells;
 }
@@ -576,7 +588,12 @@ export function breakStyledLines(input: StyledLineBreakInput): BrokenLine[] {
 
   const cells: Cell[] = [];
   input.spans.forEach((span, runIndex) => {
-    for (const cell of shapeText(span.font, span.text, span.fontSizePt)) {
+    for (const cell of shapeText(
+      span.font,
+      span.text,
+      span.fontSizePt,
+      span.letterSpacingPt ?? 0,
+    )) {
       cells.push({ ch: cell.ch, widthPt: cell.widthPt, runIndex });
     }
   });
@@ -675,7 +692,14 @@ export function breakStyledLines(input: StyledLineBreakInput): BrokenLine[] {
  */
 export function breakLines(input: BreakLinesInput): string[] {
   const lines = breakStyledLines({
-    spans: [{ text: input.text, font: input.font, fontSizePt: input.fontSizePt }],
+    spans: [
+      {
+        text: input.text,
+        font: input.font,
+        fontSizePt: input.fontSizePt,
+        letterSpacingPt: input.style.letterSpacingPt,
+      },
+    ],
     maxWidthPt: input.maxWidthPt,
     align: "left",
   });

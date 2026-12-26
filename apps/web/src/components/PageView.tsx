@@ -244,6 +244,13 @@ function PageViewImpl({
   // and the overlay takes it as a prop so `PageView` stays the only thing that reads view state.
   const showFlow = useDocumentStore((state) => state.showFlow);
   /**
+   * Preview Mode (#479) suppresses the *painted* chrome as well as the CSS-hidden chrome: margin
+   * guides come from `PageCanvas`'s own `showGuides` prop, and the grid/chain arrows are JSX, not a
+   * test-id wrapper. The document, the layout result and the selection are untouched — only what the
+   * page paints on top of the trim changes.
+   */
+  const previewMode = useDocumentStore((state) => state.previewMode);
+  /**
    * The object selection the canvas list marks and the `Tab` run steps from (#40, A8). Subscribed
    * here, not read at key time, so the painted `aria-selected` state follows the store like the
    * selection chrome does.
@@ -493,7 +500,8 @@ function PageViewImpl({
             pixelWidth={widthPt}
             pixelHeight={heightPt}
             showBleed={false}
-            overflowVisible={active}
+            overflowVisible={active && !previewMode}
+            showGuides={!previewMode}
             className="block"
             aria-label={label}
             assets={assets}
@@ -509,13 +517,20 @@ function PageViewImpl({
         ) : (
           <FallbackPage widthPt={widthPt} heightPt={heightPt} margins={margins} label={label} />
         )}
-        {showGrid && <GridOverlay gridPt={gridPt} />}
-        {/* Fold/panel labels (#224): template metadata over the pasteboard, never in the document. */}
-        <PanelLabelChrome
-          placements={panelLabelPlacements(widthPt, page.guides, page.panelLabels)}
-        />
-        {/* Overflow `+` badge and text-flow chain arrows (issue #194) — editor chrome, never in a PDF. */}
-        {layout !== null && (
+        {showGrid && !previewMode && <GridOverlay gridPt={gridPt} />}
+        {/* Fold/panel labels (#224): template metadata over the pasteboard, never in the document.
+            Preview Mode drops them with the rest of the editor chrome (#479) — they describe the
+            panel, not the proof, so they are not mounted at all rather than left to the shell's
+            stylesheet, which keeps the DOM honest about what the mode shows. */}
+        {!previewMode && (
+          <PanelLabelChrome
+            placements={panelLabelPlacements(widthPt, page.guides, page.panelLabels)}
+          />
+        )}
+        {/* Overflow `+` badge and text-flow chain arrows (issue #194) — editor chrome, never in a PDF.
+            Every part of this overlay is chrome (badge, arrows, link targets), so Preview Mode
+            unmounts it: a proof has no overflow affordance to click (#479). */}
+        {layout !== null && !previewMode && (
           <TextFlowOverlay
             document={document}
             layout={layout}
@@ -525,10 +540,13 @@ function PageViewImpl({
             showChain={showFlow}
           />
         )}
-        {/* Selection chrome lives in the page's own point space, above the painted objects. */}
-        {active && <SelectionOverlay page={page} widthPt={widthPt} heightPt={heightPt} />}
+        {/* Selection chrome lives in the page's own point space, above the painted objects, and is
+            editor chrome: no handles, no smart guides while proofing (#479). */}
+        {active && !previewMode && (
+          <SelectionOverlay page={page} widthPt={widthPt} heightPt={heightPt} />
+        )}
         {/* Smart guides sit above the selection frame so an alignment line is never hidden by it. */}
-        {active && <SmartGuidesOverlay widthPt={widthPt} heightPt={heightPt} />}
+        {active && !previewMode && <SmartGuidesOverlay widthPt={widthPt} heightPt={heightPt} />}
         {/* The editing overlay owns the frame, the caret and the selection while a session is live. */}
         {active && cellEditing && registry !== null && (
           <TextEditingOverlay

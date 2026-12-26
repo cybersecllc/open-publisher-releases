@@ -117,11 +117,18 @@ export type TemplatePayloadInput = z.input<typeof TemplatePayloadSchema>;
  * The template payload of a document: pages, page setup, styles, stories, master pages and asset
  * metadata — the design. The document id, title, display unit and mail-merge rows stay behind.
  *
+ * A `role: "preview"` thumbnail asset is stripped (issue #472): it is a render of one document's
+ * page 1, not part of a design, and the template format already has its own root `preview.png`.
+ *
  * The input is re-parsed first, so a caller cannot export a document the editor itself would refuse
  * to open, and the returned payload is a deep copy: mutating it cannot touch the open document.
  */
 export function templatePayloadFromDocument(document: Document): TemplatePayload {
   const parsed = parseDocument(document);
+  const authoredAssets: Record<string, AssetEntry> = {};
+  for (const [assetId, entry] of Object.entries(parsed.assets)) {
+    if (entry.role !== "preview") authoredAssets[assetId] = entry;
+  }
   const selected = {
     schemaVersion: parsed.schemaVersion,
     pageSetup: parsed.pageSetup,
@@ -129,7 +136,7 @@ export function templatePayloadFromDocument(document: Document): TemplatePayload
     masterPages: parsed.masterPages,
     stories: parsed.stories,
     pages: parsed.pages,
-    assets: parsed.assets,
+    assets: authoredAssets,
   };
   const copy: unknown =
     typeof structuredClone === "function"
@@ -190,9 +197,15 @@ export function serializeOpubTemplate(input: SerializeOpubTemplateInput): Uint8A
 
   // Digests are recomputed from the bytes that are actually stored: the payload's `sha256` is
   // metadata a caller could have copied from an older asset revision, and the reader will check it.
+  //
+  // A `role: "preview"` asset is skipped (issue #472): a template's thumbnail is the container's own
+  // `preview.png` (`input.preview`), never an `assets/<id>.<ext>` file, and a template carries design,
+  // not the derived render of some document it started from. Stripping the declaration here is what
+  // keeps the writer's fixed entry list — and the payload a caller reads back — free of it.
   const declared: Record<string, AssetEntry> = {};
   for (const assetId of Object.keys(payload.assets).sort()) {
     const entry = payload.assets[assetId]!;
+    if (entry.role === "preview") continue;
     const bytes = assets[assetId];
     if (bytes === undefined) {
       throw new OpubError(
@@ -203,6 +216,9 @@ export function serializeOpubTemplate(input: SerializeOpubTemplateInput): Uint8A
     declared[assetId] = { ...entry, sha256: sha256Hex(bytes) };
   }
   for (const assetId of Object.keys(assets)) {
+    // Bytes for a stripped preview declaration are not "undeclared": the payload names the asset,
+    // the writer just does not store it under `assets/`. Everything else must be declared.
+    if (payload.assets[assetId]?.role === "preview") continue;
     if (!Object.hasOwn(payload.assets, assetId)) {
       throw new OpubError(
         "undeclared-asset-bytes",
@@ -340,12 +356,21 @@ export function deserializeOpubTemplate(bytes: Uint8Array): DeserializedOpubTemp
     throw new OpubError("invariant-violation", `${TEMPLATE_PAYLOAD_ENTRY}: ${messageOf(err)}`);
   }
 
-  const assets = verifyDeclaredAssets(payload.assets, entries, `${TEMPLATE_PAYLOAD_ENTRY}.assets`);
+  // A preview-role asset is the container's root `preview.png`, not an `assets/<id>.<ext>` file
+  // (issue #472), so the per-asset pass runs over the authored assets only: a declaration is
+  // stripped here rather than looked for under a name the template writer never produces. The
+  // thumbnail itself is still returned, from the root entry, below.
+  const authoredAssets: Record<string, AssetEntry> = {};
+  for (const [assetId, entry] of Object.entries(payload.assets)) {
+    if (entry.role !== "preview") authoredAssets[assetId] = entry;
+  }
+
+  const assets = verifyDeclaredAssets(authoredAssets, entries, `${TEMPLATE_PAYLOAD_ENTRY}.assets`);
 
   let preview: Uint8Array | undefined;
   if (Object.hasOwn(entries, "preview.png")) preview = entries["preview.png"];
 
-  return { manifest, payload, assets, preview };
+  return { manifest, payload: { ...payload, assets: authoredAssets }, assets, preview };
 }
 
 // ---------------------------------------------------------------------------------------------

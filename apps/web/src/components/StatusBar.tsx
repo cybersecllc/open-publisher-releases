@@ -26,7 +26,12 @@ const ZOOM_PERCENT_STOPS = ZOOM_STOPS.map((stop) => Math.round(stop * 100));
  * Zoom grammar is unchanged by the move (issue #204): the percentage is exactly `zoom * 100`
  * rounded, the preset select offers `ZOOM_STOPS` plus the current value when the user has landed on
  * an off-stop zoom (fit page, `Ctrl/Cmd`+wheel), and every control drives the same `useDocumentStore`
- * action it drove from the toolbar. The keyboard map has no zoom chords (`Mod+=`/`Mod+-` are not
+ * action it drove from the toolbar.
+ *
+ * The percentage is printed once, by the preset select itself (#465). The static
+ * `<span data-testid="zoom-level">` beside it said the same number, so the bar read
+ * `[-] 155% [+] [155% ▾]`; removing the span leaves one readout, and the select that prints it is
+ * also the control that sets it. The keyboard map has no zoom chords (`Mod+=`/`Mod+-` are not
  * bound); the one documented zoom gesture, `Ctrl/Cmd`+wheel on the pasteboard, never lived in the
  * toolbar and is untouched.
  */
@@ -77,13 +82,21 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
           >
             −
           </button>
-          <span
-            data-testid="zoom-level"
-            aria-label={`Zoom ${zoomPercent}%`}
-            className="w-9 text-center text-xs tabular-nums text-neutral-300"
+          {/* The one zoom readout (#465): the selected option is the current percentage, so a
+              separate static span would print the same number twice. */}
+          <select
+            data-testid="zoom-select"
+            aria-label="Zoom level"
+            value={String(zoomPercent)}
+            onChange={(event) => setZoom(Number(event.target.value) / 100)}
+            className="w-16 rounded border border-neutral-600 bg-neutral-900 px-1 text-xs leading-5 text-neutral-200 tabular-nums"
           >
-            {zoomPercent}%
-          </span>
+            {presetOptions.map((percent) => (
+              <option key={percent} value={String(percent)}>
+                {percent}%
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             data-testid="zoom-in"
@@ -93,19 +106,6 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
           >
             +
           </button>
-          <select
-            data-testid="zoom-select"
-            aria-label="Zoom preset"
-            value={String(zoomPercent)}
-            onChange={(event) => setZoom(Number(event.target.value) / 100)}
-            className="rounded border border-neutral-600 bg-neutral-900 px-1 text-xs leading-5 text-neutral-200"
-          >
-            {presetOptions.map((percent) => (
-              <option key={percent} value={String(percent)}>
-                {percent}%
-              </option>
-            ))}
-          </select>
           <button
             type="button"
             data-testid="zoom-100"

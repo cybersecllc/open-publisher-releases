@@ -95,12 +95,13 @@ test.describe("at 200% browser zoom", () => {
     // exist in the DOM.
     await expect(zoomCluster).toBeInViewport();
 
-    // The zoom readout follows a real click, so the cluster is not merely painted.
-    const level = page.getByTestId("zoom-level");
-    const before = (await level.textContent())?.trim() ?? "";
-    expect(before).toMatch(/^\d+%$/u);
+    // The zoom readout follows a real click, so the cluster is not merely painted. The readout
+    // is the preset select itself (#465), so its selected option is the percentage.
+    const level = page.getByTestId("zoom-select");
+    const before = await level.inputValue();
+    expect(before).toMatch(/^\d+$/u);
     await page.getByTestId("zoom-in").click();
-    await expect(level).not.toHaveText(before);
+    expect(await level.inputValue()).not.toBe(before);
 
     // The page canvas paints: visible, non-empty, and carrying the glyph runs of the document's
     // text rather than a white rectangle.

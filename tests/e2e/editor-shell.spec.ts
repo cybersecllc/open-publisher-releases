@@ -88,7 +88,8 @@ test("zooming to 400% keeps the page centred", async ({ page }) => {
   await openEditor(page);
 
   await page.getByTestId("zoom-select").selectOption("400");
-  await expect(page.getByTestId("zoom-level")).toHaveText("400%");
+  // The select *is* the readout since #465: its selected option is the current percentage.
+  expect(await page.getByTestId("zoom-select").inputValue()).toBe("400");
 
   const pageBox = await page.getByTestId("page").first().boundingBox();
   const boardBox = await page.getByTestId("pasteboard").boundingBox();
@@ -115,7 +116,7 @@ test("ruler ticks follow the display unit and the point scale at 100%", async ({
   await openEditor(page);
 
   await page.getByTestId("zoom-100").click();
-  await expect(page.getByTestId("zoom-level")).toHaveText("100%");
+  expect(await page.getByTestId("zoom-select").inputValue()).toBe("100");
 
   const rulerX = page.getByTestId("ruler-x");
   await expect(rulerX).toHaveAttribute("data-unit", "in");
