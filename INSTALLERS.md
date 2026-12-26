@@ -4,10 +4,10 @@ Windows installers for **Open Publisher**, an open-source desktop publishing app
 The source is in this repository under `apps/`, `packages/` and `tests/`; the
 [Releases](https://github.com/cybersecllc/open-publisher-releases/releases) page carries the built installers.
 
-## v0.3.1 (Windows x64) — latest
+## v0.4.0 (Windows x64) — latest
 
-- **Setup Installer (`.exe`, recommended for most users):** [open-publisher_0.3.1_x64-setup.exe](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64-setup.exe) (6.0 MB, per-user NSIS installer — no admin rights required)
-- **MSI Installer (`.msi`, IT / per-machine):** [open-publisher_0.3.1_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi) (6.6 MB, WiX installer)
+- **Setup Installer (`.exe`, recommended for most users):** [open-publisher_0.4.0_x64-setup.exe](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.4.0/open-publisher_0.4.0_x64-setup.exe) (6.0 MB, per-user NSIS installer — no admin rights required)
+- **MSI Installer (`.msi`, IT / per-machine):** [open-publisher_0.4.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.4.0/open-publisher_0.4.0_x64_en-US.msi) (6.6 MB, WiX installer)
 
 Open Publisher targets **Windows 10/11 (64-bit) only**. macOS and Linux desktop
 bundles are not planned.
@@ -16,11 +16,11 @@ bundles are not planned.
 
 ```powershell
 # Per-machine MSI install:
-curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi
+curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.4.0/open-publisher_0.4.0_x64_en-US.msi
 Start-Process msiexec.exe -ArgumentList '/i',"$env:TEMP\opub.msi" -Wait
 ```
 
-Or open the [v0.3.1 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.3.1)
+Or open the [v0.4.0 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.4.0)
 and run either the `setup.exe` or `.msi` installer.
 
 ### Updating
@@ -29,7 +29,7 @@ Each release attaches a signed `latest.json`. Starting with **v0.3.1**, installe
 builds check `latest.json` at launch and display a dismissible in-app notice when
 a newer version is available (with release notes and an opt-out toggle); the
 signature is verified against the minisign public key pinned in the binary.
-Anyone currently on `v0.1.0` or `v0.3.0` should install `v0.3.1` manually once.
+Anyone currently on `v0.1.0` or `v0.3.0` should install `v0.4.0` manually once.
 
 ### Notes
 

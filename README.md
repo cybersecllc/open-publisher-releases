@@ -6,10 +6,10 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 
 ---
 
-## Download (Windows x64 — v0.3.1)
+## Download (Windows x64 — v0.4.0)
 
-- **[Download Open Publisher v0.3.1 — Setup Installer (`.exe`, 6.0 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64-setup.exe)** *(Recommended — installs for your user, no admin prompt required)*
-- **[Download Open Publisher v0.3.1 — MSI Installer (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.3.1/open-publisher_0.3.1_x64_en-US.msi)** *(Standard Windows Installer package for machine-wide / IT deployment)*
+- **[Download Open Publisher v0.4.0 — Setup Installer (`.exe`, 6.0 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.4.0/open-publisher_0.4.0_x64-setup.exe)** *(Recommended — installs for your user, no admin prompt required)*
+- **[Download Open Publisher v0.4.0 — MSI Installer (`.msi`, 6.6 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.4.0/open-publisher_0.4.0_x64_en-US.msi)** *(Standard Windows Installer package for machine-wide / IT deployment)*
 
 [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
 
@@ -18,7 +18,7 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 > Full Authenticode signing is on the roadmap; in-app update checks already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
 
 - **Platform:** Windows 10 / 11 (64-bit) only.
-- **Updates:** Starting with `v0.3.1`, Open Publisher checks for newer releases automatically at startup and shows a dismissible notice when an update is available. *(If you installed `v0.1.0` or `v0.3.0`, install `v0.3.1` manually once.)*
+- **Updates:** Starting with `v0.3.1`, Open Publisher checks for newer releases automatically at startup and shows a dismissible notice when an update is available. *(If you installed `v0.1.0` or `v0.3.0`, install `v0.4.0` manually once; from `v0.3.1` onward the app updates itself.)*
 - **File association:** Installing registers `.opub` files so double-clicking a document opens it directly in Open Publisher.
 
 ---
