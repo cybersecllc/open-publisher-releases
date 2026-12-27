@@ -35,8 +35,10 @@
  *   5. **Story text only.** Ids, geometry, styles and asset references are never touched.
  *
  * Because the document has not been opened yet, applying here is a plain function call rather
- * than a typed command: nothing live is mutated, so there is nothing to undo (issue #260 owns the
- * "apply to the open document" path through `ApplyBusinessInfo`).
+ * than a typed command: nothing live is mutated, so there is nothing to undo. The live-document
+ * path ({@link businessInfoUpdateCommands}, issue #588) reuses the same substitution and turns the
+ * changed stories into `UpdateText` commands for one `executeBatch`, so a single undo reverts
+ * every value the profile wrote.
  */
 import {
   BUSINESS_INFO_KEYS,
@@ -45,6 +47,7 @@ import {
   businessInfoRecord,
   type BusinessInfo,
   type BusinessInfoKey,
+  type Command,
   type Document,
   type Paragraph,
   type Story,
@@ -186,4 +189,35 @@ export function applyBusinessInfo(doc: Document, info: BusinessInfo): BusinessIn
     document: { ...doc, stories },
     applied: BUSINESS_INFO_KEYS.filter((key) => applied.has(key)),
   };
+}
+
+/** What {@link businessInfoUpdateCommands} hands to `DocumentStore.executeBatch`. */
+export interface BusinessInfoUpdatePlan {
+  /** One `UpdateText` per story the substitution changes; empty when nothing matched. */
+  readonly commands: readonly Command[];
+  /** The profile fields that were substituted, in `BUSINESS_INFO_KEYS` order. */
+  readonly applied: readonly BusinessInfoKey[];
+}
+
+/**
+ * The open document's version of {@link applyBusinessInfo} (issue #588): the same substitution,
+ * expressed as typed commands instead of a new document.
+ *
+ * The panel must never adopt the returned document directly — that would bypass the command
+ * engine and lose undo. It dispatches every command in one `executeBatch`, which records ONE
+ * history entry (#480), so a single Ctrl/Cmd+Z removes every substituted value. `UpdateText` is
+ * the command the character panel already issues; a story the fill leaves alone keeps its object
+ * identity and so contributes no command.
+ */
+export function businessInfoUpdateCommands(
+  doc: Document,
+  info: BusinessInfo,
+): BusinessInfoUpdatePlan {
+  const filled = applyBusinessInfo(doc, info);
+  const commands: Command[] = [];
+  for (const [storyId, story] of Object.entries(filled.document.stories)) {
+    if (story === doc.stories[storyId]) continue;
+    commands.push({ type: "UpdateText", storyId, paragraphs: story.paragraphs });
+  }
+  return { commands, applied: filled.applied };
 }

@@ -63,7 +63,7 @@ export function Modal({ testId, titleId, title, children, actions, onEscape }: M
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-lg rounded-lg border border-neutral-600 bg-neutral-800 text-sm text-neutral-200 shadow-xl"
+        className="w-full max-w-lg rounded-lg border border-neutral-600 bg-neutral-800 text-sm whitespace-normal text-neutral-200 shadow-xl"
       >
         <h2
           id={titleId}

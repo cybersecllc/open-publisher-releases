@@ -155,8 +155,9 @@ function buildCompoundFile(
   view.setUint32(0x44, ENDOFCHAIN, true); // first DIFAT sector (none)
   view.setUint32(0x48, 0, true); // DIFAT sector count
   for (let entry = 0; entry < 109; entry += 1) {
-    // The reader treats sector 0 as "never a FAT sector", the way real writers do, so the FAT is
-    // sector 1 and the directory takes sector 0.
+    // This minimal fixture keeps the FAT at sector 1 so sector 0 can hold the directory. Real
+    // Microsoft Publisher files put their first FAT sector at sector 0 and the directory at 1 —
+    // `test/pub-real-fixtures.test.ts` covers that layout against genuine files.
     view.setUint32(0x4c + entry * 4, entry === 0 ? fatSector : FREE, true);
   }
 

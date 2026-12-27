@@ -75,10 +75,15 @@ import {
 } from "./objects.js";
 import { resetTracking, runTracking } from "./tracking.js";
 import {
+  artifactMarkedContent,
   createStructureTree,
   endMarkedContent,
   paragraphMarkedContent,
+  paragraphStyleContext,
+  textBlockElementTag,
   textBlocks,
+  type TaggedTableCell,
+  type TextBlockContext,
 } from "./tags.js";
 
 /** A font binary: raw bytes as carried by a `.opub` asset or read from disk by the caller. */
@@ -147,10 +152,11 @@ export interface PdfExportOptions {
    */
   readonly bleedPt?: number;
   /**
-   * Write a basic structure tree (`/MarkInfo`, `/StructTreeRoot` with `Document → P` and
-   * `Figure` elements). Defaults to `true`; set `false` for a plain, untagged content stream — no
-   * `BDC`/`EMC` for text blocks and no structure objects, which keeps the historical bytes. Tagging
-   * is intentionally limited: no table, list or heading elements (see `tags.ts`).
+   * Write a basic structure tree (`/MarkInfo`, `/StructTreeRoot` with `Document → P`, `H1`–`H6`,
+   * `L → LI`, `Figure` and `Table → TR → TD` elements). Defaults to `true`; set `false` for a
+   * plain, untagged content stream — no `BDC`/`EMC` for text blocks or table cells and no structure
+   * objects, which keeps the historical bytes. Tagging is intentionally limited: no list labels
+   * (`/Lbl`), no `/TH`; see `tags.ts` for the full list of what is not covered.
    */
   readonly tagged?: boolean;
 }
@@ -242,6 +248,18 @@ export async function exportToPdf(
   // historical untagged content stream byte-for-byte.
   const structure = options.tagged === false ? undefined : createStructureTree();
 
+  // Paragraph styles are resolved from the document, not the layout, so a block's element follows
+  // the authored `styles.paragraph[styleId].name` / `.listType`. One resolver per story, built on
+  // demand and memoised per paragraph index, so a frame painted on several pages reads it once.
+  const styleContexts = new Map<string, TextBlockContext>();
+  const styleContextFor = (storyId: string): TextBlockContext => {
+    const existing = styleContexts.get(storyId);
+    if (existing !== undefined) return existing;
+    const created = paragraphStyleContext(doc, storyId);
+    styleContexts.set(storyId, created);
+    return created;
+  };
+
   const pages = doc.pages.map(() => {
     const page = pdfDoc.addPage([geometry.mediaWidthPt, geometry.mediaHeightPt]);
     if (geometry.bleedPt > 0) {
@@ -297,7 +315,11 @@ export async function exportToPdf(
       tableLayouts: tableLayoutsByPage[pageIndex] ?? new Map(),
       ...(structure === undefined
         ? {}
-        : { tagFigure: (altText: string) => structure.beginFigure(pageIndex, altText) }),
+        : {
+            tagFigure: (altText: string) => structure.beginFigure(pageIndex, altText),
+            tagTable: (rows: readonly (readonly TaggedTableCell[])[], headerRows: number) =>
+              structure.beginTable(pageIndex, rows, headerRows),
+          }),
       drawTextFrame: (object, alpha) => {
         const layout = layouts?.get(object.id);
         // A text frame with no layout entry is one the layout engine does not place — currently a
@@ -317,13 +339,16 @@ export async function exportToPdf(
           );
         }
         drawFrameBox(page, plainGeometry, object, alpha);
-        // One `/P` per paragraph block, wrapped in `BDC … EMC` with a page-local MCID that the
-        // structure tree's `P` element references. Blocks come from the layout's own
-        // `paragraphIndex`, so no boundary is inferred from spacing or geometry.
-        for (const block of textBlocks(layout.lines)) {
+        // One structure element per paragraph block, wrapped in `BDC … EMC` with a page-local MCID
+        // that the element references: `/P` by default, `/H1`–`/H6` for a heading style and
+        // `/LI` (inside the `/L` the tree groups it into) for a list paragraph. Blocks come from
+        // the layout's own `paragraphIndex`, so no boundary is inferred from spacing or geometry.
+        for (const block of textBlocks(layout.lines, styleContextFor(object.storyId))) {
           if (block.lines.length === 0) continue;
-          const mcid = structure?.beginTextBlock(pageIndex);
-          if (mcid !== undefined) page.pushOperators(paragraphMarkedContent(mcid));
+          const mcid = structure?.beginTextBlock(pageIndex, block.tag);
+          if (mcid !== undefined) {
+            page.pushOperators(paragraphMarkedContent(mcid, textBlockElementTag(block.tag)));
+          }
           for (const line of block.lines) drawLine(page, plainGeometry, line, faces, alpha);
           if (mcid !== undefined) page.pushOperators(endMarkedContent());
         }
@@ -349,7 +374,15 @@ export async function exportToPdf(
 
     // Marks are painted last, after every content operator, so nothing the layout placed can cover
     // them; their coordinates are all outside the trim box, so they cannot cover content either.
-    drawMarks(page, geometry, options.marks ?? {});
+    // When tagging is on they are page furniture, not content: one `/Artifact BMC … EMC` sequence
+    // encloses every mark on the page and registers no MCID, matching how shapes are wrapped. A
+    // page with no marks paints no wrapper, and with tagging off no operator is added, so the
+    // historical untagged content stream stays byte-for-byte.
+    const marks = options.marks ?? {};
+    const tagging = structure !== undefined && (marks.crop === true || marks.registration === true);
+    if (tagging) page.pushOperators(artifactMarkedContent());
+    drawMarks(page, geometry, marks);
+    if (tagging) page.pushOperators(endMarkedContent());
   });
 
   structure?.finish(pdfDoc);

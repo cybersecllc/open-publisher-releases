@@ -611,7 +611,7 @@ function normalizeColour(value: string, fallback: string, allowTransparent: bool
   if (HEX_COLOUR.test(trimmed)) return trimmed.toLowerCase();
   if (trimmed === fallback) return fallback;
   throw new RangeError(
-    `Unsupported QR colour ${JSON.stringify(value)}; use #RGB, #RRGGBB${
+    `Unsupported QR color ${JSON.stringify(value)}; use #RGB, #RRGGBB${
       allowTransparent ? " or transparent" : ""
     }`,
   );

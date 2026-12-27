@@ -147,8 +147,9 @@ describe("workspace theme contract", () => {
     expect(app).toMatch(/localStorage\.getItem\(THEME_STORAGE_KEY\)/);
     expect(app).toMatch(/localStorage\.setItem\(THEME_STORAGE_KEY, theme\)/);
     expect(app).toMatch(/THEME_STORAGE_KEY\s*=\s*"opub\.theme"/);
-    // Anything other than "light" is the dark default, so a corrupt value is safe.
-    expect(app).toMatch(/=== "light" \? "light" : "dark"/);
+    // Light is the default when nothing is saved (#586); only an explicit "dark" wins, so a corrupt
+    // or absent value is safe. Default changed on purpose — see App.tsx's `storedTheme`.
+    expect(app).toMatch(/=== "dark" \? "dark" : "light"/);
   });
 
   it("renders a status-bar theme toggle that calls the shell's switch", () => {

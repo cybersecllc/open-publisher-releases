@@ -161,6 +161,7 @@ export interface TableObject extends BaseObject {
   borderWidthPt: number;
   headerRowFill?: string | null;
   alternatingRowFill?: string | null;
+  headerRows: number;                   // Leading rows tagged /TH inside /THead; 0 by default (#637)
 }
 
 export interface TableCell {
@@ -183,6 +184,13 @@ text of the whole block (the covered cells' text joined in reading order), and `
 keeps the anchor's own pre-merge text so a split can restore it. The covered cells are never
 rewritten — they keep their own `text` and are simply not painted while the anchor spans them,
 which is what makes merge-then-split lossless.
+
+`headerRows` (#637) is the number of leading table rows that are header rows, used by accessible
+PDF tagging: those rows emit `/TH` cells with `/Scope /Column` inside `/THead`, and the remaining
+rows emit `/TD` inside `/TBody`; `0` keeps the historical `/Table` → `/TR` → `/TD` shape. It
+defaults to `0`, so documents written before the field existed parse and serialise unchanged. The
+schema checks that it is a non-negative integer; the relational rule `0 <= headerRows <= rows` is
+enforced by `validateDocument` as `bad-table-header-rows`.
 
 export interface GroupObject extends BaseObject {
   type: 'group';

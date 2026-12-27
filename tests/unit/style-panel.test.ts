@@ -791,7 +791,7 @@ describe("style editor commands (#192)", () => {
     expect(styleEditorIssue({ ...baseline, lineHeight: 0 })).toMatch(/Line height/);
     expect(styleEditorIssue({ ...baseline, spaceBeforePt: -1 })).toMatch(/Spacing before/);
     expect(styleEditorIssue({ ...baseline, spaceAfterPt: Number.NaN })).toMatch(/Spacing after/);
-    expect(styleEditorIssue({ ...baseline, color: "red" })).toMatch(/Colour/);
+    expect(styleEditorIssue({ ...baseline, color: "red" })).toMatch(/Color/);
     expect(styleEditorIssue({ ...baseline, fontFamily: " " })).toMatch(/font family/);
 
     expect(updateStyleCommand(doc, "paragraph", "body", { ...baseline, color: "red" })).toBeNull();

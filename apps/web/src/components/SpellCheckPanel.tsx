@@ -1,5 +1,5 @@
 /**
- * "Check spelling..." panel (issue #491, M9.5).
+ * "Check spelling..." panel (issue #491, M9.5; friendly labels and the user dictionary #583).
  *
  * A view over `preflight/spellcheck.ts` and nothing more: the checker decides what is flagged, what
  * is protected and which words are close; this component only renders the list and hands the user's
@@ -15,32 +15,56 @@
  *     formatting is preserved. A locked story offers no suggestion buttons (its command would be
  *     refused) and says why.
  *   - **Ignore once** is session state in this component; **Ignore in document** persists through
- *     `preflight/spellIgnores.ts` in `localStorage`, keyed by document id, so the document model
- *     (and its schema) never learns about it.
+ *     `preflight/spellIgnores.ts` in `localStorage`, keyed by document id; **Add to dictionary**
+ *     persists the same way but for every document. The document model (and its schema) never
+ *     learns about any of them.
+ *
+ * A row names its frame the way the Layers panel and the canvas do: `objectLabel()` over the same
+ * document, so a reader sees `Text: “Untitled”` rather than `Text frame body-frame`. The raw id
+ * stays in `data-frame-id` for DOM hooks.
  *
  * The check only runs while the panel is open, so opening the app, panning or selecting never pays
  * for a dictionary scan.
  */
 import { useEffect, useMemo, useState } from "react";
 
-import { useDocumentStore } from "../state/documentStore.js";
+import type { Document } from "@opub/core";
+
+import { findObjectById, useDocumentStore } from "../state/documentStore.js";
 import {
   DICTIONARY_SOURCE,
   checkSpelling,
   replacementCommand,
   type SpellIssue,
 } from "../preflight/spellcheck.js";
-import { ignoreSpellWord, loadSpellIgnores } from "../preflight/spellIgnores.js";
+import {
+  addToUserDictionary,
+  ignoreSpellWord,
+  loadSpellIgnores,
+  loadUserDictionary,
+} from "../preflight/spellIgnores.js";
+import { objectLabel } from "./objectLabels.js";
 
 export interface SpellCheckPanelProps {
   readonly open: boolean;
   readonly onClose: () => void;
 }
 
-/** How a row names its frame: the author's name, else a readable fallback. */
-function frameLabel(issue: SpellIssue): string {
+/** How a row names its frame: where it sits, then the same human label every other panel uses. */
+function frameLabel(doc: Document, issue: SpellIssue): string {
   const page = issue.pageIndex === null ? "Master page" : `Page ${issue.pageIndex + 1}`;
-  return `${page} · ${issue.frameName}`;
+  const objects =
+    issue.pageIndex === null
+      ? issue.masterPageId === undefined
+        ? undefined
+        : doc.masterPages[issue.masterPageId]?.objects
+      : doc.pages[issue.pageIndex]?.objects;
+  const object = objects === undefined ? undefined : findObjectById(objects, issue.frameId);
+  const label =
+    object === undefined
+      ? issue.frameName
+      : objectLabel(object, { stories: doc.stories, assets: doc.assets });
+  return `${page} · ${label}`;
 }
 
 export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
@@ -49,12 +73,17 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
   const [ignoredInDocument, setIgnoredInDocument] = useState<ReadonlySet<string>>(() =>
     loadSpellIgnores(doc.id),
   );
+  const [userDictionary, setUserDictionary] = useState<ReadonlySet<string>>(() =>
+    loadUserDictionary(),
+  );
   const [status, setStatus] = useState("");
 
-  // Opening another document starts from that document's persisted list, not the previous one's.
+  // Opening another document starts from that document's persisted list, not the previous one's;
+  // the user dictionary is document-independent, so it only reloads in case another tab wrote it.
   useEffect(() => {
     setIgnoredOnce(new Set());
     setIgnoredInDocument(loadSpellIgnores(doc.id));
+    setUserDictionary(loadUserDictionary());
     setStatus("");
   }, [doc.id]);
 
@@ -68,8 +97,8 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
   }, [open, onClose]);
 
   const ignoreWords = useMemo(
-    () => new Set<string>([...ignoredOnce, ...ignoredInDocument]),
-    [ignoredOnce, ignoredInDocument],
+    () => new Set<string>([...ignoredOnce, ...ignoredInDocument, ...userDictionary]),
+    [ignoredOnce, ignoredInDocument, userDictionary],
   );
   const issues = useMemo(
     () => (open ? checkSpelling(doc, { ignoreWords }) : []),
@@ -109,6 +138,12 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
     setStatus(`"${issue.text}" will never be flagged in this document.`);
   }
 
+  function addToDictionary(issue: SpellIssue): void {
+    const next = addToUserDictionary(issue.text);
+    setUserDictionary(next);
+    setStatus(`"${issue.text}" added to your dictionary — accepted in every document.`);
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -119,7 +154,7 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="spellcheck-title"
-        className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
@@ -164,7 +199,7 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
                     onClick={() => selectIssue(issue)}
                     className="min-w-0 truncate text-left text-xs text-neutral-400 hover:text-neutral-200"
                   >
-                    {frameLabel(issue)}
+                    {frameLabel(doc, issue)}
                   </button>
                   {issue.locked ? (
                     <span className="shrink-0 text-[10px] tracking-wide text-neutral-400 uppercase">
@@ -214,6 +249,15 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
                   >
                     Ignore in document
                   </button>
+                  <button
+                    type="button"
+                    data-testid="spellcheck-add-dictionary"
+                    title={`Accept "${issue.text}" in every document`}
+                    onClick={() => addToDictionary(issue)}
+                    className="rounded border border-neutral-600 px-1.5 py-0.5 text-[11px] text-neutral-300 hover:bg-neutral-700"
+                  >
+                    Add to dictionary
+                  </button>
                 </div>
               </li>
             ))}
@@ -223,7 +267,7 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-700 pt-3">
           <span
             data-testid="spellcheck-status"
-            className="min-w-0 truncate text-xs text-neutral-400"
+            className="min-w-0 flex-1 break-words text-xs text-neutral-400"
           >
             {status === "" ? `Offline check · ${DICTIONARY_SOURCE}` : status}
           </span>
@@ -231,7 +275,7 @@ export function SpellCheckPanel({ open, onClose }: SpellCheckPanelProps) {
             type="button"
             data-testid="spellcheck-close"
             onClick={onClose}
-            className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700"
+            className="shrink-0 rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700"
           >
             Close
           </button>

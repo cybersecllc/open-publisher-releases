@@ -326,7 +326,7 @@ export function PageSetupDialog({ open, onClose }: PageSetupDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="page-setup-dialog-title"
-        className="w-full max-w-xl rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="w-full max-w-xl rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-baseline justify-between">
@@ -609,7 +609,7 @@ export function PageSetupDialog({ open, onClose }: PageSetupDialogProps) {
             type="button"
             data-testid="page-setup-apply"
             onClick={apply}
-            className="rounded bg-sky-600 px-3 py-1 text-xs font-medium hover:bg-sky-500"
+            className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700"
           >
             Apply
           </button>

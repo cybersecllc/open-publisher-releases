@@ -118,7 +118,7 @@ export function PageBorderDialog({ open, onClose }: PageBorderDialogProps) {
 
   const insert = (): void => {
     if (!colorValid) {
-      setInsertError("Enter a border colour as #RRGGBB or #RRGGBBAA.");
+      setInsertError("Enter a border color as #RRGGBB or #RRGGBBAA.");
       return;
     }
     setInsertError(null);
@@ -155,7 +155,7 @@ export function PageBorderDialog({ open, onClose }: PageBorderDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="page-border-dialog-title"
-        className="w-full max-w-xl rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="w-full max-w-xl rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-baseline justify-between">
@@ -207,7 +207,7 @@ export function PageBorderDialog({ open, onClose }: PageBorderDialogProps) {
 
         <div className="mt-4 flex items-center gap-3">
           <label htmlFor="page-border-color" className="text-xs text-neutral-300">
-            Border colour
+            Border color
           </label>
           <input
             id="page-border-color"
@@ -268,7 +268,7 @@ export function PageBorderDialog({ open, onClose }: PageBorderDialogProps) {
             data-testid="page-border-insert"
             onClick={insert}
             disabled={!colorValid}
-            className="rounded bg-sky-600 px-3 py-1 text-xs font-medium hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Insert border
           </button>

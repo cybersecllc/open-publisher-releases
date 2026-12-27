@@ -80,7 +80,14 @@ import {
   type ImageOptimization,
 } from "./imageOptimize.js";
 import { resetTracking, runTracking } from "./tracking.js";
-import { endMarkedContent, figureMarkedContent } from "./tags.js";
+import {
+  artifactMarkedContent,
+  cellMarkedContent,
+  endMarkedContent,
+  figureMarkedContent,
+  type PdfTableStructure,
+  type TaggedTableCell,
+} from "./tags.js";
 import { paintSvg, sanitizeSvg, SvgError, svgIntrinsicSize, type SvgScene } from "./svg.js";
 
 /** A raster image as carried by a `.opub` asset or read from disk by the caller. */
@@ -167,6 +174,14 @@ export interface ObjectPaintDeps {
    * MCID. Absent when tagging is off, which keeps the historical `/Alt`-only marked content.
    */
   readonly tagFigure?: (altText: string) => number;
+  /**
+   * Registers a `/Table` structure element for one table and returns its per-cell handle. Absent
+   * when tagging is off, which keeps the historical cell content stream byte-for-byte.
+   */
+  readonly tagTable?: (
+    rows: readonly (readonly TaggedTableCell[])[],
+    headerRows: number,
+  ) => PdfTableStructure;
 }
 
 /** A `line`/`arrow` shape with `strokeWidthPt: 0` is drawn as a hairline rather than vanishing. */
@@ -582,13 +597,18 @@ function drawShape(
       ? undefined
       : [...shape.strokeDash];
 
+  // Accessible tagging: shapes are decoration, not content, so each painted shape sits in a
+  // `/Artifact BMC … EMC` sequence and registers no MCID. When tagging is off, no operator is added.
+  const tagging = deps.tagTable !== undefined || deps.tagFigure !== undefined;
+  if (tagging) deps.page.pushOperators(artifactMarkedContent());
+
   switch (shape.shapeKind) {
     case "rect":
       drawRect(deps, shape, x, y, fill, stroke, strokeWidth, dash, alpha);
-      return;
+      break;
     case "ellipse":
       drawEllipse(deps, shape, x, y, fill, stroke, strokeWidth, dash, alpha);
-      return;
+      break;
     case "line":
     case "arrow":
       drawStraightLine(
@@ -602,15 +622,17 @@ function drawShape(
         shape.shapeKind === "arrow",
         dash,
       );
-      return;
+      break;
     case "polygon":
       drawPolygon(deps, shape, x, y, fill, stroke, strokeWidth, alpha, dash);
-      return;
+      break;
     case "star":
       // Same polygon primitive as the canvas: alternating outer/inner radii about the frame centre.
       drawPolygon(deps, shape, x, y, fill, stroke, strokeWidth, alpha, dash);
-      return;
+      break;
   }
+
+  if (tagging) deps.page.pushOperators(endMarkedContent());
 }
 
 type ParsedColor = ReturnType<typeof parseColor>;
@@ -1679,6 +1701,27 @@ function drawTable(
   const blockAt = new Map<string, TableBlock>();
   for (const block of blocks) blockAt.set(`${block.row}:${block.column}`, block);
 
+  // Structure tagging (#494): one `/TR` per grid row and one `/TD` per painted cell box, so a
+  // merge anchor carries its span and a covered position owns no cell. `cellIndex` maps a grid
+  // position to its index in the row's collapsed `/TD` list.
+  const singleCell: TaggedTableCell = { colSpan: 1, rowSpan: 1 };
+  const tagRows: TaggedTableCell[][] = [];
+  const cellIndex = new Map<string, number>();
+  for (let row = 0; row < table.rows; row += 1) {
+    const rowCells: TaggedTableCell[] = [];
+    for (let column = 0; column < table.cols; column += 1) {
+      if (covered.has(`${String(row)}:${String(column)}`)) continue;
+      const block = blockAt.get(`${String(row)}:${String(column)}`);
+      cellIndex.set(`${String(row)}:${String(column)}`, rowCells.length);
+      rowCells.push(
+        block === undefined ? singleCell : { colSpan: block.cols, rowSpan: block.rows },
+      );
+    }
+    tagRows.push(rowCells);
+  }
+  const headerRows = table.headerRows ?? 0;
+  const tableTag: PdfTableStructure | undefined = deps.tagTable?.(tagRows, headerRows);
+
   for (let row = 0; row < table.rows; row += 1) {
     const top = rowTops[row];
     const rowHeight = table.rowHeightsPt[row];
@@ -1723,7 +1766,19 @@ function drawTable(
       // cell: the layout already laid the anchor's folded text out inside this box.
       const cellLayout = textCells.get(`${row}:${column}`);
       if (cellLayout !== undefined) {
+        // A cell claims an MCID only when it paints at least one glyph run: an empty `/TD` then
+        // carries no marked-content reference the parent tree would have to resolve.
+        const paints = cellLayout.runs.some((run) => run.fontSizePt > 0 && run.text.length > 0);
+        const index = cellIndex.get(`${String(row)}:${String(column)}`);
+        const mcid =
+          paints && tableTag !== undefined && index !== undefined
+            ? tableTag.beginCell(row, index)
+            : undefined;
+        if (mcid !== undefined) {
+          deps.page.pushOperators(cellMarkedContent(mcid, row < headerRows ? "TH" : "TD"));
+        }
         drawCellText(deps, cellLayout, box.left, box.top, box.width, box.height, alpha);
+        if (mcid !== undefined) deps.page.pushOperators(endMarkedContent());
       }
     }
   }

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { parseDocument, serializeOpub } from "../../packages/core/src/index.js";
-import { openEditor } from "./helpers";
+import { openEditor, openViewMenu } from "./helpers";
 
 /**
  * Viewport refit on document load and the X ruler origin on facing pages (issue #180).
@@ -81,6 +81,7 @@ test("opening a facing-pages document fits page 1 inside the pasteboard", async 
 
 test("a guide dragged from the X ruler lands on page 1 of a spread", async ({ page }) => {
   await openEditor(page, "?pages=3");
+  await openViewMenu(page);
   await page.getByTestId("toggle-spreads").click();
   await expect(page.getByTestId("page-stack")).toHaveAttribute("data-spreads", "true");
   // Fit page 1 so its whole width is visible on the pasteboard, then use the actual zoom.
@@ -113,3 +114,78 @@ test("a guide dragged from the X ruler lands on page 1 of a spread", async ({ pa
   // edge (612) instead of landing an inch in.
   expect(Number(await dropped.getAttribute("data-position"))).toBeCloseTo(72, 0);
 });
+
+/**
+ * The top toolbar stays one row at the two laptop sizes the walkthrough used (#582).
+ *
+ * A control that wraps paints two lines of text inside one button, so every button in the bar must
+ * be the same height as `Undo` — a two-word control that cannot wrap. The row itself must not
+ * scroll horizontally either: `scrollWidth` past `clientWidth` is the "controls overflow at 1280px"
+ * half of the report.
+ *
+ * Both measurements are proved in the same test: a probe button that is forced to wrap and a probe
+ * spacer wider than the window are appended to the live toolbar, and the run asserts the reading
+ * reports them before removing them. A layout check that has only ever been green over a toolbar
+ * with slack in it proves nothing — the two controls are what make it discriminate.
+ */
+for (const [width, height] of [
+  [1280, 800],
+  [1440, 900],
+] as const) {
+  test(`the top toolbar is a single row at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openEditor(page);
+
+    const toolbar = page.getByTestId("toolbar");
+    await expect(toolbar).toBeVisible();
+
+    const reading = await toolbar.evaluate((element) => {
+      const reference = element.querySelector('[data-testid="toolbar-undo"]');
+      const referenceHeight = reference?.getBoundingClientRect().height ?? 0;
+      const tooTall = Array.from(element.querySelectorAll("button"))
+        .map((button) => ({
+          name: button.getAttribute("data-testid") ?? button.textContent ?? "?",
+          height: button.getBoundingClientRect().height,
+        }))
+        .filter((button) => button.height > referenceHeight + 1)
+        .map((button) => `${button.name} ${button.height}px > ${referenceHeight}px`);
+      return {
+        buttonCount: element.querySelectorAll("button").length,
+        tooTall,
+        overflowPx: element.scrollWidth - element.clientWidth,
+      };
+    });
+    expect(reading.buttonCount).toBeGreaterThan(6);
+    expect(reading.tooTall).toEqual([]);
+    expect(reading.overflowPx).toBeLessThanOrEqual(1);
+
+    // The same two measurements, over a toolbar that deliberately commits both faults.
+    const probe = await toolbar.evaluate((element) => {
+      const reference = element.querySelector('[data-testid="toolbar-undo"]');
+      const referenceHeight = reference?.getBoundingClientRect().height ?? 0;
+      const wrapping = document.createElement("button");
+      wrapping.type = "button";
+      wrapping.dataset.testid = "probe-wrapping-button";
+      wrapping.textContent =
+        "A label long enough that it cannot fit on one line of a narrow button";
+      wrapping.style.width = "80px";
+      // `whitespace-nowrap` on the real bar is exactly what prevents this; the probe overrides it so
+      // the measurement is exercised against a control that wraps rather than asserted by eye.
+      wrapping.style.whiteSpace = "normal";
+      element.append(wrapping);
+      // Squeeze the row instead of widening it: the spacers inside a flex row shrink, but the
+      // buttons cannot (they carry whitespace-nowrap), so a 320px bar must report overflow.
+      const originalWidth = element.style.width;
+      element.style.width = "320px";
+      const tooTall = Array.from(element.querySelectorAll("button"))
+        .filter((button) => button.getBoundingClientRect().height > referenceHeight + 1)
+        .map((button) => button.getAttribute("data-testid") ?? "?");
+      const overflowPx = element.scrollWidth - element.clientWidth;
+      wrapping.remove();
+      element.style.width = originalWidth;
+      return { tooTall, overflowPx };
+    });
+    expect(probe.tooTall).toContain("probe-wrapping-button");
+    expect(probe.overflowPx).toBeGreaterThan(1);
+  });
+}

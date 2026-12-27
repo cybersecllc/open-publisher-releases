@@ -143,7 +143,7 @@ export function FindReplaceDialog() {
       aria-label="Find and replace"
       data-testid="find-replace"
       onKeyDown={onKeyDown}
-      className="fixed bottom-16 right-6 z-40 flex w-80 flex-col gap-2 rounded border border-neutral-600 bg-neutral-800 p-3 text-xs text-neutral-100 shadow-xl"
+      className="fixed bottom-16 right-6 z-40 flex w-80 flex-col gap-2 rounded border border-neutral-600 bg-neutral-800 p-3 text-xs whitespace-normal text-neutral-100 shadow-xl"
     >
       <div className="flex items-center justify-between">
         <span className="font-medium">{mode === "replace" ? "Find and replace" : "Find"}</span>

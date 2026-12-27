@@ -95,7 +95,7 @@ export function IconPickerPanel({ onInserted }: IconPickerPanelProps) {
 
   const insert = (): void => {
     if (!colourValid) {
-      setInsertError("Enter an icon colour as #RGB or #RRGGBB.");
+      setInsertError("Enter an icon color as #RGB or #RRGGBB.");
       return;
     }
     if (selected === undefined) {
@@ -210,12 +210,12 @@ export function IconPickerPanel({ onInserted }: IconPickerPanelProps) {
 
       <div className="flex items-center gap-2">
         <label htmlFor="icon-colour" className="text-xs text-neutral-300">
-          Colour
+          Color
         </label>
         <input
           id="icon-colour"
           data-testid="icon-colour"
-          aria-label="Icon colour"
+          aria-label="Icon color"
           type="text"
           value={colour}
           spellCheck={false}
@@ -260,7 +260,7 @@ export function IconPickerPanel({ onInserted }: IconPickerPanelProps) {
           data-testid="icon-insert"
           disabled={selected === undefined || !colourValid}
           onClick={insert}
-          className="w-full rounded bg-sky-600 px-3 py-1 text-xs font-medium hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="w-full rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Insert icon
         </button>

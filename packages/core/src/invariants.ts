@@ -30,6 +30,7 @@ export type ViolationCode =
   | "bad-opacity"
   | "bad-stroke-width"
   | "bad-cell-padding"
+  | "bad-table-header-rows"
   | "missing-story"
   | "missing-asset"
   | "missing-character-style"
@@ -660,6 +661,23 @@ function checkTableShape(
       code: "bad-cell-padding",
       path: [...path, "cellPaddingPt"],
       message: `Table "${object.id}" cellPaddingPt must be >= 0 (got ${object.cellPaddingPt})`,
+    });
+  }
+  // #637: `headerRows` counts leading rows tagged `/TH` inside `/THead`, so the count is relational
+  // to the grid (`0 <= headerRows <= rows`). The schema owns the non-negative integer shape; this
+  // check also catches a hand-built object and a header count past the last row.
+  if (!Number.isInteger(object.headerRows) || object.headerRows < 0) {
+    violations.push({
+      code: "bad-table-header-rows",
+      path: [...path, "headerRows"],
+      message: `Table "${object.id}" headerRows must be a non-negative integer (got ${String(object.headerRows)})`,
+    });
+  }
+  if (object.headerRows > object.rows) {
+    violations.push({
+      code: "bad-table-header-rows",
+      path: [...path, "headerRows"],
+      message: `Table "${object.id}" declares ${object.headerRows} header rows but has only ${object.rows} rows`,
     });
   }
   if (object.colWidthsPt.length !== object.cols) {

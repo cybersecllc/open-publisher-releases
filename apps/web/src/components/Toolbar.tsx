@@ -25,7 +25,7 @@ import { useDocumentStore } from "../state/documentStore";
 import { createBlankDocument, newObjectId } from "../state/newDocument.js";
 import { shouldShowTemplatePickerOnStartup, startupLaunch } from "../state/startupTemplates.js";
 import { focusStudioIconPicker } from "../state/studioRailStore.js";
-import { BrandKitLauncher } from "./BrandKitLauncher";
+import { BrandKitPanel } from "./BrandKitPanel";
 import { ExportDialog } from "./ExportDialog";
 import { FindReplaceDialog } from "./FindReplaceDialog";
 import { menuRovingTabIndex } from "./fileMenuKeyboard.js";
@@ -299,7 +299,8 @@ function FileMenu({
             disabled={busy}
             onSelect={() => {
               selectItem(() => {
-                void printDocument();
+                // #589: the outcome is a toast; this catch just keeps it off the console.
+                void printDocument().catch(() => {});
               });
             }}
           >
@@ -495,6 +496,271 @@ function InsertMenu({
 }
 
 /**
+ * The `View ▾` popover (#582).
+ *
+ * The five view flags used to be five buttons on the top row, and at 1456×939 that row wrapped onto
+ * two lines. They are the same five buttons inside one popover — same `data-testid`s, same
+ * `aria-pressed`, same handlers — so nothing a user could press went away, the row keeps one line,
+ * and the popover fits at 1280px.
+ *
+ * It is a disclosure, not a `role="menu"`: the items are independent pressed-state checkboxes plus a
+ * `<select>`, which is not the menu pattern. Clicking a toggle leaves the popover open (view flags
+ * are usually set two or three at a time); Escape or a pointer outside closes it.
+ */
+function ViewMenu({
+  facingPages,
+  showGrid,
+  snapToGrid,
+  showFlow,
+  previewMode,
+  displayUnit,
+  onSpreads,
+  onGrid,
+  onSnap,
+  onFlow,
+  onPreview,
+  onDisplayUnit,
+}: {
+  facingPages: boolean;
+  showGrid: boolean;
+  snapToGrid: boolean;
+  showFlow: boolean;
+  previewMode: boolean;
+  displayUnit: DisplayUnit;
+  onSpreads: () => void;
+  onGrid: () => void;
+  onSnap: () => void;
+  onFlow: () => void;
+  onPreview: () => void;
+  onDisplayUnit: (unit: DisplayUnit) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (containerRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  /** One toggle: the pre-#582 button's classes and contract, laid out as a full-width row. */
+  const toggleClass = (active: boolean) =>
+    `w-full whitespace-nowrap rounded border px-2 py-1 text-left text-xs ${
+      active
+        ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
+        : "border-neutral-600 hover:bg-neutral-700"
+    }`;
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        data-testid="view-menu"
+        aria-haspopup="true"
+        aria-expanded={open}
+        title="View options: spreads, grid, snap, flow, preview and units"
+        onClick={() => setOpen((value) => !value)}
+        className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
+      >
+        View ▾
+      </button>
+      {open && (
+        <div
+          data-testid="view-options"
+          role="group"
+          aria-label="View options"
+          className="absolute top-full right-0 z-50 mt-1 flex w-44 flex-col gap-1 rounded border border-neutral-600 bg-neutral-800 p-2 shadow-lg"
+        >
+          <button
+            type="button"
+            data-testid="toggle-spreads"
+            aria-pressed={facingPages}
+            title="Show facing pages as spreads"
+            onClick={onSpreads}
+            className={toggleClass(facingPages)}
+          >
+            Spreads
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-grid"
+            aria-pressed={showGrid}
+            title="Show the layout grid"
+            onClick={onGrid}
+            className={toggleClass(showGrid)}
+          >
+            Grid
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-snap-grid"
+            aria-pressed={snapToGrid}
+            title="Snap guides to the grid"
+            onClick={onSnap}
+            className={toggleClass(snapToGrid)}
+          >
+            Snap to grid
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-flow"
+            aria-pressed={showFlow}
+            title="Show arrows between linked text frames"
+            onClick={onFlow}
+            className={toggleClass(showFlow)}
+          >
+            Flow arrows
+          </button>
+          {/* Preview Mode (#479): view state only — one store boolean, no command, no history entry,
+              nothing written to the document. The bar hides itself with the rest of the chrome, so
+              `W` and `Escape` are the way back out (see `EditingLayer`). */}
+          <button
+            type="button"
+            data-testid="toggle-preview"
+            aria-pressed={previewMode}
+            title="Preview Mode (W): show only the page"
+            onClick={onPreview}
+            className={toggleClass(previewMode)}
+          >
+            Preview mode
+          </button>
+          {/* Units (#582): the status bar only *reports* the unit, so the selector keeps living on the
+              toolbar — one popover further in, not gone. It stays a labelled `<select>`, so it is
+              reachable by keyboard and by name. */}
+          <div className="mt-1 flex items-center justify-between gap-2 border-t border-neutral-700 pt-2">
+            <span className="text-xs text-neutral-400">Units</span>
+            <select
+              data-testid="unit-select"
+              aria-label="Display units"
+              value={displayUnit}
+              onChange={(event) => onDisplayUnit(event.target.value as DisplayUnit)}
+              className="rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-xs text-neutral-200"
+            >
+              {DISPLAY_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit} ({UNIT_LABELS[unit]})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** How many `role="menuitem"` buttons the Tools menu renders (the count while it is closed). */
+const TOOLS_MENU_ITEM_COUNT = 4;
+
+/**
+ * The `Tools ▾` popover (#582): Find, Check spelling, Keyboard shortcuts and Brand Kit, which each
+ * used to be a button of their own on the top row. Same `data-testid`s, same handlers, one trigger.
+ *
+ * It is a real menu — every item is an action that opens a dialog — so it borrows `useMenuButton`
+ * like `FileMenu` and `InsertMenu` rather than re-implementing the ARIA pattern. `children` is
+ * rendered inside the same positioned wrapper, which is how the Brand Kit panel anchors under the
+ * trigger once its item is chosen.
+ */
+function ToolsMenu({
+  onFind,
+  onSpellCheck,
+  onShortcuts,
+  onBrandKit,
+  children,
+}: {
+  onFind: () => void;
+  onSpellCheck: () => void;
+  onShortcuts: () => void;
+  onBrandKit: () => void;
+  children?: ReactNode;
+}) {
+  const {
+    open,
+    activeIndex,
+    containerRef,
+    triggerRef,
+    menuRef,
+    selectItem,
+    onMenuKeyDown,
+    onTriggerKeyDown,
+    onTriggerClick,
+  } = useMenuButton({ itemCount: TOOLS_MENU_ITEM_COUNT });
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="tools-menu"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onKeyDown={onTriggerKeyDown}
+        onClick={onTriggerClick}
+        className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
+      >
+        Tools ▾
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          data-testid="tools-menu-items"
+          role="menu"
+          aria-label="Tools"
+          onKeyDown={onMenuKeyDown}
+          className="absolute top-full right-0 z-50 mt-1 w-52 rounded border border-neutral-600 bg-neutral-800 py-1 shadow-lg"
+        >
+          <MenuItemButton
+            index={0}
+            activeIndex={activeIndex}
+            testId="find-replace-open"
+            onSelect={() => selectItem(onFind)}
+          >
+            Find…<span className="ml-2 text-neutral-400">{shortcutLabel("F")}</span>
+          </MenuItemButton>
+          <MenuItemButton
+            index={1}
+            activeIndex={activeIndex}
+            testId="spellcheck-open"
+            onSelect={() => selectItem(onSpellCheck)}
+          >
+            Check spelling…
+          </MenuItemButton>
+          <MenuItemButton
+            index={2}
+            activeIndex={activeIndex}
+            testId="shortcuts-open"
+            onSelect={() => selectItem(onShortcuts)}
+          >
+            Keyboard shortcuts…
+          </MenuItemButton>
+          <div className="my-1 border-t border-neutral-700" role="separator" />
+          <MenuItemButton
+            index={3}
+            activeIndex={activeIndex}
+            testId="brand-kit-open"
+            onSelect={() => selectItem(onBrandKit)}
+          >
+            Brand Kit…
+          </MenuItemButton>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/**
  * Top toolbar: document identity on the left, the insert menu in the middle, view controls on the
  * right. Every insert is a typed `CreateObject` command, so it is undoable and round-trips.
  */
@@ -543,9 +809,10 @@ export function Toolbar() {
   const [pageBorderOpen, setPageBorderOpen] = useState(false);
   const [pagePartsOpen, setPagePartsOpen] = useState(false);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
+  // The Brand Kit panel (#582): its top-row button is gone, so the Tools menu item owns the flag.
+  const [brandKitOpen, setBrandKitOpen] = useState(false);
   // Find & Replace lives on the one document store (#480) rather than in local state: the
-  // `Ctrl/Cmd+F` and `Ctrl/Cmd+H` chords open the same dialog the toolbar button does.
-  const findReplaceOpen = useDocumentStore((state) => state.findReplace.open);
+  // `Ctrl/Cmd+F` and `Ctrl/Cmd+H` chords open the same dialog the toolbar's Tools item does.
   const openFindReplace = useDocumentStore((state) => state.openFindReplace);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const fontState = useFontRegistry();
@@ -632,14 +899,14 @@ export function Toolbar() {
     <header
       data-testid="toolbar"
       aria-label="Toolbar"
-      className="flex h-12 shrink-0 items-center gap-4 border-b border-neutral-700 bg-neutral-800 px-3 text-sm text-neutral-200"
+      className="flex h-12 shrink-0 items-center gap-2 border-b border-neutral-700 bg-neutral-800 px-3 text-sm whitespace-nowrap text-neutral-200"
     >
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         {/* The product name is not the page heading (#40, A1): the document's own name is the shell's
             one h1 (`App.tsx`). Keeping this as text, not a heading, leaves exactly one top-level
             heading on the screen. */}
-        <div className="font-semibold">Open Publisher</div>
-        <span className="text-neutral-400">/</span>
+        <div className="shrink-0 font-semibold">Open Publisher</div>
+        <span className="shrink-0 text-neutral-400">/</span>
         {/* The name is the document's, not the toolbar's: committing the draft dispatches one
             `SetDocumentTitle`, the same undoable command the export file name reads (#193). */}
         {titleDraft === null ? (
@@ -655,7 +922,7 @@ export function Toolbar() {
                 setTitleDraft(title);
               }
             }}
-            className="-mx-1 cursor-text rounded px-1 text-neutral-300 hover:bg-neutral-700 focus:bg-neutral-700"
+            className="-mx-1 max-w-[14rem] cursor-text truncate rounded px-1 text-neutral-300 hover:bg-neutral-700 focus:bg-neutral-700"
           >
             {title}
           </span>
@@ -770,134 +1037,41 @@ export function Toolbar() {
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-3">
-        <label className="flex items-center gap-1 text-xs text-neutral-400">
-          Units
-          <select
-            data-testid="unit-select"
-            aria-label="Display units"
-            value={displayUnit}
-            onChange={(event) => setDisplayUnit(event.target.value as DisplayUnit)}
-            className="rounded border border-neutral-600 bg-neutral-900 px-1 py-0.5 text-xs text-neutral-200"
-          >
-            {DISPLAY_UNITS.map((unit) => (
-              <option key={unit} value={unit}>
-                {unit} ({UNIT_LABELS[unit]})
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="ml-auto flex items-center gap-1.5 whitespace-nowrap">
+        <ViewMenu
+          facingPages={facingPages}
+          showGrid={showGrid}
+          snapToGrid={snapToGrid}
+          showFlow={showFlow}
+          previewMode={previewMode}
+          displayUnit={displayUnit}
+          onSpreads={() => {
+            setFacingPages(!facingPages);
+            // Spreading changes the stack's width; refit so the reader keeps the page in view.
+            zoomToFitPage();
+          }}
+          onGrid={() => setShowGrid(!showGrid)}
+          onSnap={() => setSnapToGrid(!snapToGrid)}
+          onFlow={() => setShowFlow(!showFlow)}
+          onPreview={() => setPreviewMode(!previewMode)}
+          onDisplayUnit={setDisplayUnit}
+        />
 
-        <div
-          data-testid="view-options"
-          className="flex items-center gap-1"
-          role="group"
-          aria-label="View options"
+        {/* Tools (#582): Find, spelling, shortcuts and the Brand Kit panel behind one trigger. The
+            top row keeps Mail merge, Preflight and Export because those are the three actions a user
+            reaches for mid-document. */}
+        <ToolsMenu
+          onFind={() => openFindReplace("find")}
+          onSpellCheck={() => setSpellCheckOpen(true)}
+          onShortcuts={() => setShortcutsOpen(true)}
+          onBrandKit={() => setBrandKitOpen(true)}
         >
-          <button
-            type="button"
-            data-testid="toggle-spreads"
-            aria-pressed={facingPages}
-            title="Show facing pages as spreads"
-            onClick={() => {
-              setFacingPages(!facingPages);
-              // Spreading changes the stack's width; refit so the reader keeps the page in view.
-              zoomToFitPage();
-            }}
-            className={`rounded border px-2 py-0.5 text-xs ${
-              facingPages
-                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
-                : "border-neutral-600 hover:bg-neutral-700"
-            }`}
-          >
-            Spreads
-          </button>
-          <button
-            type="button"
-            data-testid="toggle-grid"
-            aria-pressed={showGrid}
-            title="Show the layout grid"
-            onClick={() => setShowGrid(!showGrid)}
-            className={`rounded border px-2 py-0.5 text-xs ${
-              showGrid
-                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
-                : "border-neutral-600 hover:bg-neutral-700"
-            }`}
-          >
-            Grid
-          </button>
-          <button
-            type="button"
-            data-testid="toggle-snap-grid"
-            aria-pressed={snapToGrid}
-            title="Snap guides to the grid"
-            onClick={() => setSnapToGrid(!snapToGrid)}
-            className={`rounded border px-2 py-0.5 text-xs ${
-              snapToGrid
-                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
-                : "border-neutral-600 hover:bg-neutral-700"
-            }`}
-          >
-            Snap
-          </button>
-          <button
-            type="button"
-            data-testid="toggle-flow"
-            aria-pressed={showFlow}
-            title="Show arrows between linked text frames"
-            onClick={() => setShowFlow(!showFlow)}
-            className={`rounded border px-2 py-0.5 text-xs ${
-              showFlow
-                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
-                : "border-neutral-600 hover:bg-neutral-700"
-            }`}
-          >
-            Flow
-          </button>
-          {/* Preview Mode (#479): view state only — one store boolean, no command, no history
-              entry, nothing written to the document. The bar hides itself with the rest of the
-              chrome, so `W` and `Escape` are the way back out (see `EditingLayer`). */}
-          <button
-            type="button"
-            data-testid="toggle-preview"
-            aria-pressed={previewMode}
-            title="Preview Mode (W): show only the page"
-            onClick={() => setPreviewMode(!previewMode)}
-            className={`rounded border px-2 py-0.5 text-xs ${
-              previewMode
-                ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
-                : "border-neutral-600 hover:bg-neutral-700"
-            }`}
-          >
-            Preview
-          </button>
-        </div>
-
-        <BrandKitLauncher />
-
-        <button
-          type="button"
-          data-testid="find-replace-open"
-          aria-haspopup="dialog"
-          aria-expanded={findReplaceOpen}
-          title="Find and replace (Ctrl/Cmd+F)"
-          onClick={() => openFindReplace("find")}
-          className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
-        >
-          Find…
-        </button>
-
-        <button
-          type="button"
-          data-testid="shortcuts-open"
-          aria-haspopup="dialog"
-          aria-expanded={shortcutsOpen}
-          title="Keyboard shortcuts"
-          onClick={() => setShortcutsOpen(true)}
-          className="rounded border border-neutral-600 px-2 py-0.5 text-xs hover:bg-neutral-700"
-        >
-          Shortcuts
-        </button>
+          {/* The Brand Kit's own top-row button (#207) duplicated the Studio rail's Brand tab
+              (#582), so the button is gone. The panel is still openable from the toolbar — one
+              click further in — because a control a user could press must not simply disappear;
+              the rail tab is untouched. It anchors inside the Tools wrapper, under the trigger. */}
+          <BrandKitPanel open={brandKitOpen} onClose={() => setBrandKitOpen(false)} />
+        </ToolsMenu>
 
         <button
           type="button"

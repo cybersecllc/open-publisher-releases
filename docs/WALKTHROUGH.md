@@ -75,6 +75,7 @@ hashes.
 ## Where the gate stands
 
 `M6-GATE.md` row 12 records the state of the evidence. This page and the committed
-artifacts under `docs/walkthrough/` are what a reviewer attaches to
-[#41](https://github.com/cybersecllc/open-publisher/issues/41); the remaining row-12 gap — if any —
-is stated in the gate document, not here.
+artifacts under `docs/walkthrough/` are what a reviewer would attach to
+[#41](https://github.com/cybersecllc/open-publisher/issues/41) — and **#41 is closed (2026-12-26)**
+with these artifacts linked from here rather than attached, because nothing in the automation can
+upload an asset to an issue. The remaining row-12 gap is stated in the gate document, not here.

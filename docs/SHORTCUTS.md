@@ -2,12 +2,13 @@
 
 What every key and pointer gesture does in the editor **today**, and the file:line that implements it.
 
-Verified against `main` @ `8f5e43c` (2026-12-22), after the text-editing overlay (`#75`) and the
-insert menu (`#27`) landed — the two features the previous revision of this page still listed as
-absent. That is why the "Text editing" section below is now a table instead of a "not implemented"
-paragraph: the page is re-derived from the source, not carried forward. Line numbers are pinned to
-that commit; every symbol named below is greppable, so
-`grep -n \"matchEditingShortcut\" apps/web/src/editing/shortcuts.ts` re-derives the citation if the
+Verified against `main` @ `75100dd` (2026-12-26), after the toolbar consolidation of #582 — the
+five view flags moved inside one `View ▾` disclosure and Find, spelling, the shortcut list and the
+Brand Kit inside one `Tools ▾` menu, with no binding added or removed. Earlier revisions were
+derived from the source at `8f5e43c` (2026-12-22), after the text-editing overlay (`#75`) and the
+insert menu (`#27`) landed; the tables are re-derived from the source rather than carried forward.
+Line numbers are pinned to `75100dd`; every symbol named below is greppable, so
+`grep -n "matchEditingShortcut" apps/web/src/editing/shortcuts.ts` re-derives the citation if the
 lines have moved.
 
 The `Space`+drag pan and the `Mod+G` / `Mod+Shift+G` Group / Ungroup rows are #217: same page, same
@@ -165,7 +166,7 @@ tokens is not a match.
 | Ungroup | `Mod+Shift+G` | Implemented | `matchEditingShortcut` → `ungroup` (`shortcuts.ts:135`), run by `runGroupingAction` → `ungroupObjectsCommand` (`objectActions.ts:109`) → `UngroupObjects` (`packages/core/src/commands.ts:390`); the new group is selected so a second press takes it apart |
 | Bring to front / forward / backward / send to back, lock | no chord — the same Arrange panel | Implemented (pointer, or `Tab` + `Enter` on the buttons) | `zOrderCommand` and `setObjectLockedCommand` at `objectActions.ts:83-101`; buttons `Inspector.tsx:504-546`, handlers `:405-418`. `SetObjectLocked` at `packages/core/src/commands.ts:357`; hit-testing honours `locked` (`apps/web/src/selection/objects.ts:76`) |
 | Link two text frames | no chord — the Inspector's "Link" / "Break link" buttons | Implemented | `Inspector.tsx:271-272` → `linkFrames` / `unlinkFrames` at `apps/web/src/state/documentStore.ts:511-519`, which dispatch `LinkFrames` / `UnlinkFrames` (`packages/core/src/commands.ts:385`, `:392`); the overflow badge reads `hasOverflow` off the chain's last frame (`Inspector.tsx:283-294`) |
-| Create an object (text frame, image, shape, table) | no chord — the toolbar's Insert menu | Implemented (pointer, or `Tab` + `Enter` on the menu's buttons) | `INSERT_ITEMS` at `apps/web/src/components/Toolbar.tsx:137-150`; the menu at `:191-215` dispatches one `CreateObject` per item (`:154-159`), an image carrying its `AssetEntry` in the same command |
+| Create an object (text frame, image, shape, table) | no chord — the toolbar's Insert menu | Implemented (pointer, or `Tab` + `Enter` on the menu's buttons) | `INSERT_ITEMS` at `apps/web/src/components/Toolbar.tsx:333-347`; the trigger at `:410-422`, the menu at `:426-428`, and each item dispatches one `CreateObject` (`:432-447`), an image carrying its `AssetEntry` in the same command |
 
 ## Selection, transform and nudge
 
@@ -213,7 +214,7 @@ tokens is not a match.
 | Delete the focused guide | `Delete`, `Backspace` | Implemented | `guideKeyboardIntent` → `removeGuide`, both in `guideKeyboard.ts` and the handle's `onKeyDown` in `Pasteboard.tsx`; focus returns to that axis's ruler |
 | Move a guide | left-drag the guide line | Implemented | `Pasteboard.tsx:303-320` and `:440-446` |
 | Delete a guide | drag it off the page, or double-click it | Implemented | Off-page release at `Pasteboard.tsx:559-571`; double-click at `:588-605` |
-| Toggle grid / snap-to-grid / spreads | — (**no keyboard chord**) | Pointer only | `Toolbar.tsx:258-303` |
+| Toggle grid / snap-to-grid / spreads, flow arrows, preview mode | — (**no keyboard chord**) | Pointer only — the five toggles live in the toolbar's `View ▾` disclosure (#582), except Preview Mode, whose `W` chord is in the View table above | `ViewMenu` in `apps/web/src/components/Toolbar.tsx:510-660` (`toggle-spreads` `:587`, `toggle-grid` `:597`, `toggle-snap-grid` `:607`, `toggle-flow` `:617`, `toggle-preview` `:630`) |
 
 ## Image crop
 
@@ -236,7 +237,7 @@ image inspector, not a mode you key into.
 | Save `.opub` | `Mod+S` | Implemented — serializes and downloads `<title>.opub`; there is no current path to overwrite | `OpubIo.tsx:45-47` → `saveDocument()` at `session.ts:154` |
 | Print | `Mod+P` | Implemented — runs the environment's print path (browser print in the web app, the shell's print trigger in the desktop build) | `matchDocumentShortcut()` in `apps/web/src/editing/shortcuts.ts` → `printDocument()` at `apps/web/src/print/printDocument.ts` |
 | Save as | `Mod+Shift+S` | Implemented — `saveDocumentAs()`: in the desktop shell it always opens the native Save As dialog, even when a path is tracked; the browser download is already an explicit save | `matchDocumentShortcut()` in `apps/web/src/editing/shortcuts.ts` → `"saveAs"` → `saveDocumentAs()` at `apps/web/src/io/session.ts:529`, dispatched by `OpubIo.tsx` |
-| Export PDF | no chord — the Export dialog is the entry point | Implemented | `Toolbar.tsx:306-313` opens `apps/web/src/components/ExportDialog.tsx`; render at `ExportDialog.tsx:96-122` → `runExport()` in `apps/web/src/export/runExport.ts` |
+| Export PDF | no chord — the Export dialog is the entry point | Implemented | `Toolbar.tsx:1108-1118` (`data-testid="export-open"`) opens `apps/web/src/components/ExportDialog.tsx`; render at `ExportDialog.tsx:96-122` → `runExport()` in `apps/web/src/export/runExport.ts` |
 | Export modes | — | Standard, booklet, N-up (rows/cols/range/bleed/crop marks) | `ExportDialog.tsx:152-240`; request building in `apps/web/src/export/request.ts` |
 | Raster (PNG/JPEG) page export | — | **Not in the UI** — library only | `rasterisePdf()` at `packages/pdf/src/raster.ts:315`, reached through the `@opub/pdf/raster` subpath; no dialog option calls it |
 | Cancel the Export dialog | `Escape` | Implemented (only while the dialog is open) | `ExportDialog.tsx:63-67` |

@@ -77,6 +77,9 @@ test("find & replace counts matches, jumps across pages and undoes Replace all i
   // Next reaches the match on page 2 and jumps the view there; Prev comes back.
   await page.getByTestId("find-next").click();
   await expect(page.getByTestId("find-counter")).toHaveText("2 of 2");
+  // A found match is selected, so the Inspector opens on its object tab; the page index lives on the
+  // Page tab, which #584 keeps available in every context (document-level, not object-level).
+  await page.getByTestId("inspector-tab-page").click();
   await expect(page.getByTestId("inspector-page-index")).toHaveText("2 of 2");
   await expect(page.getByTestId("selection-box")).toBeVisible();
 

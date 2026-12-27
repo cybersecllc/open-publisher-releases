@@ -10,4 +10,5 @@
 *.jpg binary
 *.webp binary
 *.opub binary
+*.pub binary
 *.ico binary

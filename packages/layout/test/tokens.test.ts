@@ -141,27 +141,54 @@ describe("expandTokens", () => {
    * backtrack over the same whitespace, so an unterminated `{{` followed by N spaces is O(N³):
    * measured 344 ms at N=1 000, 8.8 s at N=3 000 and 68 s at N=6 000. A merge value or a pasted
    * story is untrusted input, so the matcher must be linear in the text length.
+   *
+   * The budget is measured as the FASTEST of seven runs after one warm-up, not as a single wall-clock
+   * sample: this file runs inside the parallel unit lane on a rig that also hosts the Windows and
+   * desktop jobs, where a concurrent `workflow_dispatch` release rehearsal pushed one 4 000-token
+   * sample from ~0.09 ms to 65.3 ms and reddened a docs-only PR (2026-12-27, run 52080348859) — no
+   * application code could have regressed. Contention can only ADD time, so the minimum of several
+   * samples is the least-contended observation, and the ceilings below sit far enough above the
+   * quiet reading (~0.02 ms and ~0.09 ms on an idle host) to survive a slow runner while staying
+   * orders of magnitude below the pre-#149 cubic behaviour at the same sizes.
    */
+  function fastestExpandMs(text: string): number {
+    const context = { pageNumber: 1, pageCount: 1 };
+    expandTokens(text, context); // warm-up: the first call pays regexp compile and JIT cost
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 7; run += 1) {
+      const started = performance.now();
+      expandTokens(text, context);
+      fastest = Math.min(fastest, performance.now() - started);
+    }
+    return fastest;
+  }
+
   it("stays linear on an unterminated token body", () => {
     const text = `{{${" ".repeat(10_000)}`;
-    const started = performance.now();
     const result = expandTokens(text, { pageNumber: 1, pageCount: 1 });
-    const elapsedMs = performance.now() - started;
 
     expect(result.text).toBe(text);
     expect(result.warnings).toEqual([]);
-    expect(elapsedMs).toBeLessThan(10);
+    expect(fastestExpandMs(text)).toBeLessThan(250);
   });
 
   it("stays linear when many tokens are unterminated", () => {
     const text = "{{a ".repeat(4_000);
-    const started = performance.now();
     const result = expandTokens(text, { pageNumber: 1, pageCount: 1 });
-    const elapsedMs = performance.now() - started;
 
     expect(result.text).toBe(text);
     expect(result.warnings).toEqual([]);
-    expect(elapsedMs).toBeLessThan(10);
+    expect(fastestExpandMs(text)).toBeLessThan(250);
+
+    // Shape, not just an absolute: 16x the input must stay within a linear multiple of the smaller
+    // run. The pre-#149 matcher grew ~cubically, so this is the assertion that actually describes
+    // "linear"; the ceiling above only catches a pathological runner-independent stall.
+    const large = "{{a ".repeat(64_000);
+    expect(expandTokens(large, { pageNumber: 1, pageCount: 1 }).text).toBe(large);
+    const smallMs = fastestExpandMs(text);
+    const largeMs = fastestExpandMs(large);
+    expect(largeMs).toBeLessThan(64 * smallMs + 5);
+    expect(largeMs).toBeLessThan(1_000);
   });
 
   it("trims surrounding whitespace from a matched name without changing the token text", () => {

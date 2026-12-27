@@ -5,6 +5,11 @@
 > checks this document describes, performed by a person because the CI runner is an unelevated
 > `NetworkService`. The script and the `install-verify` job remain, so a future run that *can* install
 > (an elevated runner) still proves it automatically.
+>
+> **Re-confirmed on the next release: v0.4.0 installed and ran for the operator on 2026-12-26** —
+> a deliberately repeated human check, because v0.4.0 is the first release cut after the M8/M9/M10
+> feature waves and the installer is rebuilt on every tag. Same verdict: installs, launches, opens a
+> document, works.
 
 Windows CI built, inspected and smoke-tested the `.msi` but could not **install** it. Nothing proved
 that `msiexec` lays the product down, that the Start Menu entry works, that Windows writes the

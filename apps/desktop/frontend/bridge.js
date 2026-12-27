@@ -13,7 +13,9 @@
  *   web  -> Rust  commands: pick_document, pick_save_path(suggestedName),
  *                 pick_pdf_save_path(suggestedName),
  *                 pick_image_save_path(suggestedName, format),
- *                 pick_zip_save_path(suggestedName), read_document(path),
+ *                 pick_zip_save_path(suggestedName),
+ *                 pick_template_open, pick_template_save_path(suggestedName),
+ *                 read_document(path), read_template(path),
  *                 write_document(raw bytes + x-opub-path header), print_window,
  *                 frontend_ready, take_pending_document, set_document_dirty(dirty),
  *                 resolve_close_request(action), list_recent_documents,
@@ -453,6 +455,29 @@ const desktop = {
    */
   async saveZipAs(suggestedName = "export.zip") {
     return invoke("pick_zip_save_path", { suggestedName });
+  },
+  /**
+   * Shows the native open dialog filtered to `.opub-template` (#463). Resolves to
+   * `{ path, bytes }`, or null when the user cancelled.
+   *
+   * Two commands, one answer: the dialog grants the path, `read_template` re-authorizes it and
+   * returns its bytes. Only the bytes cross — the template container is parsed and validated in
+   * the web layer, exactly as a `.opub` is.
+   */
+  async openTemplate() {
+    const picked = await invoke("pick_template_open");
+    if (typeof picked !== "string" || picked.trim().length === 0) return null;
+    const bytes = await invoke("read_template", { path: picked });
+    const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes);
+    return { path: picked, bytes: view };
+  },
+  /**
+   * Shows the native save dialog filtered to `.opub-template` (#463). Resolves to the chosen
+   * path or null; serializing the template and writing the bytes stay in the web layer (through
+   * `writeDocument`, which accepts the path this dialog granted).
+   */
+  async saveTemplateAs(suggestedName = "template.opub-template") {
+    return invoke("pick_template_save_path", { suggestedName });
   },
   /**
    * Reads a `.opub` the user picked with `open()`. Resolves to its bytes; parsing and validation

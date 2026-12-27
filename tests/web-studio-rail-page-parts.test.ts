@@ -125,12 +125,12 @@ describe("Left Studio rail — Page parts entry point (#475)", () => {
     throw new Error(`no <button data-testid="${testId}"> in the rail markup`);
   }
 
-  it("renders Page parts… as an enabled control, not a disabled placeholder", () => {
+  it("renders Page parts as an enabled card, not a disabled placeholder", () => {
     const tag = buttonTag("rail-element-page-parts");
-    // The shared `DRAWER_BUTTON` class list mentions `disabled:` variants; the *attribute* is what
+    // The shared card class list mentions `hover:`/`disabled:` variants; the *attribute* is what
     // makes the control inert.
     expect(tag).not.toContain('disabled=""');
-    expect(markup).toContain("Page parts…");
+    expect(markup).toContain("Page parts");
   });
 
   it("is enabled alongside the other insert entry points", () => {

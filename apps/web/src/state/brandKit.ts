@@ -30,7 +30,7 @@ export const MAX_BRAND_COLORS = 12;
 const HEX_COLOR = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /** What an inline error says when the input is not a hex colour. */
-export const BRAND_COLOR_ERROR = "Enter a hex colour like #1F6FEB.";
+export const BRAND_COLOR_ERROR = "Enter a hex color like #1F6FEB.";
 
 export interface BrandKit {
   /** Opaque `#RRGGBB` swatches in the order the user added them. */
@@ -99,10 +99,10 @@ export function addBrandColor(kit: BrandKit, input: string): AddBrandColorResult
   const parsed = parseBrandColor(input);
   if (!parsed.ok) return parsed;
   if (kit.colors.some((color) => color.toUpperCase() === parsed.value)) {
-    return { ok: false, error: `${parsed.value} is already a brand colour.` };
+    return { ok: false, error: `${parsed.value} is already a brand color.` };
   }
   if (kit.colors.length >= MAX_BRAND_COLORS) {
-    return { ok: false, error: `A Brand Kit holds at most ${MAX_BRAND_COLORS} colours.` };
+    return { ok: false, error: `A Brand Kit holds at most ${MAX_BRAND_COLORS} colors.` };
   }
   return { ok: true, kit: { ...kit, colors: [...kit.colors, parsed.value] }, value: parsed.value };
 }

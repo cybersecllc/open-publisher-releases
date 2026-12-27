@@ -19,7 +19,7 @@ automated rule engine was run — §8 records what that leaves unproven.
 | Checklist item | Result |
 | --- | --- |
 | Language and page title | Pass — `lang="en"`, a document title |
-| Page heading | Pass — one `<h1>` in the toolbar |
+| Page heading | Pass — the shell's one `<h1>` is the document's own name (`App.tsx`), visually hidden; the product name is plain text in the toolbar |
 | Named landmarks | Pass — the Pages and Inspector asides are labelled; the mail-merge aside is a named dialog |
 | Skip link | Pass — first tab stop, jumps to the focusable `<main>` |
 | Toolbar, Pages rail, Layers, Inspector keyboard reachability | Pass — all native buttons/selects with names |
@@ -41,10 +41,10 @@ automated rule engine was run — §8 records what that leaves unproven.
 | --- | --- | --- |
 | Language declared | Pass | `<html lang="en">` — `apps/web/index.html:2` |
 | Document title | Pass | `<title>Open Publisher</title>` — `apps/web/index.html:7` |
-| One top-level heading | Pass | `<h1 class="font-semibold">Open Publisher</h1>` is the product name in `Toolbar.tsx:324`; sections below it start at `<h2>` (`LayersPanel.tsx:83`, `PagesRail.tsx:176`, `Inspector.tsx:291` and `:344`, `ExportDialog.tsx:193`, `MailMergePanel.tsx:186`) |
-| Landmarks present | Pass | `<header>` `Toolbar.tsx:134`, `<main id="opub-main">` `App.tsx:38`, `<footer>` `StatusBar.tsx:51`, and three `<aside>`s: `PagesRail.tsx:165`, `Inspector.tsx:422`, `MailMergePanel.tsx:185` |
-| Landmarks named | Pass | `aria-label="Pages"` (`PagesRail.tsx:167`) and `aria-label="Inspector"` (`Inspector.tsx:426`); the mail-merge aside is `role="dialog"` named by `aria-labelledby="mail-merge-title"` (`MailMergePanel.tsx:189`) |
-| Skip link | Pass | `App.tsx:23-30` is the shell's first child: `<a href="#opub-main" data-testid="skip-link">Skip to canvas</a>`, visible on focus, targeting `<main id="opub-main" tabIndex={-1}>` (`:38`) |
+| One top-level heading | Pass — and it names the document, not the product | `<h1 className="sr-only">{documentTitle}</h1>` in `App.tsx:97` (#40, A1): the toolbar already paints the same name beside the product name, so hiding the heading leaves the visible layout alone while giving assistive tech a real page heading. The product name is a plain `<div>` (`Toolbar.tsx:908`), not a heading — `tests/a11y-shell.test.ts` asserts the `App.tsx` `h1` and that `Toolbar.tsx` contains none. Sections below start at `<h2>` (`LayersPanel.tsx:128`, `PagesRail.tsx:200`, `ExportDialog.tsx:540`, `MailMergePanel.tsx:295`) |
+| Landmarks present | Pass | `<header aria-label="Toolbar">` `Toolbar.tsx:899-901`, `<main id="opub-main">` `App.tsx:115-118`, `<footer data-testid="status-bar">` `StatusBar.tsx:87-89`, and three `<aside>`s: `PagesRail.tsx:189-191`, `Inspector.tsx:1337-1342`, `MailMergePanel.tsx:287-291` |
+| Landmarks named | Pass | `aria-label="Pages"` (`PagesRail.tsx:191`) and `aria-label="Inspector"` (`Inspector.tsx:1342`); the mail-merge aside is `role="dialog" aria-modal="false"` named by `aria-labelledby="mail-merge-title"` (`MailMergePanel.tsx:287-291`, heading at `:295`) |
+| Skip link | Pass | `App.tsx:99-105` is the shell's first tab stop: `<a href="#opub-main" data-testid="skip-link">Skip to canvas</a>`, visible on focus, targeting `<main id="opub-main" tabIndex={-1}>` (`:115-118`) |
 
 ## 2. Keyboard reachability
 
@@ -53,9 +53,9 @@ pointer?
 
 | Surface | Reachable | Operable | Evidence |
 | --- | --- | --- | --- |
-| Toolbar (file menu, units, view toggles, export) | Yes | Yes | Native `<button>`/`<select>`. File menu button: `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:248-250`); menu `role="menu"` with `role="menuitem"` buttons (`:259-262`, items `:266-350`), opened and walked by keyboard per the WAI-ARIA menu button pattern (A14); view toggles expose `aria-pressed` (`:816`, `:834`, `:848`); icon-only controls carry `aria-label` (`:731`, `:742`, `:794`) |
-| Status bar (zoom cluster, theme toggle) | Yes | Yes | The compact zoom cluster moved here in #204: `role="group"` + `aria-label="Zoom"` with native `<button>`/`<select>` children (`StatusBar.tsx:62-134`), so `Tab` reaches every control and `Enter`/`Space` operates it; the theme toggle is a native `<button>` naming the theme it is in (`:157-168`) |
-| Insert menu (Text frame, Image, Rectangle, Ellipse, Line, Arrow, Polygon, Star, Table) | Yes | Yes | A native `<button>` opening `role="menu"` with `role="menuitem"` buttons (`Toolbar.tsx:425-438`, items from `INSERT_ITEMS` at `:356`), so `Tab` reaches the trigger and `Enter`/`Space` operates each item. It now shares the file menu's pattern (A14, PR #448): both menus bind the same `useMenuButton` hook, so open/close, the arrow wrap over enabled items, `Home`/`End`, roving `tabIndex` and the focus returned to the trigger are one implementation — guarded by `tests/unit/insert-menu-keyboard.test.ts` |
+| Toolbar — File ▾, Insert ▾, View ▾, Tools ▾, Mail merge…, Preflight…, Export… | Yes | Yes | Native `<button>`/`<select>` throughout. File, Insert and Tools are menu buttons sharing one `useMenuButton` hook: `aria-haspopup="menu"` + `aria-expanded` on the trigger (`Toolbar.tsx:175-178`, `:413-414`, `:705-706`), a `role="menu"` popover of `role="menuitem"` buttons (`:187-189`, `:426-428`, `:717-719`), walked per the WAI-ARIA menu button pattern (A14). **View ▾ (#582) is a disclosure, not a menu** — the five view flags used to be five buttons on the row and now sit in one popover, same `data-testid`s and handlers: `role="group" aria-label="View options"` (`:580-582`) holding `aria-pressed` toggles Spreads `:587`, Grid `:597`, Snap to grid `:607`, Flow arrows `:617`, Preview mode `:630`, plus the labelled `<select aria-label="Display units">` `:644`. **Tools ▾ (#582)** carries Find, Check spelling, Keyboard shortcuts and Brand Kit, each formerly its own button. Icon-only controls carry `aria-label` (`:978-1001` History, Undo `:982`, Redo `:993`) |
+| Status bar (zoom cluster, theme toggle) | Yes | Yes | The compact zoom cluster moved here in #204: `role="group"` + `aria-label="Zoom"` with native `<button>`/`<select>` children (`StatusBar.tsx:130-133`), so `Tab` reaches every control and `Enter`/`Space` operates it; the theme toggle is a native `<button>` naming the theme it is in (`:227-234`) |
+| Insert menu (Text frame, Image, Rectangle, Ellipse, Line, Arrow, Polygon, Star, Table) | Yes | Yes | A native `<button>` opening `role="menu"` with `role="menuitem"` buttons (`Toolbar.tsx:410-422`, menu `:426-428`, items from `INSERT_ITEMS` at `:333-347`), so `Tab` reaches the trigger and `Enter`/`Space` operates each item. It now shares the file menu's pattern (A14, PR #448): both menus bind the same `useMenuButton` hook, so open/close, the arrow wrap over enabled items, `Home`/`End`, roving `tabIndex` and the focus returned to the trigger are one implementation — guarded by `tests/unit/insert-menu-keyboard.test.ts` |
 | Pages rail: select, add, duplicate, delete | Yes | Yes | Native buttons: thumbnails `PagesRail.tsx:224` with `aria-current="page"` (`:228`) and `aria-label="Page N"` (`:229`); add/duplicate/delete `aria-label` (`:182`, `:192`, `:202`) inside `role="group" aria-label="Page actions"` (`:179`) |
 | Pages rail: reorder a page | Yes | Yes | Each row carries native "Move page N up" / "Move page N down" buttons (`PagesRail.tsx:271-290`, `aria-label` at `:273`/`:284`, disabled at the ends `:275`/`:286`) and a focused row handles `ArrowUp`/`ArrowDown` (`:156-163`, wired at `:241`). Every path calls `movePage` → `reorderPage` (`:147-150`), one `ReorderPage` command per move; the pointer drag remains (`:97-134`) |
 | Layers list: select an object | Yes | Yes | Each row is an `<li>` with a native select `<button>` (`LayersPanel.tsx:219-237`), so Enter/Space selects; the button carries `aria-pressed={selected}` (`:222`), so a screen reader hears whether the object is in the selection |
@@ -103,9 +103,10 @@ rule that yields the text-editing keys to the field.
 | Layer visibility toggle | `aria-label="<object>: visible"` / `"<object>: hidden"`, `aria-pressed={object.visible}` (`LayersPanel.tsx:178-179`) | Pass — the label names the state and `aria-pressed` repeats it, so the two cannot disagree. The action lives in `title` (`:181-187`), which is a hint, not the accessible name |
 | Layers headings | `<h2>` inside `<section>` (`LayersPanel.tsx:82-85`) | No `aria-labelledby` on the `<section>`, so it is not a named region; the heading text still appears in heading navigation |
 | Pages rail | `role="group" aria-label="Page actions"` (`PagesRail.tsx:179`); `aria-current="page"` (`:228`); `aria-label="Page N"` (`:229`) | Pass |
-| File menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:248-250`); `role="menu"`, `role="menuitem"` (`:259-262`); roving `tabIndex` (`FileMenuItem`, `:63-95`) | Pass (A14). The menu button pattern is implemented: `Enter`/`Space`/`ArrowDown` open on the first enabled item and `ArrowUp` on the last, the arrows wrap through enabled items (a disabled one is skipped), `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger, `Tab` closes from the trigger, and exactly one item holds `tabIndex={0}`. The decisions live in `fileMenuKeyboard.ts` and the wiring in `useMenuButton.ts` (PR #448, shared with the Insert menu); guarded by `tests/unit/file-menu-keyboard.test.ts` |
-| View/zoom groups | `role="group"` + `aria-label` (`Toolbar.tsx:727`, `:762`; zoom cluster `StatusBar.tsx:62-67`) | Pass |
-| Toggles | `aria-pressed` on Spreads/Grid/Snap (`Toolbar.tsx:816`, `:834`, `:848`) and crop (`Inspector.tsx:204`) | Pass — state and label agree here |
+| File menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:175-178`); `role="menu"`, `role="menuitem"` (`:187-189`); roving `tabIndex` (`MenuItemButton`, `:73-102`) | Pass (A14). The menu button pattern is implemented: `Enter`/`Space`/`ArrowDown` open on the first enabled item and `ArrowUp` on the last, the arrows wrap through enabled items (a disabled one is skipped), `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger, `Tab` closes from the trigger, and exactly one item holds `tabIndex={0}`. The decisions live in `fileMenuKeyboard.ts` and the wiring in `useMenuButton.ts` (PR #448, shared with the Insert menu); guarded by `tests/unit/file-menu-keyboard.test.ts` |
+| View/zoom groups | `role="group"` + `aria-label` (`Toolbar.tsx` History `:978`, Object tools `:1013`, the View ▾ popover `:580-582`; page navigation `StatusBar.tsx:95` and the zoom cluster `:130-133`) | Pass |
+| Tools menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:705-706`); `role="menu" aria-label="Tools"`, four `role="menuitem"` buttons (`:717-719`, items Find `:726`, Check spelling `:734`, Keyboard shortcuts `:742`, Brand Kit `:751`) | Pass — a real menu of actions, so it binds `useMenuButton` like File and Insert (A14): arrows wrap over every item, `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger. Guarded for File and Insert by `tests/unit/file-menu-keyboard.test.ts` and `tests/unit/insert-menu-keyboard.test.ts`; the Tools menu has no dedicated keyboard test yet |
+| Toggles | `aria-pressed` on Spreads/Grid/Snap/Flow/Preview inside the View ▾ popover (`Toolbar.tsx:587`, `:597`, `:607`, `:617`, `:630`) and crop (`Inspector.tsx:530`) | Pass — state and label agree here. The popover is a labelled `role="group"`, so the flag a reader is on is announced with its pressed state |
 | Inspector fields | Implicit `<label>` around the control **and** an `aria-label` on it (`Inspector.tsx:126-141`, `:166-181`) | Redundant but consistent; the accessible name is stable either way |
 | Dialogs | `role="dialog"`/`role="alertdialog"`, `aria-modal`, `aria-labelledby` (`ExportDialog.tsx:405-410`, `ErrorDialog.tsx:55-60`, `MailMergePanel.tsx:289-291`) | Roles and names are correct, and `aria-modal="true"` is now enforced rather than declared: the export dialog and all three alert dialogs share `useModalFocus` (§3), which traps `Tab` and restores focus |
 | Alert text | `role="alert"` (`ExportDialog.tsx:349-351`, `MailMergePanel.tsx:260-268`) | Pass |
@@ -131,8 +132,11 @@ recomputed by `tests/a11y-contrast.test.ts`, which fails if a stated ratio drift
 or if a row's verdict disagrees with the 4.5:1 floor.
 
 Both workspace themes are measured. Each theme maps the Tailwind `neutral` scale onto the semantic
-surface/border/text tokens in `apps/web/src/styles.css` (issue #205); the dark rows below are the
-default palette, the light rows are the mirrored scale the Light toggle applies. Document paper is
+surface/border/text tokens in `apps/web/src/styles.css` (issue #205). **Light is the default** on a
+first launch and for any unreadable saved value (#586, `App.tsx` `storedTheme`, pinned by
+`tests/web-theme.test.ts`); only an explicit `"dark"` choice keeps the shell dark, and the status-bar
+toggle switches between them. The light rows below are therefore the default palette and the dark
+rows the alternative. Document paper is
 theme-independent (`#ffffff` inline in `PageView.tsx`), so it is not listed as a pair.
 
 This table is the **curated summary** of the pairs the shell paints, not the whole set. The set is
@@ -154,9 +158,7 @@ another custom property on the same element resolves against the *remapped* valu
 | `neutral-400` `#a3a3a3` | `neutral-800` `#262626` | 6.00:1 | Pass | **Muted token** — panel headings, definition labels, empty states, hints (`InspectorRow.tsx:18`, `LayersPanel.tsx:150`, `StatusBar.tsx:55`) |
 | `neutral-400` `#a3a3a3` | `neutral-900` `#171717` | 7.11:1 | Pass | The same muted text over the shell background — `Toolbar.tsx:345` |
 | `red-400` `#f87171` | `neutral-800` `#262626` | 5.47:1 | Pass | Error text — `Inspector.tsx:250` |
-| `white` `#ffffff` | `sky-700` `#0369a1` | 5.93:1 | Pass | QR-code and preflight confirm — `QrCodeDialog.tsx`, `PreflightPanel.tsx` |
-| `white` `#ffffff` | `sky-800` `#075985` | 7.56:1 | Pass | Their hovers — `QrCodeDialog.tsx`, `PreflightPanel.tsx` |
-| `white` `#ffffff` | `brand-600` `#4f46e5` | 6.29:1 | Pass | **Brand accent** primary CTAs — export submit (`ExportDialog.tsx`), template create/save (`TemplatePicker.tsx`), toolbar Export (`Toolbar.tsx`); the literal `indigo-600` skip link (`App.tsx:73`) and crash-screen backup (`AppErrorBoundary.tsx`) |
+| `white` `#ffffff` | `brand-600` `#4f46e5` | 6.29:1 | Pass | **Brand accent** primary CTAs — export submit (`ExportDialog.tsx`), template create/save (`TemplatePicker.tsx`), toolbar Export (`Toolbar.tsx`), and every modal confirm: preflight export (`PreflightPanel.tsx`), QR insert (`QrCodeDialog.tsx`), page-setup Apply (`PageSetupDialog.tsx`), icon/border/part insert (`IconPickerPanel.tsx`, `PageBorderDialog.tsx`, `PagePartsDialog.tsx`), palette Apply (`ColorThemeLauncher.tsx`); the literal `indigo-600` skip link (`App.tsx:73`) and crash-screen backup (`AppErrorBoundary.tsx`) |
 | `white` `#ffffff` | `brand-700` `#4338ca` | 7.90:1 | Pass | The same CTAs' hover fill |
 | `sky-200` `#bae6fd` | `sky-950` `#082f49` | 10.46:1 | Pass | Merge token chip — `MailMergePanel.tsx:289` |
 | `neutral-600` `#525252` | `neutral-800` `#262626` | 1.94:1 | Exempt (E1) | Disabled controls only — `disabled:` variants on the merge panel, the template picker and the file menu |
@@ -243,9 +245,9 @@ These were fixed in the shell after the audit, and their rows above changed in t
 
 | id | Fix | Evidence |
 | --- | --- | --- |
-| A1 | The product name is now the shell's `<h1>` | `Toolbar.tsx:324` |
-| A2 | Pages and Inspector asides carry names; the mail-merge dialog keeps its `aria-labelledby` name | `PagesRail.tsx:167`, `Inspector.tsx:426`, `MailMergePanel.tsx:189` |
-| A3 | A skip link is the first tab stop and targets the focusable `<main>` | `App.tsx:23-30`, `:38` |
+| A1 | The shell's `<h1>` is the **document's** name, visually hidden in `App`; the product name stayed plain text in the toolbar, so there is exactly one top-level heading and it navigates to the document | `App.tsx:97`; `Toolbar.tsx:908`; guarded by `tests/a11y-shell.test.ts` (`Toolbar.tsx` must contain no `<h1>`) |
+| A2 | Pages and Inspector asides carry names; the mail-merge dialog keeps its `aria-labelledby` name | `PagesRail.tsx:191`, `Inspector.tsx:1342`, `MailMergePanel.tsx:291` |
+| A3 | A skip link is the first tab stop and targets the focusable `<main>` | `App.tsx:99-105`, `:115-118` |
 | A4 | One authored `:focus-visible` ring covers every control | `styles.css:16-19` |
 | A5 | Page reorder is keyboard-operable: each row has named move-up/move-down buttons and handles `ArrowUp`/`ArrowDown`, both dispatching the existing `ReorderPage` command (one undo step per move) | `PagesRail.tsx:147-150`, `:156-163`, `:241`, `:267-290` |
 | A10 | Every shell modal moves focus to the control it wants, traps `Tab`/`Shift+Tab` inside, and returns focus to the element that opened it: one `useModalFocus` hook serves the export dialog, the template picker and the shared alert-dialog `Modal`, and each modal marks its intended first stop with `data-autofocus` | `apps/web/src/a11y/dialogFocus.ts:78-111`; `apps/web/src/components/ExportDialog.tsx:114`, `:433`; `apps/web/src/components/ErrorDialog.tsx:37`, `:100`, `:160`, `:231`; guarded by `tests/a11y-dialog-focus.test.ts` |

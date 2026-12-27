@@ -19,14 +19,15 @@
 //!
 //!   1. **Deny by default.** `read_document` and `write_document` only accept a path that the
 //!      shell itself put into [`AuthorizedPaths`] this session: the answer to `pick_document`,
-//!      `pick_save_path`, `pick_pdf_save_path`, `pick_image_save_path` or
-//!      `pick_zip_save_path`, a path from `argv`,
-//!      an association event, or the document a second instance forwards. Anything else — a
-//!      path the page invented, a `..` walk, a symlink out of the chosen directory — is
+//!      `pick_save_path`, `pick_pdf_save_path`, `pick_image_save_path`,
+//!      `pick_zip_save_path`, `pick_template_open` or `pick_template_save_path`, a path from
+//!      `argv`, an association event, or the document a second instance forwards. Anything
+//!      else — a path the page invented, a `..` walk, a symlink out of the chosen directory — is
 //!      rejected before `std::fs` sees it.
-//!   2. **Allow by extension.** `.opub` may be read; `.opub`, `.pdf`, `.zip` and the raster
-//!      formats `.png`, `.jpg`, `.jpeg` may be written. That keeps a bug in the web layer from
-//!      turning the shell into a general file writer.
+//!   2. **Allow by extension.** `.opub` may be read; `.opub`, `.opub-template`, `.pdf`, `.zip`
+//!      and the raster formats `.png`, `.jpg`, `.jpeg` may be written, and `.opub-template` may
+//!      be read through `read_template` only. That keeps a bug in the web layer from turning the
+//!      shell into a general file writer.
 //!
 //! Both checks compare canonicalized paths, so `/tmp/a/../flyer.opub` and `/tmp/flyer.opub`
 //! are the same entry and a symlink cannot smuggle in a path the user never chose.
@@ -79,16 +80,28 @@ pub const PDF_EXTENSION: &str = "pdf";
 /// Extension of the archive the web layer serializes when the user saves a bundle.
 pub const ARCHIVE_EXTENSION: &str = "zip";
 
-/// Extensions `read_document` will open. A document is a `.opub` archive and nothing else.
+/// Extension of a portable template file (issue #463).
+///
+/// A template is its own format, not a document: it has its own open and save dialogs, its own
+/// read command, and its own grant lists. Keeping the extension in one constant is what lets the
+/// filters, the grants and the unit tests name the same string instead of three literals.
+pub const TEMPLATE_EXTENSION: &str = "opub-template";
+
+/// Extensions `read_document`, the recent menu and the launch arguments will open. A document is
+/// a `.opub` archive and nothing else — deliberately **not** `.opub-template`, so a template can
+/// never arrive through the document open path (see `READ_TEMPLATE_EXTENSIONS`).
 pub const READ_EXTENSIONS: &[&str] = &["opub"];
 
-/// Extensions `write_document` will write: the document, the PDF export, the zip bundle, and
-/// the raster images the web layer can rasterise (PNG or JPEG, never both for one export).
+/// Extensions `write_document` will write: the document, the template, the PDF export, the zip
+/// bundle, and the raster images the web layer can rasterise (PNG or JPEG, never both for one
+/// export).
 ///
 /// The list only says what `write_document` accepts for a path already in the session
 /// allowlist; a save dialog still grants just the format it asked for (see
-/// `SAVE_DOCUMENT_EXTENSIONS`, `SAVE_PDF_EXTENSIONS` and `image_format`).
-pub const WRITE_EXTENSIONS: &[&str] = &["opub", "pdf", "zip", "png", "jpg", "jpeg"];
+/// `SAVE_DOCUMENT_EXTENSIONS`, `SAVE_TEMPLATE_EXTENSIONS`, `SAVE_PDF_EXTENSIONS` and
+/// `image_format`). `.opub-template` is here because the template save dialog grants a path that
+/// the web layer then writes through `write_document`.
+pub const WRITE_EXTENSIONS: &[&str] = &["opub", "opub-template", "pdf", "zip", "png", "jpg", "jpeg"];
 
 /// Extensions `pick_save_path` grants: the document, and nothing else.
 ///
@@ -108,6 +121,20 @@ const SAVE_PDF_EXTENSIONS: &[&str] = &[PDF_EXTENSION];
 /// answer grants only what the dialog asked for, so a `.opub` or a `.pdf` chosen through it is
 /// refused rather than widening the allowlist.
 const SAVE_ARCHIVE_EXTENSIONS: &[&str] = &[ARCHIVE_EXTENSION];
+
+/// Extensions `pick_template_open` grants: a portable template, and nothing else.
+///
+/// The read side of the template dialogs. It is a separate list from `READ_EXTENSIONS` on
+/// purpose: a template is opened by `read_template`, never by `read_document`, so its extension
+/// must not reach the document open path (or the recent menu, or the launch arguments).
+const READ_TEMPLATE_EXTENSIONS: &[&str] = &[TEMPLATE_EXTENSION];
+
+/// Extensions `pick_template_save_path` grants: a portable template, and nothing else.
+///
+/// Same doctrine as the PDF and ZIP dialogs: the answer grants only what the dialog asked for,
+/// so a `.opub` or a `.pdf` chosen through a template save is refused rather than widening the
+/// allowlist.
+const SAVE_TEMPLATE_EXTENSIONS: &[&str] = &[TEMPLATE_EXTENSION];
 
 /// One raster format `pick_image_save_path` can ask the OS dialog for.
 ///
@@ -819,6 +846,54 @@ async fn pick_zip_save_path(
     grant_choice(&app, chosen, SAVE_ARCHIVE_EXTENSIONS)
 }
 
+/// Native open dialog for a portable template, filtered to `.opub-template` (#463).
+///
+/// A template is a different format from a document — different container, different parser in
+/// the web layer — so it gets its own dialog rather than a wider filter on `pick_document`. The
+/// answer is granted for [`READ_TEMPLATE_EXTENSIONS`] only, which is what keeps `.opub-template`
+/// out of `READ_EXTENSIONS` while still letting `read_template` open the chosen file.
+///
+/// `grant_choice` runs the answer through `remember_granted_document`, which re-checks
+/// `READ_EXTENSIONS`, so a template never enters the recent-documents menu.
+#[tauri::command]
+async fn pick_template_open(app: tauri::AppHandle, window: WebviewWindow) -> Option<String> {
+    let chosen = choose_file(move |reply| {
+        window
+            .dialog()
+            .file()
+            .set_title("Open template")
+            .add_filter("open-publisher template", &[TEMPLATE_EXTENSION])
+            .pick_file(reply);
+    })
+    .await;
+    grant_choice(&app, chosen, READ_TEMPLATE_EXTENSIONS)
+}
+
+/// Native save dialog for a portable template, filtered to `.opub-template` (#463).
+///
+/// Grants [`SAVE_TEMPLATE_EXTENSIONS`] and nothing else, exactly as `pick_zip_save_path` grants
+/// only the archive: the bytes are serialized by the web layer and written back through
+/// `write_document`, which accepts `.opub-template` because it is in [`WRITE_EXTENSIONS`].
+#[tauri::command]
+async fn pick_template_save_path(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    suggested_name: String,
+) -> Option<String> {
+    let chosen = save_dialog(
+        window,
+        "Save template",
+        "open-publisher template",
+        SAVE_TEMPLATE_EXTENSIONS,
+        with_extension(
+            &sanitize_file_name(&suggested_name),
+            TEMPLATE_EXTENSION,
+        ),
+    )
+    .await;
+    grant_choice(&app, chosen, SAVE_TEMPLATE_EXTENSIONS)
+}
+
 /// Rejects a path that is not an authorized `.opub`/`.pdf`/`.zip`/`.png`/`.jpg` target.
 ///
 /// Returns the canonical path that was actually checked, and the file commands open *that*:
@@ -880,6 +955,21 @@ fn authorize_read(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String>
 fn authorize_write(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
     let paths = app.state::<AuthorizedPaths>();
     authorize(&paths, Path::new(path.trim()), WRITE_EXTENSIONS, "write")
+}
+
+/// Resolves a template path against the session allowlist for reading (#463).
+///
+/// The same chokepoint as `authorize_read`, only the extension list differs: a template comes
+/// from `pick_template_open` and is granted for [`READ_TEMPLATE_EXTENSIONS`], so `read_document`
+/// (which checks `READ_EXTENSIONS`) still refuses it and `read_template` refuses a `.opub`.
+fn authorize_template_read(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
+    let paths = app.state::<AuthorizedPaths>();
+    authorize(
+        &paths,
+        Path::new(path.trim()),
+        READ_TEMPLATE_EXTENSIONS,
+        "read",
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1363,6 +1453,24 @@ async fn read_document(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Reads the `.opub-template` the user picked in `pick_template_open` (#463).
+///
+/// The template counterpart of `read_document`: the same allowlist chokepoint, the same
+/// `read_capped` (regular file only, `MAX_DOCUMENT_BYTES` cap, bounded read) and the same raw
+/// `ipc::Response` answer — only the authorized extension differs. That difference is the whole
+/// point: `read_document` keeps refusing a template, and this command keeps refusing a document.
+#[tauri::command]
+async fn read_template(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let target = authorize_template_read(&app, &path)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_capped(&target))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// Writes serialized `.opub` bytes to a path the user chose in `pick_save_path`.
 ///
 /// The bytes arrive as the raw request body and the path in the `x-opub-path` header (see
@@ -1619,7 +1727,10 @@ pub fn run() {
             pick_pdf_save_path,
             pick_image_save_path,
             pick_zip_save_path,
+            pick_template_open,
+            pick_template_save_path,
             read_document,
+            read_template,
             write_document,
             list_recent_documents,
             open_recent_document,
@@ -1717,7 +1828,8 @@ mod tests {
         CloseGuard, RecentDocuments, ARCHIVE_EXTENSION, DOCUMENT_EXTENSION, JPEG_FORMAT,
         MAX_DOCUMENT_BYTES, MAX_RECENT_DOCUMENTS_BYTES, PDF_EXTENSION, PNG_FORMAT,
         READ_EXTENSIONS, RECENT_DOCUMENTS_FILE, RECENT_DOCUMENTS_LIMIT, SAVE_ARCHIVE_EXTENSIONS,
-        SAVE_DOCUMENT_EXTENSIONS, SAVE_PDF_EXTENSIONS, WRITE_EXTENSIONS,
+        SAVE_DOCUMENT_EXTENSIONS, SAVE_PDF_EXTENSIONS, SAVE_TEMPLATE_EXTENSIONS,
+        TEMPLATE_EXTENSION, READ_TEMPLATE_EXTENSIONS, WRITE_EXTENSIONS,
     };
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
@@ -2308,6 +2420,86 @@ mod tests {
                 "{refused} is not an answer to the archive dialog"
             );
         }
+    }
+
+    /// #463: the template dialogs grant `.opub-template` and nothing else, and the document open
+    /// path keeps refusing it. The second half is the invariant: a `.opub-template` must not be
+    /// openable as a document, so the template extension is added to the write list and to its
+    /// own read list — never to `READ_EXTENSIONS`.
+    #[test]
+    fn template_dialogs_grant_opub_template_and_the_document_path_still_refuses_it() {
+        assert_eq!(TEMPLATE_EXTENSION, "opub-template");
+        assert_eq!(SAVE_TEMPLATE_EXTENSIONS, &[TEMPLATE_EXTENSION]);
+        assert_eq!(READ_TEMPLATE_EXTENSIONS, &[TEMPLATE_EXTENSION]);
+
+        for granted in ["letterhead.opub-template", "LETTERHEAD.OPUB-TEMPLATE"] {
+            assert!(
+                extension_allowed(Path::new(granted), READ_TEMPLATE_EXTENSIONS),
+                "{granted} is what the template open dialog asked for"
+            );
+            assert!(
+                extension_allowed(Path::new(granted), SAVE_TEMPLATE_EXTENSIONS),
+                "{granted} is what the template save dialog asked for"
+            );
+            // `write_document` accepts the path `pick_template_save_path` granted...
+            assert!(
+                extension_allowed(Path::new(granted), WRITE_EXTENSIONS),
+                "{granted} must be writable once the template dialog granted it"
+            );
+            // ...and the document open path still refuses it. This is the invariant: templates
+            // stay out of `read_document`, the recent menu and the launch arguments.
+            assert!(
+                !extension_allowed(Path::new(granted), READ_EXTENSIONS),
+                "{granted} must never be openable as a document"
+            );
+            assert!(
+                !extension_allowed(Path::new(granted), SAVE_DOCUMENT_EXTENSIONS),
+                "{granted} is not an answer to the document save dialog"
+            );
+        }
+
+        // The template lists are as narrow as the other dialogs': a document, an export, a
+        // bundle, a lookalike with a second suffix and a bare dot all stay refused.
+        for refused in [
+            "flyer.opub",
+            "flyer.pdf",
+            "flyer.zip",
+            "flyer.png",
+            "flyer.opub-template.bak",
+            "flyer",
+        ] {
+            assert!(
+                !extension_allowed(Path::new(refused), READ_TEMPLATE_EXTENSIONS),
+                "{refused} is not an answer to the template dialog"
+            );
+            assert!(
+                !extension_allowed(Path::new(refused), SAVE_TEMPLATE_EXTENSIONS),
+                "{refused} is not an answer to the template dialog"
+            );
+        }
+
+        // And the chokepoint agrees: a `.opub` granted for reading is not readable as a
+        // template, and an ungranted template path is refused outright.
+        let dir = TempDir::new("template-authorize");
+        let template = dir.join("letterhead.opub-template");
+        std::fs::write(&template, b"pk").expect("write the fixture");
+        let document = dir.join("flyer.opub");
+        std::fs::write(&document, b"pk").expect("write the fixture");
+
+        let paths = AuthorizedPaths::default();
+        paths.grant(&template).expect("grant the template dialog");
+        paths.grant(&document).expect("grant the document dialog");
+
+        assert!(authorize(&paths, &template, READ_TEMPLATE_EXTENSIONS, "read").is_ok());
+        // The same granted path through the document reader: refused on the extension, not the
+        // allowlist — which is what keeps a template out of `read_document`.
+        let as_document =
+            authorize(&paths, &template, READ_EXTENSIONS, "read").expect_err("refused");
+        assert!(
+            as_document.contains("only opub files are handled"),
+            "unexpected refusal message: {as_document}"
+        );
+        assert!(authorize(&paths, &document, READ_TEMPLATE_EXTENSIONS, "read").is_err());
     }
 
     #[test]

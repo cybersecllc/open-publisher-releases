@@ -452,11 +452,11 @@ describe("ColorPopover — popover behaviour", () => {
     expect(JSON.stringify(propsOf(slot!).children)).toContain("not connected");
 
     const withBrand = render({ open: true, brandSwatch: "#0ea5e9" });
-    const button = findByProp(withBrand, "aria-label", "Use brand colour #0ea5e9");
+    const button = findByProp(withBrand, "aria-label", "Use brand color #0ea5e9");
     expect(button).not.toBeNull();
     const onChange = vi.fn();
     const wired = render({ open: true, brandSwatch: "#0ea5e9", onChange });
-    const brandButton = findByProp(wired, "aria-label", "Use brand colour #0ea5e9");
+    const brandButton = findByProp(wired, "aria-label", "Use brand color #0ea5e9");
     (propsOf(brandButton!)["onClick"] as () => void)();
     expect(onChange).toHaveBeenCalledWith("#0ea5e9");
   });

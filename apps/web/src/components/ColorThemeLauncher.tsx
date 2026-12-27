@@ -24,12 +24,22 @@ import {
  *
  * Apply is disabled when nothing would change (including "this is already the document's palette")
  * or when no candidate shares a colour with the document, because either swap would be a guess.
+ *
+ * The modal itself is exported separately as {@link ColorThemeDialog} (#589): the QuickFormatBar's
+ * `Color theme…` chip needs the same preview/apply dialog with no trigger of its own. The launcher
+ * below is that trigger plus the open flag — one dialog implementation, two entry points.
  */
 export interface ColorThemeLauncherProps {
   readonly document: Document;
   readonly executeCommand: (command: Command) => void;
   /** The local Brand Kit's swatches; five or more make a "Brand Kit" palette available. */
   readonly brandColors?: readonly string[];
+}
+
+/** The launcher's props plus the open flag: the caller owns whether the modal is showing. */
+export interface ColorThemeDialogProps extends ColorThemeLauncherProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
 }
 
 /** The five role swatches of a palette, in slot order — the option's visual identity. */
@@ -51,12 +61,18 @@ function SwatchStrip({ colors }: { readonly colors: PaletteColors }) {
   );
 }
 
-export function ColorThemeLauncher({
+/**
+ * The Color Theme modal (#589), controlled by its mount point. It holds only the pending pick;
+ * `open` and `onClose` belong to the caller, so the Styles panel and the QuickFormatBar share this
+ * one implementation instead of keeping two copies of the swap preview in sync.
+ */
+export function ColorThemeDialog({
+  open,
+  onClose,
   document,
   executeCommand,
   brandColors = [],
-}: ColorThemeLauncherProps) {
-  const [open, setOpen] = useState(false);
+}: ColorThemeDialogProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalFocus(open, dialogRef);
@@ -68,11 +84,11 @@ export function ColorThemeLauncher({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  }, [open, onClose]);
 
   // A fresh open starts with nothing selected: the preview is a step the user takes, not a
   // palette silently armed to fire.
@@ -84,27 +100,15 @@ export function ColorThemeLauncher({
     const swap = paletteSwapPreview(document, palette, candidates);
     if (swap === null || swap.summary.total === 0) return;
     executeCommand(swap.command);
-    setOpen(false);
+    onClose();
   };
 
   return (
     <>
-      <button
-        type="button"
-        data-testid="color-theme-open"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title="Recolour the document from one palette to another"
-        onClick={() => setOpen((value) => !value)}
-        className="w-full rounded border border-neutral-600 px-1.5 py-0.5 text-left text-[11px] text-neutral-300 hover:bg-neutral-700"
-      >
-        Color theme…
-      </button>
-
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setOpen(false)}
+          onClick={() => onClose()}
         >
           <div
             ref={dialogRef}
@@ -112,7 +116,7 @@ export function ColorThemeLauncher({
             role="dialog"
             aria-modal="true"
             aria-labelledby="color-theme-title"
-            className="w-full max-w-lg rounded-lg border border-neutral-700 bg-neutral-800 p-4 text-sm text-neutral-200 shadow-2xl"
+            className="w-full max-w-lg rounded-lg border border-neutral-700 bg-neutral-800 p-4 text-sm whitespace-normal text-neutral-200 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-3 flex items-baseline justify-between">
@@ -122,7 +126,7 @@ export function ColorThemeLauncher({
               <button
                 type="button"
                 data-testid="color-theme-close"
-                onClick={() => setOpen(false)}
+                onClick={() => onClose()}
                 className="rounded border border-neutral-600 px-2 py-0.5 text-[11px] text-neutral-300 hover:bg-neutral-700"
               >
                 Close
@@ -167,7 +171,7 @@ export function ColorThemeLauncher({
               <div data-testid="color-theme-preview" className="mb-3 text-[11px]">
                 {preview === null ? (
                   <p className="text-amber-300">
-                    This document uses none of {selected.name}&apos;s colours, so a swap would have
+                    This document uses none of {selected.name}&apos;s colors, so a swap would have
                     no source to read from.
                   </p>
                 ) : (
@@ -183,7 +187,7 @@ export function ColorThemeLauncher({
                     ) : (
                       preview.untouchedColors.length > 0 && (
                         <p className="mt-0.5 text-neutral-400">
-                          {preview.untouchedColors.length} other colour
+                          {preview.untouchedColors.length} other color
                           {preview.untouchedColors.length === 1 ? " is" : "s are"} not in{" "}
                           {preview.source.name} and will stay as they are.
                         </p>
@@ -205,7 +209,7 @@ export function ColorThemeLauncher({
                     : "Apply this palette as one undoable step"
                 }
                 onClick={() => selected !== null && apply(selected)}
-                className="rounded border border-sky-600 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100 hover:bg-sky-600/40 disabled:cursor-not-allowed disabled:border-neutral-700 disabled:bg-transparent disabled:text-neutral-400"
+                className="rounded border border-brand-600 bg-brand-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:border-neutral-700 disabled:bg-transparent disabled:text-neutral-400"
               >
                 Apply palette
               </button>
@@ -217,11 +221,48 @@ export function ColorThemeLauncher({
   );
 }
 
+/**
+ * The Styles panel's entry point (#208): the trigger plus the shared dialog. Mount points that
+ * have their own trigger (the QuickFormatBar's `Color theme…` chip, #589) render
+ * {@link ColorThemeDialog} directly and own the open flag themselves.
+ */
+export function ColorThemeLauncher({
+  document,
+  executeCommand,
+  brandColors = [],
+}: ColorThemeLauncherProps) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="color-theme-open"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Recolor the document from one palette to another"
+        onClick={() => setOpen((value) => !value)}
+        className="w-full rounded border border-neutral-600 px-1.5 py-0.5 text-left text-[11px] text-neutral-300 hover:bg-neutral-700"
+      >
+        Color theme…
+      </button>
+
+      <ColorThemeDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        document={document}
+        executeCommand={executeCommand}
+        brandColors={brandColors}
+      />
+    </>
+  );
+}
+
 /** The dialog's opening line: which palette the open document reads as, or that none matched. */
 function sourceSummary(doc: Document, candidates: readonly Palette[]): string {
   const source = detectPalette(doc, candidates);
   if (source === null) {
-    return "No palette colour found in this document — a theme swap needs colours it recognises.";
+    return "No palette color found in this document — a theme swap needs colors it recognizes.";
   }
   return `This document reads as ${source.name}. Pick a palette to preview the swap.`;
 }

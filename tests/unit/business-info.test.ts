@@ -39,6 +39,7 @@ import { useDocumentStore } from "../../apps/web/src/state/documentStore.js";
 import {
   TEMPLATE_CONTACT_SAMPLES,
   applyBusinessInfo as applyTemplateBusinessInfo,
+  businessInfoUpdateCommands,
 } from "../../apps/web/src/templates/businessInfo.js";
 import { documentFromBuiltinTemplate } from "../../apps/web/src/templates/commands.js";
 
@@ -483,5 +484,139 @@ describe("ApplyBusinessInfo through the document store", () => {
     const after = useDocumentStore.getState();
     expect(texts(after.document, "s-card")[0]).toBe("{{organization}}");
     expect(after.canUndo).toBe(false);
+  });
+});
+
+/**
+ * A template-shaped document with the bundled sample contact copy — no `{{tokens}}` — spread over
+ * two stories, which is what a Tri-Fold Brochure looks like once it is open.
+ */
+const SAMPLE_COPY: DocumentInput = {
+  schemaVersion: 1,
+  id: "fx-sample",
+  title: "Sample Copy",
+  displayUnit: "in",
+  pageSetup: {
+    widthPt: 324,
+    heightPt: 216,
+    facingPages: false,
+    margins: { top: 9, bottom: 9, inside: 9, outside: 9 },
+    bleedPt: 0,
+    columns: { count: 1, gutterPt: 12 },
+  },
+  styles: {
+    paragraph: { body: { id: "body", name: "Body", lineHeight: 1.2 } },
+    character: {},
+  },
+  stories: {
+    "s-cover": {
+      id: "s-cover",
+      paragraphs: [
+        { id: "p-org", styleId: "body", runs: [{ text: "Riverside Works", fontWeight: 700 }] },
+        {
+          id: "p-contact",
+          styleId: "body",
+          runs: [{ text: "(951) 555-0142\njordan@riversideworks.example" }],
+        },
+      ],
+    },
+    "s-inside": {
+      id: "s-inside",
+      paragraphs: [
+        { id: "p-org-2", styleId: "body", runs: [{ text: "Riverside Works" }] },
+        { id: "p-addr", styleId: "body", runs: [{ text: "14 Mill Lane\nRiverside, CA 92501" }] },
+      ],
+    },
+  },
+  masterPages: {},
+  pages: [
+    {
+      id: "pg-outside",
+      guides: [],
+      objects: [
+        { id: "tf-cover", type: "text", x: 9, y: 9, width: 150, height: 100, storyId: "s-cover" },
+      ],
+    },
+    {
+      id: "pg-inside",
+      guides: [],
+      objects: [
+        { id: "tf-inside", type: "text", x: 9, y: 9, width: 150, height: 100, storyId: "s-inside" },
+      ],
+    },
+  ],
+  assets: {},
+};
+
+const BATCH_PROFILE: BusinessInfo = {
+  organization: "Acme Letterpress",
+  address: "88 Kiln Street\nPortland, OR 97209",
+  phone: "(555) 010-0000",
+  email: "hello@acmeletterpress.example",
+};
+
+/** How many times `needle` appears across every run of every story — the observable to revert. */
+function countText(doc: ReturnType<typeof parseDocument>, needle: string): number {
+  const corpus = Object.values(doc.stories)
+    .flatMap((story) => story.paragraphs)
+    .map((paragraph) => paragraph.runs.map((run) => run.text).join(""))
+    .join("\n");
+  return corpus.split(needle).length - 1;
+}
+
+describe("Apply to current document is one undo step (#588)", () => {
+  beforeEach(() => {
+    useDocumentStore.getState().setDocument(parseDocument(SAMPLE_COPY));
+  });
+
+  it("substitutes every sample-copy occurrence and a single undo restores the count", () => {
+    const plan = businessInfoUpdateCommands(useDocumentStore.getState().document, BATCH_PROFILE);
+    // Two stories hold sample copy, so the batch really is more than one command.
+    expect(plan.commands.map((command) => command.type)).toEqual(["UpdateText", "UpdateText"]);
+    expect(plan.applied).toEqual(["organization", "address", "phone", "email"]);
+
+    const before = countText(useDocumentStore.getState().document, "Riverside Works");
+    expect(before).toBe(2);
+
+    useDocumentStore.getState().executeBatch(plan.commands);
+
+    const applied = useDocumentStore.getState();
+    expect(countText(applied.document, "Riverside Works")).toBe(0);
+    expect(countText(applied.document, "Acme Letterpress")).toBe(2);
+    expect(countText(applied.document, "(951) 555-0142")).toBe(0);
+    expect(applied.canUndo).toBe(true);
+
+    // ONE undo, not one per command: this is the claim that would fail if the batch were split.
+    useDocumentStore.getState().undo();
+
+    const undone = useDocumentStore.getState();
+    expect(countText(undone.document, "Riverside Works")).toBe(before);
+    expect(countText(undone.document, "Acme Letterpress")).toBe(0);
+    expect(undone.document).toEqual(parseDocument(SAMPLE_COPY));
+    expect(undone.canUndo).toBe(false);
+  });
+
+  it("leaves half the document filled if the same commands are dispatched one at a time", () => {
+    // The control case: the commands, not the substitution, must be what makes one undo enough.
+    const { commands } = businessInfoUpdateCommands(
+      useDocumentStore.getState().document,
+      BATCH_PROFILE,
+    );
+    for (const command of commands) useDocumentStore.getState().executeCommand(command);
+
+    useDocumentStore.getState().undo();
+
+    // One undo only reached the newest story; the older substitution is still there.
+    expect(countText(useDocumentStore.getState().document, "Riverside Works")).toBe(1);
+  });
+
+  it("plans nothing for a document that has no sample copy or placeholders", () => {
+    useDocumentStore.getState().setDocument(parseDocument(CARD));
+    const plan = businessInfoUpdateCommands(
+      useDocumentStore.getState().document,
+      EMPTY_BUSINESS_INFO,
+    );
+    expect(plan.commands).toEqual([]);
+    expect(plan.applied).toEqual([]);
   });
 });

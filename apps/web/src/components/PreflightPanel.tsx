@@ -51,7 +51,7 @@ export function PreflightPanel({ open, onClose, onExport }: PreflightPanelProps)
         role="dialog"
         aria-modal="true"
         aria-labelledby="preflight-title"
-        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
@@ -143,7 +143,7 @@ export function PreflightPanel({ open, onClose, onExport }: PreflightPanelProps)
                 // The export dialog opens on top of the panel and the panel stays open (#169).
                 onExport();
               }}
-              className="rounded bg-sky-700 px-3 py-1 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-50"
+              className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
             >
               Export PDF…
             </button>

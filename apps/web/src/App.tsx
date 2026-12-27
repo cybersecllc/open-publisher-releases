@@ -19,14 +19,16 @@ import { useDocumentStore } from "./state/documentStore";
 export const THEME_STORAGE_KEY = "opub.theme";
 
 /**
- * Reads the persisted theme. Anything but an explicit `"light"` is the dark default, so a missing,
- * corrupt or unreadable value (Safari's private mode can throw on access) never blocks the shell.
+ * Reads the persisted theme. Light is the default when nothing is saved (issue #586): a first
+ * launch shows the print-accurate chrome, and only an explicit `"dark"` choice keeps the shell
+ * dark. A missing, corrupt or unreadable value (Safari's private mode can throw on access) never
+ * blocks the shell — it falls back to the same light default.
  */
 function storedTheme(): Theme {
   try {
-    return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 

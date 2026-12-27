@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openEditor } from "./helpers";
+import { openEditor, openViewMenu } from "./helpers";
 
 /**
  * Pages rail and page layout UI (issue #49).
@@ -110,6 +110,7 @@ test("the spread toggle pairs pages 2–3 and 4–5 on shared rows", async ({ pa
   const stack = page.getByTestId("page-stack");
   await expect(stack).toHaveAttribute("data-spreads", "false");
 
+  await openViewMenu(page);
   await page.getByTestId("toggle-spreads").click();
   await expect(page.getByTestId("toggle-spreads")).toHaveAttribute("aria-pressed", "true");
   await expect(stack).toHaveAttribute("data-spreads", "true");
@@ -189,6 +190,7 @@ test("grid and snap toggles show the grid and snap a new guide", async ({ page }
   await openEditor(page);
   await expect(page.getByTestId("page-grid")).toHaveCount(0);
 
+  await openViewMenu(page);
   await page.getByTestId("toggle-grid").click();
   await expect(page.getByTestId("toggle-grid")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("page-grid")).toHaveCount(1);

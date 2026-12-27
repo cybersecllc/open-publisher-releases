@@ -378,7 +378,7 @@ export function styleEditorIssue(values: StyleEditorValues): string | null {
   if (!Number.isFinite(values.spaceAfterPt) || values.spaceAfterPt < 0) {
     return "Spacing after must be zero or more points.";
   }
-  if (!COLOR_PATTERN.test(values.color)) return "Colour must be a #rrggbb hex value.";
+  if (!COLOR_PATTERN.test(values.color)) return "Color must be a #rrggbb hex value.";
   if (!Number.isFinite(values.letterSpacingPt)) return "Tracking must be a number.";
   if (
     values.letterSpacingPt < STYLE_LETTER_SPACING_MIN ||

@@ -38,9 +38,18 @@ import { AutoFitControl } from "./AutoFitControl.js";
 import { AppearanceInspector } from "./AppearanceInspector.js";
 import { CharacterFormatSection } from "./CharacterFormatSection.js";
 import { GeometryInspector } from "./GeometryInspector.js";
+import { InspectorDisclosure } from "./InspectorDisclosure.js";
 import { InspectorRow } from "./InspectorRow.js";
 import { InspectorSection } from "./InspectorSection.js";
+import {
+  inspectorContextFor,
+  inspectorHeaderLabel,
+  inspectorTabsFor,
+  resolveInspectorTab,
+} from "./inspectorTabs.js";
+import { InspectorTabs } from "./InspectorTabStrip.js";
 import { LinkInspector } from "./LinkInspector.js";
+import { objectLabel } from "./objectLabels.js";
 import { MasterEditInspector } from "./MasterEditInspector.js";
 import { PageNumbersSection } from "./PageNumbersSection.js";
 import { PageSetupDialog } from "./PageSetupDialog.js";
@@ -126,6 +135,11 @@ function fillModeOf(object: ShapeObject | TextFrameObject): FillMode {
 function hasFillArea(object: PageObject): boolean {
   if (object.type === "text") return true;
   return object.type === "shape" && object.shapeKind !== "line" && object.shapeKind !== "arrow";
+}
+
+/** `true` when the object carries a drop shadow, i.e. its Shadow group starts expanded (#584). */
+function hasShadow(object: ShapeObject | TextFrameObject | ImageFrameObject): boolean {
+  return object.shadow !== null && object.shadow !== undefined;
 }
 
 /**
@@ -830,12 +844,47 @@ export function Inspector() {
     return { start16: offset, end16: offset };
   };
 
+  /**
+   * #584: the tab set follows the selection context, so most of the Inspector is one click away
+   * instead of dozens of scrolls down. `activeTab` is UI state only; the resolver falls back to the
+   * context's first tab when the previous tab does not exist in this context.
+   */
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const context = inspectorContextFor({
+    editingMaster: editingMaster !== undefined,
+    selectedCount: selectedObjectIds.length,
+    hasTextEdit: editingFrame !== null,
+    primaryType: primary === null ? null : primary.type,
+  });
+  const tabs = inspectorTabsFor(context, { hasSelection });
+  const activeTabId = resolveInspectorTab(tabs, activeTab);
+
+  /**
+   * The object the object panels describe. It is the single selection, or — with no selection and
+   * an inline edit open — the frame being edited, which is what keeps its paragraph, character and
+   * frame controls reachable (and its header accurate) while the caret is on the canvas.
+   */
+  const target: PageObject | null = primary ?? editingFrame;
+  const targetPage =
+    target === null
+      ? undefined
+      : (doc.pages.find((candidate) => findObject(candidate.objects, target.id) !== undefined) ??
+        page);
+  const targetPageId = primary !== null ? activePageId : (targetPage?.id ?? activePageId);
+  const targetLabel =
+    target === null ? null : objectLabel(target, { stories: doc.stories, assets: doc.assets });
+  const headerLabel = inspectorHeaderLabel({
+    context,
+    masterName: editingMaster?.name,
+    objectLabel: targetLabel,
+    textEditLabel: targetLabel,
+    selectedCount: selectedObjectIds.length,
+  });
+
   // A single shape or text frame is the only selection that owns a fill (#266).
   const fillable =
-    primary !== null &&
-    hasFillArea(primary) &&
-    (primary.type === "shape" || primary.type === "text")
-      ? (primary as ShapeObject | TextFrameObject)
+    target !== null && hasFillArea(target) && (target.type === "shape" || target.type === "text")
+      ? (target as ShapeObject | TextFrameObject)
       : null;
 
   const run = (command: ReturnType<typeof zOrderCommand>) => {
@@ -870,352 +919,19 @@ export function Inspector() {
   const alignButtonClass =
     "rounded border border-neutral-600 px-1 py-0.5 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40";
 
-  return (
-    <aside
-      data-testid="inspector"
-      data-unit={unit}
-      data-master-edit={editingMaster === undefined ? "false" : "true"}
-      aria-label="Inspector"
-      className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-l border-neutral-700 bg-neutral-800 p-3 text-xs"
-    >
-      <InspectorSection
-        id="selection"
-        label={editingMaster === undefined ? "Selection" : "Master"}
-        testId="inspector-selection"
-      >
-        {editingMaster !== undefined ? (
-          <MasterEditInspector master={editingMaster} />
-        ) : hasSelection ? (
-          <div className="flex flex-col gap-2">
-            <p data-testid="inspector-selection-count" className="text-neutral-300">
-              {selectedObjectIds.length} object{selectedObjectIds.length === 1 ? "" : "s"} selected
-            </p>
-            {primary !== null && (
-              <>
-                <p className="text-neutral-300">
-                  <span className="text-neutral-400">{primary.type}</span> {primary.id}
-                  {primary.visible ? "" : " (hidden)"}
-                </p>
-                {activePageId !== undefined && (
-                  <GeometryInspector
-                    object={primary}
-                    pageId={activePageId}
-                    unit={unit}
-                    locked={locked || primary.locked}
-                    inGroup={page !== undefined && !page.objects.includes(primary)}
-                  />
-                )}
-                {fillable !== null && activePageId !== undefined && (
-                  <FillInspector object={fillable} pageId={activePageId} />
-                )}
-                {/* #187: stroke, opacity and corner radius for the same shape / frame / image. */}
-                {(primary.type === "shape" ||
-                  primary.type === "text" ||
-                  primary.type === "image") &&
-                  activePageId !== undefined && (
-                    <AppearanceInspector
-                      object={primary}
-                      pageId={activePageId}
-                      locked={primary.locked}
-                    />
-                  )}
-                {/* #188: wrap mode and margin for the same shape / image; never a text frame. */}
-                {(primary.type === "shape" || primary.type === "image") &&
-                  activePageId !== undefined && (
-                    <WrapSection
-                      object={primary}
-                      pageId={activePageId}
-                      locked={locked || primary.locked}
-                    />
-                  )}
-                {/* #223: the soft drop-shadow preset for the same objects. */}
-                {(primary.type === "shape" ||
-                  primary.type === "text" ||
-                  primary.type === "image") &&
-                  activePageId !== undefined && (
-                    <ShadowInspector
-                      object={primary as ShapeObject | TextFrameObject | ImageFrameObject}
-                      pageId={activePageId}
-                    />
-                  )}
-                {/* #487: object-level link (URL or internal page) for the selected object. */}
-                {activePageId !== undefined && (
-                  <LinkInspector
-                    key={primary.id}
-                    document={doc}
-                    object={primary}
-                    pageId={activePageId}
-                    locked={locked || primary.locked}
-                  />
-                )}
-                {primary.type === "text" && activePageId !== undefined && (
-                  <ParagraphFormatSection
-                    frame={primary}
-                    document={doc}
-                    paragraphIndex={paragraphIndex}
-                  />
-                )}
-                {primary.type === "text" && activePageId !== undefined && (
-                  <CharacterFormatSection
-                    frame={primary}
-                    document={doc}
-                    range={characterRange(primary)}
-                  />
-                )}
-                {primary.type === "image" && activePageId !== undefined && (
-                  <ImageInspector object={primary} pageId={activePageId} />
-                )}
-                {primary.type === "shape" &&
-                  primary.shapeKind === "star" &&
-                  activePageId !== undefined && (
-                    <StarInspector object={primary} pageId={activePageId} />
-                  )}
-                {supportsTextLayout(primary) && activePageId !== undefined && (
-                  <TextFrameLayoutInspector
-                    frame={primary}
-                    pageId={activePageId}
-                    locked={locked || primary.locked}
-                  />
-                )}
-                {primary.type === "text" && activePageId !== undefined && (
-                  <TextFrameInspector frame={primary} pageId={activePageId} />
-                )}
-                {/* #168: grid structure for a selected table — the one table surface in v1. */}
-                {primary.type === "table" && activePageId !== undefined && (
-                  <TableInspector
-                    table={primary}
-                    pageId={activePageId}
-                    locked={locked || primary.locked}
-                  />
-                )}
-              </>
-            )}
-          </div>
-        ) : (
-          <>
-            <p className="text-neutral-400">Select an object to edit its properties.</p>
-            {editingFrame !== null && (
-              <>
-                <ParagraphFormatSection
-                  frame={editingFrame}
-                  document={doc}
-                  paragraphIndex={paragraphIndex}
-                />
-                <CharacterFormatSection
-                  frame={editingFrame}
-                  document={doc}
-                  range={characterRange(editingFrame)}
-                />
-              </>
-            )}
-          </>
-        )}
-      </InspectorSection>
-
+  /**
+   * #584: one panel per context tab. Each panel only renders the groups that can act on the
+   * current selection — Page numbers, Styles and Document are reachable only from the empty and
+   * master contexts, and the object panels are split by what the user is editing (text content,
+   * the frame around it, or the object's style). Link and Shadow start collapsed unless the
+   * selected object already carries one, so an unstyled object no longer spends ~150px on controls
+   * it is not using.
+   */
+  const pagePanel = (
+    <>
       <InspectorSection id="pageNumbers" label="Page numbers">
         <PageNumbersSection />
       </InspectorSection>
-
-      <InspectorSection id="styles" label="Styles">
-        <StylesPanel />
-      </InspectorSection>
-
-      {hasSelection && (
-        <InspectorSection id="arrange" label="Arrange" testId="inspector-arrange">
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              data-testid="arrange-front"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => runZOrder("front")}
-            >
-              Bring to front
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-back"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => runZOrder("back")}
-            >
-              Send to back
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-forward"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => runZOrder("forward")}
-            >
-              Forward
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-backward"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => runZOrder("backward")}
-            >
-              Backward
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-lock"
-              aria-pressed={locked}
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={toggleLocked}
-            >
-              {locked ? "Unlock" : "Lock"}
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-group"
-              disabled={selectedObjectIds.length < 2}
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
-              onClick={group}
-            >
-              Group
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-duplicate"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => duplicateSelection()}
-            >
-              Duplicate
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-delete"
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
-              onClick={() => deleteSelection()}
-            >
-              Delete
-            </button>
-            <button
-              type="button"
-              data-testid="arrange-ungroup"
-              disabled={!hasGroup}
-              className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
-              onClick={ungroup}
-            >
-              Ungroup
-            </button>
-          </div>
-
-          {/* #202: one click, one undoable MoveObjects command per button. */}
-          <div data-testid="inspector-align-distribute" className="mt-2 flex flex-col gap-1">
-            <p className="text-neutral-400">Align &amp; distribute</p>
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                type="button"
-                data-testid="align-left"
-                aria-label="Align left"
-                title="Align to the selection's left edge (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-left")}
-              >
-                Left
-              </button>
-              <button
-                type="button"
-                data-testid="align-h-center"
-                aria-label="Align horizontal centre"
-                title="Align to the selection's horizontal centre (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-h-center")}
-              >
-                Center
-              </button>
-              <button
-                type="button"
-                data-testid="align-right"
-                aria-label="Align right"
-                title="Align to the selection's right edge (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-right")}
-              >
-                Right
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                type="button"
-                data-testid="align-top"
-                aria-label="Align top"
-                title="Align to the selection's top edge (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-top")}
-              >
-                Top
-              </button>
-              <button
-                type="button"
-                data-testid="align-v-middle"
-                aria-label="Align vertical middle"
-                title="Align to the selection's vertical middle (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-v-middle")}
-              >
-                Middle
-              </button>
-              <button
-                type="button"
-                data-testid="align-bottom"
-                aria-label="Align bottom"
-                title="Align to the selection's bottom edge (page margin for one object)"
-                className={alignButtonClass}
-                onClick={() => align("align-bottom")}
-              >
-                Bottom
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                data-testid="distribute-h"
-                aria-label="Distribute horizontally"
-                title="Equal horizontal gaps; the outer two keep their place (3+ objects)"
-                disabled={selectedObjectIds.length < 3}
-                className={alignButtonClass}
-                onClick={() => align("distribute-h")}
-              >
-                Distribute H
-              </button>
-              <button
-                type="button"
-                data-testid="distribute-v"
-                aria-label="Distribute vertically"
-                title="Equal vertical gaps; the outer two keep their place (3+ objects)"
-                disabled={selectedObjectIds.length < 3}
-                className={alignButtonClass}
-                onClick={() => align("distribute-v")}
-              >
-                Distribute V
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                type="button"
-                data-testid="center-page-h"
-                aria-label="Center horizontally on page"
-                title="Centre each object on the page's horizontal trim centre"
-                className={alignButtonClass}
-                onClick={() => align("center-page-h")}
-              >
-                Center page H
-              </button>
-              <button
-                type="button"
-                data-testid="center-page-v"
-                aria-label="Center vertically on page"
-                title="Centre each object on the page's vertical trim centre"
-                className={alignButtonClass}
-                onClick={() => align("center-page-v")}
-              >
-                Center page V
-              </button>
-            </div>
-          </div>
-        </InspectorSection>
-      )}
 
       <InspectorSection id="document" label="Document" testId="inspector-document">
         <dl>
@@ -1260,6 +976,410 @@ export function Inspector() {
           Edit…
         </button>
       </InspectorSection>
+    </>
+  );
+
+  const designPanel = (
+    <InspectorSection id="styles" label="Styles">
+      <StylesPanel />
+    </InspectorSection>
+  );
+
+  const masterPanel =
+    editingMaster === undefined ? null : <MasterEditInspector master={editingMaster} />;
+
+  const textPanel =
+    paragraphFrame === null ? null : (
+      <>
+        <ParagraphFormatSection
+          frame={paragraphFrame}
+          document={doc}
+          paragraphIndex={paragraphIndex}
+        />
+        <CharacterFormatSection
+          frame={paragraphFrame}
+          document={doc}
+          range={characterRange(paragraphFrame)}
+        />
+        {primary !== null && supportsTextLayout(primary) && activePageId !== undefined && (
+          <TextFrameLayoutInspector
+            frame={primary}
+            pageId={activePageId}
+            locked={locked || primary.locked}
+          />
+        )}
+        {primary !== null && primary.type === "text" && activePageId !== undefined && (
+          <TextFrameInspector frame={primary} pageId={activePageId} />
+        )}
+      </>
+    );
+
+  const framePanel =
+    target !== null && targetPageId !== undefined ? (
+      <>
+        <GeometryInspector
+          object={target}
+          pageId={targetPageId}
+          unit={unit}
+          locked={locked || target.locked}
+          inGroup={targetPage !== undefined && !targetPage.objects.includes(target)}
+        />
+        {fillable !== null && <FillInspector object={fillable} pageId={targetPageId} />}
+        {(target.type === "shape" || target.type === "text" || target.type === "image") && (
+          <AppearanceInspector object={target} pageId={targetPageId} locked={target.locked} />
+        )}
+        {target.type === "text" && (
+          <InspectorDisclosure
+            key={`shadow-${target.id}-${hasShadow(target)}`}
+            label="Shadow"
+            testId="inspector-shadow-section"
+            toggleTestId="inspector-section-toggle-shadow"
+            defaultOpen={hasShadow(target)}
+          >
+            <ShadowInspector object={target} pageId={targetPageId} />
+          </InspectorDisclosure>
+        )}
+        <InspectorDisclosure
+          key={`link-${target.id}-${target.link !== null && target.link !== undefined}`}
+          label="Link"
+          testId="inspector-link-section"
+          toggleTestId="inspector-section-toggle-link"
+          defaultOpen={target.link !== null && target.link !== undefined}
+        >
+          <LinkInspector
+            key={target.id}
+            document={doc}
+            object={target}
+            pageId={targetPageId}
+            locked={locked || target.locked}
+          />
+        </InspectorDisclosure>
+      </>
+    ) : null;
+
+  const stylePanel =
+    target !== null && targetPageId !== undefined ? (
+      <>
+        <GeometryInspector
+          object={target}
+          pageId={targetPageId}
+          unit={unit}
+          locked={locked || target.locked}
+          inGroup={targetPage !== undefined && !targetPage.objects.includes(target)}
+        />
+        {fillable !== null && <FillInspector object={fillable} pageId={targetPageId} />}
+        {(target.type === "shape" || target.type === "text" || target.type === "image") && (
+          <AppearanceInspector object={target} pageId={targetPageId} locked={target.locked} />
+        )}
+        {(target.type === "shape" || target.type === "image") && (
+          <WrapSection object={target} pageId={targetPageId} locked={locked || target.locked} />
+        )}
+        {(target.type === "shape" || target.type === "text" || target.type === "image") && (
+          <InspectorDisclosure
+            key={`shadow-${target.id}-${hasShadow(target)}`}
+            label="Shadow"
+            testId="inspector-shadow-section"
+            toggleTestId="inspector-section-toggle-shadow"
+            defaultOpen={hasShadow(target)}
+          >
+            <ShadowInspector object={target} pageId={targetPageId} />
+          </InspectorDisclosure>
+        )}
+        <InspectorDisclosure
+          key={`link-${target.id}-${target.link !== null && target.link !== undefined}`}
+          label="Link"
+          testId="inspector-link-section"
+          toggleTestId="inspector-section-toggle-link"
+          defaultOpen={target.link !== null && target.link !== undefined}
+        >
+          <LinkInspector
+            key={target.id}
+            document={doc}
+            object={target}
+            pageId={targetPageId}
+            locked={locked || target.locked}
+          />
+        </InspectorDisclosure>
+        {target.type === "image" && <ImageInspector object={target} pageId={targetPageId} />}
+        {target.type === "shape" && target.shapeKind === "star" && (
+          <StarInspector object={target} pageId={targetPageId} />
+        )}
+      </>
+    ) : null;
+
+  const tablePanel =
+    target !== null && target.type === "table" && targetPageId !== undefined ? (
+      <>
+        <GeometryInspector
+          object={target}
+          pageId={targetPageId}
+          unit={unit}
+          locked={locked || target.locked}
+          inGroup={targetPage !== undefined && !targetPage.objects.includes(target)}
+        />
+        <TableInspector table={target} pageId={targetPageId} locked={locked || target.locked} />
+        <InspectorDisclosure
+          key={`link-${target.id}-${target.link !== null && target.link !== undefined}`}
+          label="Link"
+          testId="inspector-link-section"
+          toggleTestId="inspector-section-toggle-link"
+          defaultOpen={target.link !== null && target.link !== undefined}
+        >
+          <LinkInspector
+            key={target.id}
+            document={doc}
+            object={target}
+            pageId={targetPageId}
+            locked={locked || target.locked}
+          />
+        </InspectorDisclosure>
+      </>
+    ) : null;
+
+  const arrangePanel = (
+    <InspectorSection id="arrange" label="Arrange" testId="inspector-arrange">
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          data-testid="arrange-front"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => runZOrder("front")}
+        >
+          Bring to front
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-back"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => runZOrder("back")}
+        >
+          Send to back
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-forward"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => runZOrder("forward")}
+        >
+          Forward
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-backward"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => runZOrder("backward")}
+        >
+          Backward
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-lock"
+          aria-pressed={locked}
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={toggleLocked}
+        >
+          {locked ? "Unlock" : "Lock"}
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-group"
+          disabled={selectedObjectIds.length < 2}
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
+          onClick={group}
+        >
+          Group
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-duplicate"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => duplicateSelection()}
+        >
+          Duplicate
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-delete"
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700"
+          onClick={() => deleteSelection()}
+        >
+          Delete
+        </button>
+        <button
+          type="button"
+          data-testid="arrange-ungroup"
+          disabled={!hasGroup}
+          className="rounded border border-neutral-600 px-2 py-1 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
+          onClick={ungroup}
+        >
+          Ungroup
+        </button>
+      </div>
+
+      {/* #202: one click, one undoable MoveObjects command per button. */}
+      <div data-testid="inspector-align-distribute" className="mt-2 flex flex-col gap-1">
+        <p className="text-neutral-400">Align &amp; distribute</p>
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            data-testid="align-left"
+            aria-label="Align left"
+            title="Align to the selection's left edge (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-left")}
+          >
+            Left
+          </button>
+          <button
+            type="button"
+            data-testid="align-h-center"
+            aria-label="Align horizontal centre"
+            title="Align to the selection's horizontal centre (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-h-center")}
+          >
+            Center
+          </button>
+          <button
+            type="button"
+            data-testid="align-right"
+            aria-label="Align right"
+            title="Align to the selection's right edge (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-right")}
+          >
+            Right
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            data-testid="align-top"
+            aria-label="Align top"
+            title="Align to the selection's top edge (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-top")}
+          >
+            Top
+          </button>
+          <button
+            type="button"
+            data-testid="align-v-middle"
+            aria-label="Align vertical middle"
+            title="Align to the selection's vertical middle (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-v-middle")}
+          >
+            Middle
+          </button>
+          <button
+            type="button"
+            data-testid="align-bottom"
+            aria-label="Align bottom"
+            title="Align to the selection's bottom edge (page margin for one object)"
+            className={alignButtonClass}
+            onClick={() => align("align-bottom")}
+          >
+            Bottom
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            data-testid="distribute-h"
+            aria-label="Distribute horizontally"
+            title="Equal horizontal gaps; the outer two keep their place (3+ objects)"
+            disabled={selectedObjectIds.length < 3}
+            className={alignButtonClass}
+            onClick={() => align("distribute-h")}
+          >
+            Distribute H
+          </button>
+          <button
+            type="button"
+            data-testid="distribute-v"
+            aria-label="Distribute vertically"
+            title="Equal vertical gaps; the outer two keep their place (3+ objects)"
+            disabled={selectedObjectIds.length < 3}
+            className={alignButtonClass}
+            onClick={() => align("distribute-v")}
+          >
+            Distribute V
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            data-testid="center-page-h"
+            aria-label="Center horizontally on page"
+            title="Centre each object on the page's horizontal trim centre"
+            className={alignButtonClass}
+            onClick={() => align("center-page-h")}
+          >
+            Center page H
+          </button>
+          <button
+            type="button"
+            data-testid="center-page-v"
+            aria-label="Center vertically on page"
+            title="Centre each object on the page's vertical trim centre"
+            className={alignButtonClass}
+            onClick={() => align("center-page-v")}
+          >
+            Center page V
+          </button>
+        </div>
+      </div>
+    </InspectorSection>
+  );
+
+  return (
+    <aside
+      data-testid="inspector"
+      data-unit={unit}
+      data-master-edit={editingMaster === undefined ? "false" : "true"}
+      data-inspector-context={context}
+      aria-label="Inspector"
+      className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-l border-neutral-700 bg-neutral-800 p-3 text-xs"
+    >
+      <header data-testid="inspector-header" className="flex flex-col gap-1">
+        <p
+          data-testid="inspector-object-label"
+          title={target === null ? undefined : target.id}
+          className={
+            target === null
+              ? "text-sm font-medium text-neutral-100"
+              : "truncate text-sm font-medium text-neutral-100"
+          }
+        >
+          {headerLabel}
+          {target !== null && !target.visible ? " (hidden)" : ""}
+        </p>
+        {hasSelection && (
+          <p data-testid="inspector-selection-count" className="text-neutral-300">
+            {selectedObjectIds.length} object{selectedObjectIds.length === 1 ? "" : "s"} selected
+          </p>
+        )}
+      </header>
+
+      <InspectorTabs tabs={tabs} activeId={activeTabId} onSelect={setActiveTab} />
+
+      <div
+        role="tabpanel"
+        id={`inspector-tabpanel-${activeTabId}`}
+        aria-labelledby={`inspector-tab-${activeTabId}`}
+        data-testid={`inspector-tabpanel-${activeTabId}`}
+        className="flex flex-col gap-3"
+      >
+        {activeTabId === "master" && masterPanel}
+        {activeTabId === "page" && pagePanel}
+        {activeTabId === "design" && designPanel}
+        {activeTabId === "text" && textPanel}
+        {activeTabId === "frame" && framePanel}
+        {activeTabId === "style" && stylePanel}
+        {activeTabId === "table" && tablePanel}
+        {activeTabId === "arrange" && arrangePanel}
+      </div>
 
       <PageSetupDialog open={pageSetupOpen} onClose={() => setPageSetupOpen(false)} />
     </aside>

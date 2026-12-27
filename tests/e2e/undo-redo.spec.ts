@@ -224,7 +224,11 @@ test("the page zoom is only a view transform; undo history survives it", async (
   await page.keyboard.down("Control");
   await page.mouse.move(grab.x, grab.y);
   await page.mouse.down();
-  await page.mouse.move(grab.x + 20, grab.y, { steps: 5 });
+  // One pointer-move, not a `steps` stream: the store coalesces moves only inside its 300 ms
+  // window, so a five-step drag that straddles it is two history entries and one Ctrl+Z reverts
+  // only the last run (observed on the rig: x = 58 instead of 54). This test is about zoom being a
+  // view transform, not about the window — that is pinned in `packages/core/src/commands.test.ts`.
+  await page.mouse.move(grab.x + 20, grab.y);
   await page.mouse.up();
   await page.keyboard.up("Control");
 

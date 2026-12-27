@@ -163,10 +163,15 @@ describe("export presets: still a valid export", () => {
     };
   }
 
-  it("every PDF preset exports the sheet count its options imply", async () => {
-    const pdfPresets: ExportPreset[] = ["home", "print-shop", "booklet", "cards"];
+  // One case per preset rather than one case looping over all four: four full PDF
+  // exports in a single `it` measured 5.2 s on a loaded self-hosted runner against
+  // vitest's 5 s default and timed out while the code and the assertion were both
+  // correct. The exports and the assertions are unchanged — only the case boundary
+  // moved, so each preset stays far under the default ceiling on a busy host.
+  const pdfPresets: ExportPreset[] = ["home", "print-shop", "booklet", "cards"];
 
-    for (const preset of pdfPresets) {
+  for (const preset of pdfPresets) {
+    it(`every PDF preset exports the sheet count its options imply (${preset})`, async () => {
       const settings = presetSettings(preset);
       const { document, layout } = fixture(5);
       const request = buildExportRequest(formFor(settings));
@@ -179,8 +184,8 @@ describe("export presets: still a valid export", () => {
           ? `preset-proof-${settings.mode}.pdf`
           : "preset-proof.pdf",
       );
-    }
-  });
+    });
+  }
 
   it("print shop really expands the MediaBox and sets a TrimBox", async () => {
     const settings = presetSettings("print-shop");

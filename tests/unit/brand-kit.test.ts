@@ -49,7 +49,7 @@ describe("parseBrandColor", () => {
     for (const bad of ["", "   ", "#", "#12", "#12345", "#GGGGGG", "rebeccapurple", "#11223344"]) {
       expect(parseBrandColor(bad)).toEqual({
         ok: false,
-        error: "Enter a hex colour like #1F6FEB.",
+        error: "Enter a hex color like #1F6FEB.",
       });
     }
   });
@@ -68,11 +68,12 @@ describe("addBrandColor / removeBrandColor", () => {
     const full = addBrandColor(kit, "#FFFFFF");
     expect(full).toEqual({
       ok: false,
-      error: `A Brand Kit holds at most ${MAX_BRAND_COLORS} colours.`,
+      // Visible error copy is US spelling since #586 unified the UI's spelling.
+      error: `A Brand Kit holds at most ${MAX_BRAND_COLORS} colors.`,
     });
 
     const duplicate = addBrandColor({ ...kit, colors: ["#1F6FEB"] }, "#1f6feb");
-    expect(duplicate).toEqual({ ok: false, error: "#1F6FEB is already a brand colour." });
+    expect(duplicate).toEqual({ ok: false, error: "#1F6FEB is already a brand color." });
   });
 
   it("removes a colour and leaves the rest in order", () => {

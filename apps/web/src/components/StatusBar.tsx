@@ -9,6 +9,18 @@ export type Theme = "dark" | "light";
 const ZOOM_PERCENT_STOPS = ZOOM_STOPS.map((stop) => Math.round(stop * 100));
 
 /**
+ * Where a page stepper lands: `index + delta`, or `null` when that page does not exist.
+ *
+ * `null` is the whole contract — the bar disables the button and refuses the click from the same
+ * answer, so "the button is greyed out" and "the click does nothing" can never disagree, and the
+ * document's edges are never treated as a wrap-around (#587).
+ */
+export function stepPageIndex(index: number, delta: number, pageCount: number): number | null {
+  const target = index + delta;
+  return target < 0 || target >= pageCount ? null : target;
+}
+
+/**
  * Bottom status bar. `[data-testid="font-status"]`, `[data-testid="font-probe"]` and
  * `[data-testid="font-probes"]` are the contract the smoke E2E test asserts on: "Fonts ready: 28
  * faces" plus a JSON measurement identical to the Node golden values — `font-probe` for Inter
@@ -28,6 +40,17 @@ const ZOOM_PERCENT_STOPS = ZOOM_STOPS.map((stop) => Math.round(stop * 100));
  * an off-stop zoom (fit page, `Ctrl/Cmd`+wheel), and every control drives the same `useDocumentStore`
  * action it drove from the toolbar.
  *
+ * The "Fonts ready: N faces" line is the readiness gate `tests/e2e/helpers.ts` `openEditor()` waits
+ * on, and it is developer information a designer never asked for (#587). It keeps its DOM text and
+ * its `role="status"`, and is painted `sr-only` once the fonts are ready — a screen reader still
+ * hears the confirmation, the bar stops narrating a font count. Loading and error stay visible,
+ * because in those two states the message is the only thing on screen that says why nothing works.
+ *
+ * `Page X / Y` carries its own `‹` / `›` steppers (#587): the page count was a readout with no
+ * control beside it, so moving one page meant going to the Pages rail. They call `setActivePage`,
+ * the same action the rail's thumbnails call, and stop at the document's edges rather than
+ * wrapping — a disabled button at page 1 is the honest statement that there is no page 0.
+ *
  * The percentage is printed once, by the preset select itself (#465). The static
  * `<span data-testid="zoom-level">` beside it said the same number, so the bar read
  * `[-] 155% [+] [155% ▾]`; removing the span leaves one readout, and the select that prints it is
@@ -46,7 +69,13 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
   const unit = useDocumentStore((state) => state.document.displayUnit);
   const pageCount = useDocumentStore((state) => state.document.pages.length);
   const activePageIndex = useDocumentStore((state) => state.activePageIndex);
+  const setActivePage = useDocumentStore((state) => state.setActivePage);
   const autosaveError = useIoStore((state) => state.autosaveError);
+
+  // The steppers and their disabled state come from one answer each (#587).
+  const previousPageIndex = stepPageIndex(activePageIndex, -1, pageCount);
+  const nextPageIndex = stepPageIndex(activePageIndex, +1, pageCount);
+  const fontsReady = fontState.status === "ready";
 
   const zoomPercent = Math.round(zoom * 100);
   // A fit or wheel zoom lands between stops: the select shows it without pretending it is a stop.
@@ -61,9 +90,39 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
       className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-neutral-700 bg-neutral-800 px-3 text-xs"
     >
       <div className="flex items-center gap-4 text-neutral-400">
-        <span data-testid="status-page">
-          Page {activePageIndex + 1} / {pageCount}
-        </span>
+        {/* Page navigation (#587): the readout keeps its exact `Page X / Y` text — E2E specs assert
+            it — and the two steppers sit beside it in one labelled group. */}
+        <div className="flex items-center gap-1" role="group" aria-label="Page navigation">
+          <button
+            type="button"
+            data-testid="page-prev"
+            aria-label="Previous page"
+            title="Previous page"
+            disabled={previousPageIndex === null}
+            onClick={() => {
+              if (previousPageIndex !== null) setActivePage(previousPageIndex);
+            }}
+            className="rounded border border-neutral-600 px-1.5 text-xs leading-5 hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            ‹
+          </button>
+          <span data-testid="status-page">
+            Page {activePageIndex + 1} / {pageCount}
+          </span>
+          <button
+            type="button"
+            data-testid="page-next"
+            aria-label="Next page"
+            title="Next page"
+            disabled={nextPageIndex === null}
+            onClick={() => {
+              if (nextPageIndex !== null) setActivePage(nextPageIndex);
+            }}
+            className="rounded border border-neutral-600 px-1.5 text-xs leading-5 hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            ›
+          </button>
+        </div>
         <span data-testid="status-unit">{unit}</span>
         {/* Compact zoom cluster (#204). Same test ids and same actions as the toolbar cluster it
             replaced, so the E2E locators moved with the UI instead of being duplicated. */}
@@ -147,7 +206,11 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
             Autosave failed — changes may not be recovered
           </span>
         )}
-        <span data-testid="font-status" role="status" className="text-neutral-400">
+        <span
+          data-testid="font-status"
+          role="status"
+          className={fontsReady ? "sr-only" : "text-neutral-400"}
+        >
           {fontState.status === "loading" && "Loading bundled fonts…"}
           {fontState.status === "ready" && `Fonts ready: ${fontState.faces} faces`}
           {fontState.status === "error" && `Font error: ${fontState.message}`}

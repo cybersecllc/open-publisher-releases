@@ -45,6 +45,7 @@ import type { RasterDpi, RasterPage, RasteriseOptions } from "@opub/pdf/raster-b
 
 import { selectPages } from "../export/request.js";
 import { assetsForDocument, currentAssets } from "./assetStore.js";
+import { createDocumentFontLoader } from "./fontAsset.js";
 
 /** The page a `.opub` thumbnail shows: the first one, as the schema doc specifies. */
 export const PREVIEW_PAGE_INDEX = 0;
@@ -79,12 +80,33 @@ export interface PreviewTarget {
 export interface PreviewRenderInput extends PreviewTarget {
   /** Preloaded font binaries keyed by `resolvedFace.file` (tests, or a caller that holds them). */
   readonly fonts?: PdfFontSource;
-  /** Loader for the faces the layout names; defaults to the app's `/fonts` fetch loader. */
+  /**
+   * Loader for the faces the layout names. Defaults to {@link appFontLoader} — the very
+   * `createDocumentFontLoader()` the export dialog hands `runExport` — so the thumbnail embeds the
+   * same face bytes the PDF button does (an embedded asset by id, a bundled face from `/fonts`).
+   */
   readonly loadFont?: PdfFontLoader;
   /** Image bytes keyed by asset id; defaults to the asset side-car's bytes for this document. */
   readonly images?: PdfImageSource;
   /** Defaults to the browser rasteriser. */
   readonly rasterise?: PreviewRasteriser;
+}
+
+/**
+ * The app's face loader, built once (issue #609).
+ *
+ * `@opub/pdf` needs the binaries behind every `resolvedFace.file` in the layout; without one it
+ * throws `exportToPdf needs font bytes for "Inter-Bold.ttf"` and the whole preview is skipped.
+ * The editor's scheduler has no caller to inject that port, so the default lives here — and it is
+ * the exporter's own loader ({@link createDocumentFontLoader}), not a second one: an imported face
+ * resolves from the asset side-car, a bundled face from `/fonts`. Built lazily so importing this
+ * module under Node (where there is no `/fonts` route) costs nothing until a render runs.
+ */
+let appFontLoader: PdfFontLoader | undefined;
+
+function defaultLoadFont(): PdfFontLoader {
+  appFontLoader ??= createDocumentFontLoader();
+  return appFontLoader;
 }
 
 /**
@@ -105,7 +127,9 @@ export async function renderPreviewPng(input: PreviewRenderInput): Promise<Uint8
     // No print mark geometry: a thumbnail is the page, not a proof sheet.
     marks: {},
     ...(input.fonts === undefined ? {} : { fonts: input.fonts }),
-    ...(input.loadFont === undefined ? {} : { loadFont: input.loadFont }),
+    // Always resolved, never optional: `exportToPdf` throws for any text without face bytes, and
+    // the editor's scheduler cannot inject a port (#609).
+    loadFont: input.loadFont ?? defaultLoadFont(),
     ...(input.images === undefined ? {} : { images: input.images }),
   });
 
@@ -248,14 +272,21 @@ export function refreshPreviewPng(
  * Called by `useDocumentLayout` with the layout the canvas already computed, so there is no second
  * layout pass and no work at all when the document did not change. Repeated calls for the same
  * document (one per canvas that mounts) collapse into one timer.
+ *
+ * `overrides` exists for the same reason it does on {@link refreshPreviewPng} — a test drives the
+ * app's scheduler with no browser canvas — and the app itself passes none, so the font loader and
+ * the rasteriser are the module's defaults.
  */
-export function schedulePreviewPng(target: PreviewTarget): void {
+export function schedulePreviewPng(
+  target: PreviewTarget,
+  overrides: Omit<PreviewRenderInput, "document" | "layout"> = {},
+): void {
   if (cachedPreviewPng(target.document) !== undefined) return;
   if (running !== undefined && running.document === target.document) return;
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = undefined;
-    void refreshPreviewPng(target);
+    void refreshPreviewPng(target, overrides);
   }, PREVIEW_DEBOUNCE_MS);
 }
 

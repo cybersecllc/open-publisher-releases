@@ -110,6 +110,9 @@ test("the collapsed style picker is one row and a style edit reflows both pages"
   await clickObject(page, "tf-news-body-1", 0);
 
   // (a) pixel half: one collapsed row, measured on the rendered element.
+  // The named-style picker sits on the Inspector's Design tab (#584); Page and Design are offered in
+  // every context, so a selection no longer hides them.
+  await page.getByTestId("inspector-tab-design").click();
   const picker = page.getByTestId("style-picker");
   await expect(picker).toBeVisible({ timeout: FONT_READY_CEILING_MS });
   await picker.scrollIntoViewIfNeeded();

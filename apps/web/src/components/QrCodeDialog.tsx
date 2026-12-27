@@ -128,7 +128,7 @@ export function QrCodeDialog({ open, onClose }: QrCodeDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="qr-dialog-title"
-        className="w-full max-w-md rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="w-full max-w-md rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-baseline justify-between">
@@ -157,7 +157,7 @@ export function QrCodeDialog({ open, onClose }: QrCodeDialogProps) {
               <span className="mb-1 block text-xs text-neutral-400">Foreground</span>
               <input
                 data-testid="qr-foreground"
-                aria-label="QR foreground colour"
+                aria-label="QR foreground color"
                 value={foreground}
                 spellCheck={false}
                 onChange={(event) => setForeground(event.target.value)}
@@ -168,7 +168,7 @@ export function QrCodeDialog({ open, onClose }: QrCodeDialogProps) {
               <span className="mb-1 block text-xs text-neutral-400">Background</span>
               <select
                 data-testid="qr-background"
-                aria-label="QR background colour"
+                aria-label="QR background color"
                 value={background}
                 onChange={(event) => setBackground(event.target.value)}
                 className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1 text-xs"
@@ -233,7 +233,7 @@ export function QrCodeDialog({ open, onClose }: QrCodeDialogProps) {
               data-testid="qr-insert"
               disabled={empty || preview.svg === null}
               onClick={insert}
-              className="rounded bg-sky-700 px-3 py-1 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-50"
+              className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
             >
               Insert QR Code
             </button>

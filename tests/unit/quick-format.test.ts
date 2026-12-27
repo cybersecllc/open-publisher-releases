@@ -13,6 +13,7 @@ import type { Document, Page, PageObject, Paragraph, Story, TextFrameObject } fr
 import { createBlankDocument, newObjectId } from "../../apps/web/src/state/newDocument.js";
 import { createStarterDocument } from "../../apps/web/src/state/starterDocument.js";
 import { useDocumentStore } from "../../apps/web/src/state/documentStore.js";
+import type { FrameTextEditSession } from "../../apps/web/src/state/documentStore.js";
 import {
   normalizeStrokeWidth,
   opacityPatch,
@@ -104,13 +105,55 @@ describe("quickFormatMode — what the bar offers", () => {
     const missing = quickFormatMode(undefined, ["t"]);
     expect(missing).toEqual({ kind: "document" });
   });
+
+  // #581: `beginTextEdit` drops the selection, so the bar must read the edit session or it snaps
+  // back to the page-size chip the instant a double-click puts a caret in a text frame.
+  it("stays in text mode on the frame being edited, with no selection", () => {
+    const edited = textFrame("t");
+    const session: FrameTextEditSession = {
+      kind: "frame",
+      frameId: "t",
+      storyId: "story-t",
+      pageIndex: 0,
+      caret: { paragraphIndex: 0, charOffset: 0 },
+    };
+    const mode = quickFormatMode(pageWith([edited]), [], session);
+    expect(mode.kind).toBe("text");
+    if (mode.kind !== "text") return;
+    expect(mode.frames.map((frame) => frame.id)).toEqual(["t"]);
+  });
+
+  it("ignores an edit session whose frame is not a text frame on this page", () => {
+    const session: FrameTextEditSession = {
+      kind: "frame",
+      frameId: "s",
+      storyId: "story-s",
+      pageIndex: 0,
+      caret: { paragraphIndex: 0, charOffset: 0 },
+    };
+    expect(quickFormatMode(pageWith([shape("s")]), [], session)).toEqual({ kind: "document" });
+    expect(quickFormatMode(undefined, [], session)).toEqual({ kind: "document" });
+  });
 });
 
 describe("pageSizeChip — the preset the chip names", () => {
   it("reads a known preset off the page geometry, in points", () => {
     const chip = pageSizeChip({ widthPt: 612, heightPt: 792 });
     expect(chip.presetId).toBe("us-letter");
-    expect(chip.label.length).toBeGreaterThan(0);
+    expect(chip.label).toBe("Letter (8.5 × 11 in)");
+  });
+
+  // #581: the label follows the stored reading order, so a landscape page never reads as portrait.
+  it("reads a landscape page as landscape, with the dimensions swapped", () => {
+    const chip = pageSizeChip({ widthPt: 792, heightPt: 612 });
+    expect(chip.presetId).toBe("us-letter");
+    expect(chip.label).toBe("Letter Landscape (11 × 8.5 in)");
+  });
+
+  it("keeps a landscape-authored preset's own label in its own orientation", () => {
+    const chip = pageSizeChip({ widthPt: 252, heightPt: 144 });
+    expect(chip.presetId).toBe("business-card");
+    expect(chip.label).toBe("Business card (3.5 × 2 in)");
   });
 
   it("reports a size that matches no preset as Custom size, never a guess", () => {

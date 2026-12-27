@@ -451,25 +451,36 @@ describe("structural intent", () => {
  * layout: every template must export a real PDF whose page count matches its manifest entry.
  * `exportToPdf` consumes the same `LayoutResult` the canvas draws, so this also proves the
  * templates do not depend on anything the exporter cannot render.
+ *
+ * The 60 s ceiling is harness headroom, not a relaxed comparison: each case exports the template
+ * twice (the byte-equality check) and parses it again with pdf-lib, so under a contended
+ * self-hosted runner the pair legitimately crosses vitest's 5 s default — observed as
+ * `TestTimeoutError: Test timed out in 5000ms` on the Linux lane while the Windows lane ran on
+ * the same chip. The assertions are unchanged, and the 4000 ms export budget is measured by
+ * `packages/pdf/test/export-performance.test.ts`, which this ceiling does not touch.
  */
 describe("bundled templates export to PDF", () => {
-  it.each(TEMPLATE_IDS)("%s exports valid PDF bytes with a matching page count", async (id) => {
-    const doc = docs.get(id)!;
-    const layout = layoutDocument(doc, registry);
-    const bytes = await exportToPdf(doc, layout, { loadFont: readFont });
+  it.each(TEMPLATE_IDS)(
+    "%s exports valid PDF bytes with a matching page count",
+    async (id) => {
+      const doc = docs.get(id)!;
+      const layout = layoutDocument(doc, registry);
+      const bytes = await exportToPdf(doc, layout, { loadFont: readFont });
 
-    expect(bytes.byteLength).toBeGreaterThan(0);
-    // Every PDF starts with the %PDF- header magic.
-    expect(Buffer.from(bytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
+      expect(bytes.byteLength).toBeGreaterThan(0);
+      // Every PDF starts with the %PDF- header magic.
+      expect(Buffer.from(bytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
 
-    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
-    const manifest = TEMPLATE_MANIFEST.find((entry) => entry.id === id);
-    expect(manifest).toBeDefined();
-    expect(pdf.getPageCount()).toBe(doc.pages.length);
-    expect(pdf.getPageCount()).toBe(manifest!.pageCount);
+      const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+      const manifest = TEMPLATE_MANIFEST.find((entry) => entry.id === id);
+      expect(manifest).toBeDefined();
+      expect(pdf.getPageCount()).toBe(doc.pages.length);
+      expect(pdf.getPageCount()).toBe(manifest!.pageCount);
 
-    // Deterministic bytes: the exporter must not consult a wall clock.
-    const again = await exportToPdf(doc, layoutDocument(doc, registry), { loadFont: readFont });
-    expect(bytesEqual(bytes, again)).toBe(true);
-  });
+      // Deterministic bytes: the exporter must not consult a wall clock.
+      const again = await exportToPdf(doc, layoutDocument(doc, registry), { loadFont: readFont });
+      expect(bytesEqual(bytes, again)).toBe(true);
+    },
+    60_000,
+  );
 });

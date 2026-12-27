@@ -4,6 +4,7 @@ import {
   collectConsoleErrors,
   FONT_READY_CEILING_MS,
   openEditor,
+  openViewMenu,
   selectObject,
 } from "./editor-harness.js";
 
@@ -164,6 +165,8 @@ test("the Flow toggle draws chain arrows between linked frames", async ({ page }
   await expect(page.getByTestId("linked-frames-position")).toHaveText("Frame 1 of 2");
 
   // Off by default: a link is document state, the arrows are optional chrome.
+  // The Flow toggle lives in the View popover (#582), so open it first.
+  await openViewMenu(page);
   const toggle = page.getByTestId("toggle-flow");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("text-flow-chain")).toHaveCount(0);

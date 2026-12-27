@@ -54,7 +54,12 @@ const SKIP_DIRS = new Set([
  * Pages deliberately absent from the README index: `AGENTS.md` is the instruction file a fresh agent
  * is handed, not a page a contributor follows from the product readme.
  */
-const NOT_IN_README_INDEX = new Set(["AGENTS.md"]);
+const NOT_IN_README_INDEX = new Set([
+  "AGENTS.md",
+  // Fixture provenance notices, not project documentation: `test/fixtures/pub/README.md` records the
+  // origin and Apache-2.0 terms of the genuine `.pub` samples the importer is tested against.
+  "packages/core/test/fixtures/pub/README.md",
+]);
 
 /** pnpm subcommands and flags that are not package scripts. */
 const PNPM_BUILTINS = new Set([

@@ -11,7 +11,9 @@ import { openEditor, selectObject, undo } from "./editor-harness";
  * what the second half proves.
  *
  * `accent-rule` is the starter document's filled rule (a solid rect), so it paints a body to cast a
- * shadow from.
+ * shadow from. A shape opens the `Style` tab (#584), where Shadow is a collapsed disclosure until
+ * the object actually carries one — so the spec expands it before reaching for a control, and
+ * re-expands it after the undo that takes the shadow away again.
  */
 
 /** The painted rectangle of the starter's rule — the element the canvas puts `filter` on. */
@@ -22,6 +24,16 @@ function accentRule(page: Page): Locator {
 test("a shadow preset paints a filter on the canvas and undoes in one step", async ({ page }) => {
   await openEditor(page);
   await selectObject(page, "accent-rule");
+
+  // A shape selects into Style | Arrange, and Shadow starts collapsed because it has no shadow.
+  await expect(page.getByTestId("inspector-tab-style")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("inspector-tabpanel-style")).toBeVisible();
+  const shadowToggle = page.getByTestId("inspector-section-toggle-shadow");
+  await expect(shadowToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("inspector-shadow")).toHaveCount(0);
+
+  await shadowToggle.click();
+  await expect(shadowToggle).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("inspector-shadow")).toBeVisible();
 
   const rule = accentRule(page);
@@ -38,5 +50,11 @@ test("a shadow preset paints a filter on the canvas and undoes in one step", asy
   // One undo restores the document exactly: the filter is gone, not merely reduced.
   await undo(page);
   expect(await rule.getAttribute("filter")).toBeNull();
+  // The shadow is gone from the document, so its disclosure is back to collapsed (#584).
+  await expect(page.getByTestId("inspector-section-toggle-shadow")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await page.getByTestId("inspector-section-toggle-shadow").click();
   await expect(page.getByTestId("shadow-preset")).toHaveValue("none");
 });

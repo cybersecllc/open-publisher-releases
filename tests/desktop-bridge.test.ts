@@ -30,6 +30,8 @@ interface Harness {
       savePdfAs: (suggestedName?: string) => Promise<string | null>;
       saveImageAs: (suggestedName?: string, format?: string) => Promise<string | null>;
       saveZipAs: (suggestedName?: string) => Promise<string | null>;
+      saveTemplateAs: (suggestedName?: string) => Promise<string | null>;
+      openTemplate: () => Promise<{ path: string; bytes: Uint8Array } | null>;
       writeDocument: (path: string, bytes: Uint8Array) => Promise<unknown>;
       readDocument: (path: string) => Promise<Uint8Array>;
       onOpen: (callback: (path: string) => void) => () => void;
@@ -244,6 +246,69 @@ describe("bridge.js asks the shell for the right save dialog (#215)", () => {
       suggestedName: "flyer.png",
       format: "png",
     });
+  });
+});
+
+describe("bridge.js asks the shell for the template dialogs (#463)", () => {
+  /** The single invocation of `command`, failing the test when it never happened. */
+  function callFor(harness: Harness, command: string): Recorded {
+    const call = harness.invokes.find((entry) => entry.command === command);
+    expect(call, `${command} was never invoked`).toBeDefined();
+    return call!;
+  }
+
+  it("forwards saveTemplateAs to pick_template_save_path", async () => {
+    const harness = await loadBridge({ pick_template_save_path: "/docs/letterhead.opub-template" });
+
+    await expect(
+      harness.window.opubDesktop.saveTemplateAs("letterhead.opub-template"),
+    ).resolves.toBe("/docs/letterhead.opub-template");
+
+    // The template is serialized in the web layer; only the destination crosses the boundary,
+    // and it goes to the template command rather than the document one.
+    expect(callFor(harness, "pick_template_save_path").args).toEqual({
+      suggestedName: "letterhead.opub-template",
+    });
+    expect(harness.invokes.map((entry) => entry.command)).not.toContain("pick_save_path");
+  });
+
+  it("defaults to a template name when the caller passes nothing", async () => {
+    const harness = await loadBridge({ pick_template_save_path: null });
+
+    await expect(harness.window.opubDesktop.saveTemplateAs()).resolves.toBeNull();
+
+    expect(callFor(harness, "pick_template_save_path").args).toEqual({
+      suggestedName: "template.opub-template",
+    });
+  });
+
+  it("openTemplate picks a template and then reads it", async () => {
+    const harness = await loadBridge({
+      pick_template_open: "/docs/letterhead.opub-template",
+      read_template: new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer,
+    });
+
+    await expect(harness.window.opubDesktop.openTemplate()).resolves.toEqual({
+      path: "/docs/letterhead.opub-template",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+    });
+
+    // Two commands, and the read names the path the dialog returned — not a path of the page's
+    // own choosing: Rust re-authorizes it against the template grant.
+    expect(callFor(harness, "pick_template_open").args).toBeUndefined();
+    expect(callFor(harness, "read_template").args).toEqual({
+      path: "/docs/letterhead.opub-template",
+    });
+    // The document reader is not involved: a template is not a document.
+    expect(harness.invokes.map((entry) => entry.command)).not.toContain("read_document");
+  });
+
+  it("openTemplate answers null on cancel and never reads a path", async () => {
+    const harness = await loadBridge({ pick_template_open: null });
+
+    await expect(harness.window.opubDesktop.openTemplate()).resolves.toBeNull();
+
+    expect(harness.invokes.map((entry) => entry.command)).not.toContain("read_template");
   });
 });
 

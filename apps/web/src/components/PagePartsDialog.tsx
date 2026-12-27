@@ -172,7 +172,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
 
   const insert = (): void => {
     if (!accentValid) {
-      setInsertError("Enter an accent colour as #RRGGBB.");
+      setInsertError("Enter an accent color as #RRGGBB.");
       return;
     }
     if (entry === undefined) return;
@@ -210,7 +210,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="page-parts-dialog-title"
-        className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-baseline justify-between">
@@ -265,7 +265,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
 
         <div className="mt-4 flex items-center gap-3">
           <label htmlFor="page-part-accent" className="text-xs text-neutral-300">
-            Accent colour
+            Accent color
           </label>
           <input
             id="page-part-accent"
@@ -386,7 +386,7 @@ export function PagePartsDialog({ open, onClose }: PagePartsDialogProps) {
             data-testid="page-part-insert"
             onClick={insert}
             disabled={!accentValid || entry === undefined}
-            className="rounded bg-sky-600 px-3 py-1 text-xs font-medium hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Insert part
           </button>

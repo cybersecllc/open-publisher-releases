@@ -2,10 +2,11 @@
  * Which controls the quick-format bar offers, and what they write (#271).
  *
  * The bar under the top toolbar adapts strictly to the current selection: nothing selected shows
- * the page-size chip, text frames show the character/paragraph controls, and a single shape or
- * image frame shows its style controls. This module holds those decisions plus every command the
- * bar can issue — pure and DOM-free, so the rules are unit-tested without a browser while the
- * component (`components/QuickFormatBar.tsx`) only renders what it returns.
+ * the page-size chip, text frames show the character/paragraph controls, a single shape or
+ * image frame shows its style controls, and a single table shows the grid/header controls. This
+ * module holds those decisions plus every command the bar can issue — pure and DOM-free, so the
+ * rules are unit-tested without a browser while the component
+ * (`components/QuickFormatBar.tsx`) only renders what it returns.
  *
  * Nothing here is a second formatting path: the text commands come from the same
  * `runFormatCommand` / `paragraphFormatCommand` helpers the Inspector dispatches, and the object
@@ -13,12 +14,17 @@
  * here because both the Inspector's character panel and the bar must pick the same run to display.
  */
 import type {
+  AddTableColumn,
+  AddTableRow,
   Document,
   ImageFrameObject,
+  MergeTableCells,
   Page,
   PageSetup,
   Paragraph,
+  SetTableAppearance,
   ShapeObject,
+  TableObject,
   TextFrameObject,
   TextRun,
   UpdateText,
@@ -45,7 +51,13 @@ import {
   type FrameTextEditSession,
   type TextEditSession,
 } from "../state/documentStore.js";
-import { PAGE_SIZE_PRESETS, matchPreset, type PageSizeChoice } from "../state/pageSetup.js";
+import {
+  PAGE_SIZE_PRESETS,
+  matchPreset,
+  orientationOf,
+  type Orientation,
+  type PageSizeChoice,
+} from "../state/pageSetup.js";
 import { selectedObjects } from "./objects.js";
 
 /**
@@ -57,17 +69,36 @@ import { selectedObjects } from "./objects.js";
  *   selected frames' stories.
  * - `object` — exactly one shape or image frame is selected; its fill, stroke, opacity and corner
  *   radius are editable, and an unlocked image additionally offers Replace/Crop.
+ * - `table` — exactly one table is selected; its row/column growth, header merge, grid border and
+ *   header fill are editable through the same commands the Table Inspector dispatches (#581).
  */
 export type QuickFormatMode =
   | { readonly kind: "document" }
   | { readonly kind: "text"; readonly frames: readonly TextFrameObject[] }
-  | { readonly kind: "object"; readonly object: ShapeObject | ImageFrameObject };
+  | { readonly kind: "object"; readonly object: ShapeObject | ImageFrameObject }
+  | { readonly kind: "table"; readonly table: TableObject };
 
-/** Decides the bar's mode from the active page and the store's selection ids. */
+/**
+ * Decides the bar's mode from the active page and the store's selection ids.
+ *
+ * `textEdit` is the open inline edit session, if any. Beginning an edit deliberately drops the
+ * selection (`beginTextEdit`), so without it a double-click on a text frame would leave the bar
+ * with nothing selected and snap back to the page-size chip mid-edit (#581). A frame session
+ * therefore wins over an empty selection: the frame being edited is the thing the bar formats.
+ */
 export function quickFormatMode(
   page: Page | undefined,
   selectedIds: readonly string[],
+  textEdit: FrameTextEditSession | null = null,
 ): QuickFormatMode {
+  if (page !== undefined && textEdit !== null) {
+    const frameId = textEdit.frameId;
+    const editing = page.objects.find(
+      (object): object is TextFrameObject => object.id === frameId && object.type === "text",
+    );
+    if (editing !== undefined) return { kind: "text", frames: [editing] };
+  }
+
   if (page === undefined || selectedIds.length === 0) return { kind: "document" };
 
   // `selectedObjects` only returns top-level objects on this page; an id that resolves to nothing
@@ -82,6 +113,9 @@ export function quickFormatMode(
   if (selected.length === 1) {
     const object = selected[0]!;
     if (object.type === "shape" || object.type === "image") return { kind: "object", object };
+    // A table is neither a shape nor a text frame; without its own mode the bar fell back to the
+    // page-size chip and offered a selected table nothing at all (#581).
+    if (object.type === "table") return { kind: "table", table: object };
   }
 
   return { kind: "document" };
@@ -96,16 +130,110 @@ export interface PageSizeChip {
 /**
  * Reads the preset off the stored page geometry — never a display unit, never a second copy of the
  * preset table. A size that matches nothing reads as "Custom size" and still opens Page Setup.
+ *
+ * The preset labels are written in portrait reading order, so a landscape page swaps the two
+ * numbers and says so (#581): `Letter (8.5 × 11 in)` reads `Letter Landscape (11 × 8.5 in)`.
  */
 export function pageSizeChip(setup: Pick<PageSetup, "widthPt" | "heightPt">): PageSizeChip {
   const presetId = matchPreset(setup);
   const preset = PAGE_SIZE_PRESETS.find((candidate) => candidate.id === presetId);
-  return { presetId, label: preset?.label ?? "Custom size" };
+  if (preset === undefined) return { presetId, label: "Custom size" };
+
+  // Labels are written in the preset's own authored order, so compare against that rather than
+  // assuming every preset is portrait: Business card (3.5 × 2 in) is authored landscape.
+  const orientation = orientationOf(setup);
+  const swapped = (orientation === "landscape") !== preset.widthPt > preset.heightPt;
+  return { presetId, label: swapped ? orientedLabel(preset.label, orientation) : preset.label };
+}
+
+/**
+ * `Letter (8.5 × 11 in)` + landscape → `Letter Landscape (11 × 8.5 in)`. A label without the
+ * `Name (w × h unit)` shape is returned untouched rather than mangled.
+ */
+function orientedLabel(label: string, orientation: Orientation): string {
+  const match = /^(?<name>.+) \((?<short>[\d.]+) × (?<long>[\d.]+) (?<unit>[a-z]+)\)$/.exec(label);
+  const groups = match?.groups;
+  if (groups === undefined) return label;
+  const word = orientation === "landscape" ? "Landscape" : "Portrait";
+  return `${groups.name} ${word} (${groups.long} × ${groups.short} ${groups.unit})`;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Text: what the controls show
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * The six numeric fields the bar paints in text mode, each with the short word beside it (#581).
+ *
+ * The bar is 36 px tall and as wide as the window, so the visible label has to be one short word —
+ * but a bare `[0] [0] [0]` row is unreadable, which is exactly the bug: six numeric inputs with no
+ * label at all. The descriptor lives here, not inline in the component, so the visible labels, the
+ * accessible names and the test ids are one table a unit test can hold still.
+ */
+export type QuickTextNumericKey =
+  | "fontSizePt"
+  | "letterSpacingPt"
+  | "lineHeight"
+  | "spaceBeforePt"
+  | "spaceAfterPt"
+  | "firstLineIndentPt";
+
+/** The paragraph fields: the four the bar writes through `quickParagraphCommands`. */
+export type QuickParagraphNumericKey = Exclude<
+  QuickTextNumericKey,
+  "fontSizePt" | "letterSpacingPt"
+>;
+
+export interface QuickTextNumericField {
+  readonly key: QuickTextNumericKey;
+  /** The `data-testid` the bar and its specs address the input by. */
+  readonly testId: string;
+  /** The word painted beside the input — short enough for a 36 px bar. */
+  readonly label: string;
+  /** The full name a screen reader hears. */
+  readonly ariaLabel: string;
+}
+
+export const QUICK_TEXT_NUMERIC_FIELDS: {
+  readonly [K in QuickTextNumericKey]: QuickTextNumericField & { readonly key: K };
+} = {
+  fontSizePt: {
+    key: "fontSizePt",
+    testId: "quick-format-font-size",
+    label: "Size",
+    ariaLabel: "Font size in points",
+  },
+  letterSpacingPt: {
+    key: "letterSpacingPt",
+    testId: "quick-format-tracking",
+    label: "Track",
+    ariaLabel: "Letter spacing in points",
+  },
+  lineHeight: {
+    key: "lineHeight",
+    testId: "quick-format-line-height",
+    label: "Leading",
+    ariaLabel: "Line height",
+  },
+  spaceBeforePt: {
+    key: "spaceBeforePt",
+    testId: "quick-format-space-before",
+    label: "Before",
+    ariaLabel: "Space before paragraph in points",
+  },
+  spaceAfterPt: {
+    key: "spaceAfterPt",
+    testId: "quick-format-space-after",
+    label: "After",
+    ariaLabel: "Space after paragraph in points",
+  },
+  firstLineIndentPt: {
+    key: "firstLineIndentPt",
+    testId: "quick-format-first-line-indent",
+    label: "Indent",
+    ariaLabel: "First-line indent in points",
+  },
+};
 
 /** The toggle's state as the resolved cascade reports it (#190). */
 export interface CharacterState {
@@ -404,4 +532,92 @@ export function strokeColourPatch(
   return object.strokeWidthPt > 0
     ? { strokeColor: colour }
     : { strokeColor: colour, strokeWidthPt: 1 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tables: grow the grid, merge the header, restyle the rules and the header band
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A selected table bound to its page — the pair every table command needs, built once by the bar so
+ * each control below only has to say *what* changes.
+ */
+export interface QuickTableTarget {
+  readonly pageId: string;
+  readonly table: TableObject;
+}
+
+/**
+ * `+Row` / `+Col`: append one track.
+ *
+ * Appending is the only insertion point the bar can justify — it carries no cell-range selection, so
+ * "the row the caret is in" does not exist here, and the Table Inspector's structural controls say
+ * the same (`AddTableRow` with no index appends, sized from the table's own average track).
+ */
+export function addTableRowCommand(target: QuickTableTarget): AddTableRow {
+  return { type: "AddTableRow", pageId: target.pageId, objectId: target.table.id };
+}
+
+/** `+Col`, the same append rule on the other axis. */
+export function addTableColumnCommand(target: QuickTableTarget): AddTableColumn {
+  return { type: "AddTableColumn", pageId: target.pageId, objectId: target.table.id };
+}
+
+/**
+ * `true` when the bar's Merge can run: the header row has at least two columns to join and does not
+ * already belong to a merged block (`MergeTableCells` refuses an overlapping merge, so offering the
+ * button there would be a click that is silently swallowed).
+ */
+export function headerRowMergeable(table: TableObject): boolean {
+  if (table.locked) return false;
+  if (table.cols < 2) return false;
+  const headerRow = table.cells[0] ?? [];
+  return !headerRow.some(
+    (cell) => cell.span !== undefined && (cell.span.rows > 1 || cell.span.cols > 1),
+  );
+}
+
+/**
+ * `Merge`: join the whole header row into one cell across every column.
+ *
+ * The bar has no cell-range selection, so a partial merge would have to invent an anchor the user
+ * never picked; the header band is the one span that is meaningful for any table. `null` when the
+ * merge is not legal — the control renders disabled rather than dispatching a refused command.
+ */
+export function mergeHeaderRowCommand(target: QuickTableTarget): MergeTableCells | null {
+  if (!headerRowMergeable(target.table)) return null;
+  return {
+    type: "MergeTableCells",
+    pageId: target.pageId,
+    objectId: target.table.id,
+    anchor: { row: 0, column: 0 },
+    span: { rows: 1, cols: target.table.cols },
+  };
+}
+
+/** The style fields the bar's border control may write, named so a caller cannot smuggle others. */
+export interface QuickTableBorderPatch {
+  readonly borderColor?: string;
+  readonly borderWidthPt?: number;
+}
+
+/** `Border`: one `SetTableAppearance`, exactly the fields the two border inputs name. */
+export function setTableBorderCommand(
+  target: QuickTableTarget,
+  patch: QuickTableBorderPatch,
+): SetTableAppearance {
+  return { ...patch, type: "SetTableAppearance", pageId: target.pageId, objectId: target.table.id };
+}
+
+/** `Header fill`: row 0's band colour; `null` clears it (the schema's own "no fill"). */
+export function setTableHeaderFillCommand(
+  target: QuickTableTarget,
+  fill: string | null,
+): SetTableAppearance {
+  return {
+    type: "SetTableAppearance",
+    pageId: target.pageId,
+    objectId: target.table.id,
+    headerRowFill: fill,
+  };
 }

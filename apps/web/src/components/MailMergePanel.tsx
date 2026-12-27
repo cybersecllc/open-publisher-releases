@@ -289,7 +289,7 @@ export function MailMergePanel({ open, onClose, onExport }: MailMergePanelProps)
       role="dialog"
       aria-modal="false"
       aria-labelledby="mail-merge-title"
-      className={`fixed right-0 z-40 flex w-96 max-w-full flex-col gap-4 overflow-y-auto border-l border-neutral-700 bg-neutral-800 p-4 text-xs text-neutral-200 shadow-2xl ${DRAWER_INSET}`}
+      className={`fixed right-0 z-40 flex w-96 max-w-full flex-col gap-4 overflow-y-auto border-l border-neutral-700 bg-neutral-800 p-4 text-xs whitespace-normal text-neutral-200 shadow-2xl ${DRAWER_INSET}`}
     >
       <div className="flex items-baseline justify-between">
         <h2 id="mail-merge-title" className="text-base font-semibold">

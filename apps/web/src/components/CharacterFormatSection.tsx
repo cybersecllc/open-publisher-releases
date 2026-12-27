@@ -444,13 +444,13 @@ export function CharacterFormatSection({
       </div>
 
       <label className="flex items-center justify-between gap-2">
-        <span className="text-neutral-400">Colour</span>
+        <span className="text-neutral-400">Color</span>
         <input
           data-testid="character-color"
-          aria-label="Text colour"
+          aria-label="Text color"
           type="color"
           data-mixed={mixed.color ? "true" : undefined}
-          title={mixed.color ? "Text colour (mixed)" : "Text colour"}
+          title={mixed.color ? "Text color (mixed)" : "Text color"}
           value={colorValue}
           onChange={(event) => colourChange(event.target.value)}
           className="h-6 w-16 rounded border border-neutral-600 bg-neutral-900"

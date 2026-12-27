@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { openEditor, selectObject } from "./editor-harness";
+import { openEditor, openQuickFormatExtras, selectObject } from "./editor-harness";
 
 /**
  * Paragraph formatting (issue #191).
@@ -97,6 +97,10 @@ test("quick-format reports mixed paragraph values and its numeric fields reflow 
         text: node.textContent ?? "",
       })),
     );
+
+  // The numeric paragraph fields moved behind the bar's `More` toggle below 1500 px of window width
+  // (#608); opening it here keeps this test about the commands, not about where they are rendered.
+  await openQuickFormatExtras(page);
 
   // The starter body: paragraph 1 has no space before, paragraph 2 has 12 pt — so the field is mixed.
   const spaceBefore = page.getByTestId("quick-format-space-before");

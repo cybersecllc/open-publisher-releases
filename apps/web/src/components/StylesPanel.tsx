@@ -717,10 +717,10 @@ export function StylesPanelView({
               <span className="underline">U</span>
             </button>
             <label className="ml-1 flex min-w-0 flex-1 items-center gap-1 text-[10px] text-neutral-400">
-              Colour
+              Color
               <input
                 data-testid="style-editor-color"
-                aria-label="Text colour"
+                aria-label="Text color"
                 type="text"
                 maxLength={7}
                 value={drafts.color ?? live.color}

@@ -48,8 +48,10 @@ body,
  * the variables re-skins every panel, menu, field and ruler at once — including `hover:` and
  * opacity variants, which a class-by-class override would miss.
  *
- * `dark` is the shipped default and maps to the Tailwind values unchanged, so the current look is
- * the identity transform. `light` mirrors the scale (the lightest surface becomes the darkest ink)
+ * `dark` maps to the Tailwind values except the pasteboard, which is `#1f2125` rather than
+ * neutral-950's `#0a0a0a`: pure near-black behind white paper read as a hole in the screen
+ * (issue #586), so the dark pasteboard is softened one step. `light` is the default for a fresh
+ * install (#586) and mirrors the scale (the lightest surface becomes the darkest ink)
  * for a neutral grey pasteboard and light chrome, which is what print-layout users expect. Document
  * paper is NOT part of the theme: `PageView` paints `#ffffff` inline in both themes (issue #205
  * acceptance), so a white sheet on a grey pasteboard stays unambiguous.
@@ -66,7 +68,7 @@ body,
   --opub-surface-panel: #262626;
   --opub-surface-raised: #262626;
   --opub-surface-field: #171717;
-  --opub-surface-pasteboard: #0a0a0a;
+  --opub-surface-pasteboard: #1f2125;
   --opub-border-subtle: #404040;
   --opub-border: #525252;
   --opub-border-strong: #737373;
@@ -77,8 +79,9 @@ body,
   --opub-text-disabled: #737373;
   --opub-focus-ring: #818cf8;
 
-  /* Identity mapping: dark is the palette the shell shipped with. */
-  --color-neutral-950: #0a0a0a;
+  /* Identity mapping: dark is the palette the shell shipped with, except the softened pasteboard
+     (`#1f2125`, issue #586) — the one step off Tailwind's neutral-950 the theme deliberately takes. */
+  --color-neutral-950: #1f2125;
   --color-neutral-900: #171717;
   --color-neutral-800: #262626;
   --color-neutral-700: #404040;

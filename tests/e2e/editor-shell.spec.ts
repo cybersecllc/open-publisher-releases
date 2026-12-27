@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { FONT_READY_CEILING_MS, collectConsoleErrors, openEditor, openStudioTab } from "./helpers";
+import {
+  FONT_READY_CEILING_MS,
+  collectConsoleErrors,
+  openEditor,
+  openStudioTab,
+  openViewMenu,
+} from "./helpers";
 import { STARTER_RULE, layerRow } from "./editor-harness.js";
 
 /**
@@ -46,18 +52,29 @@ test("skip link is the first tab stop, shows the authored focus ring, and focuse
   await expect(skip).toBeFocused();
   await expect(skip).toBeVisible();
 
-  // The ring is authored, not the UA default: 2px solid indigo-400 with an offset (#40, A4).
+  // The ring is authored, not the UA default: 2px solid at a 2px offset (#40, A4), in the theme's
+  // focus token. The colour is read from that token inside the page rather than pinned to one
+  // theme's hex — #586 made Light the default and gave it a darker ring for contrast, so a literal
+  // here would describe the theme that is no longer the default.
   const styles = await skip.evaluate((element) => {
     const computed = getComputedStyle(element);
+    const tokenProbe = document.createElement("span");
+    tokenProbe.style.color = "var(--opub-focus-ring)";
+    element.parentElement?.appendChild(tokenProbe);
+    const tokenColour = getComputedStyle(tokenProbe).color;
+    tokenProbe.remove();
     return {
       width: computed.outlineWidth,
       style: computed.outlineStyle,
       colour: computed.outlineColor,
       offset: computed.outlineOffset,
+      tokenColour,
     };
   });
   expect(styles).toMatchObject({ width: "2px", style: "solid", offset: "2px" });
-  expect(styles.colour).toBe("rgb(129, 140, 248)");
+  // A token that resolves to nothing would leave `outline-color` at the UA's own value.
+  expect(styles.tokenColour).toBe("rgb(67, 56, 202)");
+  expect(styles.colour).toBe(styles.tokenColour);
 
   // Activating it moves focus to the main region, which is programmatically focusable.
   await page.keyboard.press("Enter");
@@ -140,6 +157,8 @@ test("ruler ticks follow the display unit and the point scale at 100%", async ({
   expect(Math.abs((box2?.x ?? 0) - (box1?.x ?? 0) - POINTS_PER_INCH)).toBeLessThanOrEqual(1);
 
   // Same page, millimetre rulers: labels every 20 mm, spaced 20 × 72 / 25.4 px apart.
+  // The Units selector lives in the View popover (#582), so open it first.
+  await openViewMenu(page);
   await page.getByTestId("unit-select").selectOption("mm");
   await expect(rulerX).toHaveAttribute("data-unit", "mm");
   await expect(page.getByTestId("inspector")).toHaveAttribute("data-unit", "mm");

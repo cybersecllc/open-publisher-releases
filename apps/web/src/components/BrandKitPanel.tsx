@@ -16,12 +16,12 @@ import {
   BUSINESS_INFO_LABELS,
   businessInfoDraft,
   businessInfoDraftMatches,
-  businessInfoPlaceholders,
   businessInfoStore,
   emptyBusinessInfoDraft,
   useBusinessInfoStore,
   type BusinessInfoDraft,
 } from "../io/businessInfo.js";
+import { businessInfoUpdateCommands } from "../templates/businessInfo.js";
 import { MAX_BRAND_COLORS, canTakeBrandFill, useBrandKitStore } from "../state/brandKit.js";
 import {
   addSnippetCommand,
@@ -51,12 +51,12 @@ function faceLabel(face: Pick<FontFaceRef, "weight" | "style">): string {
 
 /** Example copy per field, so the form says what belongs where without a paragraph of help. */
 const BUSINESS_INFO_PLACEHOLDERS: Readonly<Record<(typeof BUSINESS_INFO_KEYS)[number], string>> = {
-  organization: "Riverside Works",
-  tagline: "Handmade since 1998",
-  address: "12 Mill Lane, Bristol BS1 4DJ",
-  phone: "+44 117 555 0132",
-  email: "hello@riverside.example",
-  website: "riverside.example",
+  organization: "Acme Studio",
+  tagline: "Handmade goods since 1998",
+  address: "123 Main Street, Suite 200",
+  phone: "555 010 0000",
+  email: "hello@example.com",
+  website: "example.com",
 };
 
 /**
@@ -66,8 +66,8 @@ const BUSINESS_INFO_PLACEHOLDERS: Readonly<Record<(typeof BUSINESS_INFO_KEYS)[nu
  * Heading/Body faces, `state/brandKit.ts`), saves/reuses object snippets
  * (`state/brandKitSnippets.ts`), and edits the local Business Information profile
  * (`io/businessInfo.ts`). It writes nothing to the document directly: inserting a snippet ends in
- * an ordinary undoable `AddObjects` command, and filling in `{{organization}}`-style placeholders
- * ends in one typed `ApplyBusinessInfo` command issued through the document store.
+ * an ordinary undoable `AddObjects` command, and filling a document with the saved profile ends in
+ * one `executeBatch` of `UpdateText` commands, so every substituted value is a single undo step.
  *
  * The panel is a dialog only while it is open; `Escape` and a click outside close it, matching the
  * File menu. Errors are inline next to the control that produced them, so a typo never needs a
@@ -111,6 +111,7 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
   const activePageIndex = useDocumentStore((state) => state.activePageIndex);
   const masterEditId = useDocumentStore((state) => state.masterEditId);
   const executeCommand = useDocumentStore((state) => state.executeCommand);
+  const executeBatch = useDocumentStore((state) => state.executeBatch);
   const setSelection = useDocumentStore((state) => state.setSelection);
   const setAsset = useAssetStore((state) => state.setAsset);
   const assetBytes = useAssetStore((state) => state.assets);
@@ -221,14 +222,14 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
   const applyColorToSelection = (color: string) => {
     setColorMessage(null);
     if (editingMaster) {
-      setColorMessage("Leave master-page editing to apply a brand colour.");
+      setColorMessage("Leave master-page editing to apply a brand color.");
       return;
     }
     const page = doc.pages[activePageIndex];
     if (page === undefined) return;
     const targets = selectedObjects.filter((object) => !object.locked && canTakeBrandFill(object));
     if (targets.length === 0) {
-      setColorMessage("Select a shape or text frame to apply this colour.");
+      setColorMessage("Select a shape or text frame to apply this color.");
       return;
     }
     for (const object of targets) {
@@ -354,22 +355,20 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
   };
 
   const applyInfoToDocument = () => {
-    const placeholders = businessInfoPlaceholders(doc);
-    if (placeholders.length === 0) {
-      setInfoMessage("This document has no business placeholders to fill.");
+    if (Object.keys(savedInfo).length === 0) {
+      setInfoMessage("Fill in Business info and save it first.");
       return;
     }
-    const missing = placeholders.filter((key) => (savedInfo[key] ?? "").trim() === "");
-    if (missing.length > 0) {
-      setInfoMessage(`Fill in ${missing.map((key) => BUSINESS_INFO_LABELS[key]).join(", ")}.`);
+    // One `executeBatch` of `UpdateText` commands: the engine records a single history entry
+    // (#480), so ONE undo removes every value the profile wrote — the sample contact copy and any
+    // `{{key}}` tokens alike. Never a direct document write.
+    const { commands } = businessInfoUpdateCommands(doc, savedInfo);
+    if (commands.length === 0) {
+      setInfoMessage("This document has no business details to fill.");
       return;
     }
-    // One typed command: the store's engine records Immer patches, so a single undo restores the
-    // placeholders exactly. Never a direct document write.
-    executeCommand({ type: "ApplyBusinessInfo", info: savedInfo });
-    setInfoMessage(
-      `Filled ${placeholders.length} placeholder${placeholders.length === 1 ? "" : "s"} from Business info. Undo reverts it.`,
-    );
+    executeBatch(commands);
+    setInfoMessage(`Filled this document from Business info. Undo reverts it in one step.`);
   };
 
   return (
@@ -385,10 +384,10 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
       }
     >
       <section className={SECTION}>
-        <h2 className={SECTION_TITLE}>Brand colours</h2>
+        <h2 className={SECTION_TITLE}>Brand colors</h2>
         {colors.length === 0 ? (
           <p className="text-[11px] text-neutral-400">
-            Add up to {MAX_BRAND_COLORS} hex colours; they appear as swatches in colour pickers.
+            Add up to {MAX_BRAND_COLORS} hex colors; they appear as swatches in color pickers.
           </p>
         ) : (
           <ul className="mb-2 flex flex-wrap gap-1.5">
@@ -398,7 +397,7 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
                   type="button"
                   data-testid={`brand-color-apply-${color.slice(1).toLowerCase()}`}
                   title={`Apply ${color} to the selection`}
-                  aria-label={`Apply brand colour ${color} to the selection`}
+                  aria-label={`Apply brand color ${color} to the selection`}
                   onClick={() => applyColorToSelection(color)}
                   className="h-6 w-6 rounded border border-neutral-500"
                   style={{ backgroundColor: color }}
@@ -407,7 +406,7 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
                   type="button"
                   data-testid={`brand-color-remove-${color.slice(1).toLowerCase()}`}
                   title={`Remove ${color}`}
-                  aria-label={`Remove brand colour ${color}`}
+                  aria-label={`Remove brand color ${color}`}
                   onClick={() => removeColor(color)}
                   className="text-[11px] text-neutral-400 hover:text-neutral-200"
                 >
@@ -429,7 +428,7 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
         <div className="flex items-center gap-1">
           <input
             data-testid="brand-color-input"
-            aria-label="Brand colour hex"
+            aria-label="Brand color hex"
             aria-invalid={error !== null}
             placeholder="#1F6FEB"
             value={draft}
@@ -447,8 +446,8 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
             <button
               type="button"
               data-testid="brand-color-pick"
-              title="Pick a brand colour from the screen"
-              aria-label="Pick a brand colour from the screen"
+              title="Pick a brand color from the screen"
+              aria-label="Pick a brand color from the screen"
               onClick={() => {
                 void pickColorFromScreen()
                   .then((hex) => {
@@ -633,8 +632,8 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
       <section className={SECTION} data-testid="business-info-section">
         <h2 className={SECTION_TITLE}>Business info</h2>
         <p className="mb-1.5 text-[10px] leading-snug text-neutral-400">
-          Kept on this machine, never inside the document. Fill in a template&rsquo;s organization
-          and contact placeholders with one click.
+          Kept on this machine, never inside the document. Fill this open document&rsquo;s
+          organization and contact details — sample copy or placeholders — in one undoable step.
         </p>
         <div className="mb-2 space-y-1">
           {BUSINESS_INFO_KEYS.map((key) => (
@@ -676,11 +675,11 @@ export function BrandKitPanel({ open, onClose, variant = "popover" }: BrandKitPa
             title={
               infoDirty
                 ? "Save your changes before applying them"
-                : "Fill this document's business placeholders"
+                : "Fill this open document's business details"
             }
             className={BUTTON}
           >
-            Apply to document
+            Apply to current document
           </button>
           {Object.keys(savedInfo).length > 0 && (
             <button

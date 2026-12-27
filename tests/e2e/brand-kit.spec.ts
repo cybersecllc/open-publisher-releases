@@ -15,6 +15,7 @@ import {
   collectConsoleErrors,
   dismissRestorePrompt,
   openEditor,
+  openToolsMenu,
   selectObject,
   undo,
 } from "./editor-harness";
@@ -40,6 +41,7 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
   await page.getByTestId("zoom-100").click();
 
   // Add the colour through the panel.
+  await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   const panel = page.getByTestId("brand-kit-panel");
   await expect(panel).toBeVisible();
@@ -50,7 +52,7 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
   // A bad hex is refused with inline feedback and the kit is unchanged.
   await page.getByTestId("brand-color-input").fill("#12345");
   await page.getByTestId("brand-color-add").click();
-  await expect(page.getByTestId("brand-color-error")).toContainText("hex colour");
+  await expect(page.getByTestId("brand-color-error")).toContainText("hex color");
   await page.getByTestId("brand-color-input").fill("");
 
   await page.keyboard.press("Escape");
@@ -59,6 +61,7 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
   // Select the starter accent rule (a filled shape) and apply the brand colour to it.
   await selectObject(page, STARTER_RULE);
   await expect(page.getByTestId("fill-solid")).toHaveValue("#6366f1");
+  await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   await expect(panel).toBeVisible();
   await page.getByTestId("brand-color-apply-1f6feb").click();
@@ -75,6 +78,7 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
 
   // The swatch lives on this machine: it must still be there after a reload.
   await reloadEditor(page);
+  await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   await expect(page.getByTestId("brand-kit-panel")).toBeVisible();
   await expect(page.getByTestId("brand-color-apply-1f6feb")).toBeVisible();
@@ -92,6 +96,7 @@ test("applies the brand heading font to a selected text frame's runs and undoes 
   await selectObject(page, "title-frame");
   const before = await page.getByTestId("character-font-family").inputValue();
 
+  await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   const panel = page.getByTestId("brand-kit-panel");
   await expect(panel).toBeVisible();

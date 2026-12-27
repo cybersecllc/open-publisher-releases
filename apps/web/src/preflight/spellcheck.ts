@@ -35,13 +35,23 @@
  * distance 2 produces mostly noise. Ranking is deterministic — distance, then length difference,
  * then alphabetical — and the suggestion is case-shaped to the misspelling (`Teh` → `The`).
  *
- * ## The word list
+ * ## The word lists
  *
- * `english-words.10.txt` beside this file: SCOWL/ESDB size 10, the most common English words
- * (~4.4k entries), vendored permissively with its copyright notice in
- * `english-words.10.COPYRIGHT.txt` (source: https://github.com/en-wl/wordlist). Keeping it next to
- * the checker means no package manifest and no asset entry — the license test enumerates
- * `package.json` manifests, not data files, and the licence file travels with the list.
+ * Two vendored assets beside this file, both read at build time and parsed once per session, so
+ * the check stays offline: nothing is fetched, and there is no service to reach.
+ *
+ *   - `english-words.60.txt`: SCOWL/ESDB size 60, the size classes `<= 60` of the English,
+ *     American and British lists — common prose plus US/UK inflections and marketing vocabulary
+ *     (~79.7k entries), vendored with its copyright notice in `english-words.60.COPYRIGHT.txt`
+ *     (source: https://github.com/en-wl/wordlist). Size 10 (~4.4k) flagged ordinary words such as
+ *     `Untitled`, `toolbar` and `brochure` on the app's own starter document (issue #583).
+ *   - `app-vocabulary.txt`: first-party product and editor terms the general list lacks (`opub`,
+ *     `preflight`, `duotone`, `webinar`, the file formats), under the project's own licence in
+ *     `app-vocabulary.COPYRIGHT.txt`. Kept apart so the upstream list stays verbatim.
+ *
+ * Keeping them next to the checker means no package manifest and no asset entry — the license test
+ * enumerates `package.json` manifests, not data files, and each licence file travels with its list.
+ * Attribution lives in those notices (and `docs/`), not in the panel's chrome.
  *
  * ## Replace
  *
@@ -59,10 +69,15 @@ import {
   type UpdateText,
 } from "@opub/core";
 
-import wordListText from "./english-words.10.txt?raw";
+import englishWordsText from "./english-words.60.txt?raw";
+import appVocabularyText from "./app-vocabulary.txt?raw";
 
-/** Where the bundled list came from, for the panel's footer and for tests. */
-export const DICTIONARY_SOURCE = "SCOWL/ESDB english-words.10 (Kevin Atkinson, permissive)";
+/**
+ * Where the bundled lists came from, for tests and docs. The spell-check panel renders it in its
+ * footer attribution alongside the idle status so the licence stays visible in the UI.
+ */
+export const DICTIONARY_SOURCE =
+  "SCOWL/ESDB size 60 (Kevin Atkinson, permissive) + Open Publisher app vocabulary";
 
 /** Default number of suggestions per issue, matching the panel's chip row. */
 export const DEFAULT_MAX_SUGGESTIONS = 5;
@@ -119,8 +134,18 @@ export function parseWordList(text: string): Set<string> {
   return words;
 }
 
-/** The bundled list, parsed once per session. */
-const BUNDLED_DICTIONARY: ReadonlySet<string> = parseWordList(wordListText);
+/**
+ * The bundled dictionary, parsed once per session: the SCOWL list and the app vocabulary merged
+ * into one set. `parseWordList` is the only reader, so both files obey the same tested shape.
+ */
+const BUNDLED_DICTIONARY: ReadonlySet<string> = (() => {
+  const merged = parseWordList(englishWordsText);
+  for (const word of parseWordList(appVocabularyText)) merged.add(word);
+  return merged;
+})();
+
+/** How many words the bundled lists carry; the panel reports this instead of the licence line. */
+export const DICTIONARY_WORD_COUNT = BUNDLED_DICTIONARY.size;
 
 /** A character range that must not be treated as prose. */
 interface Span {
@@ -190,9 +215,17 @@ interface Token {
 /** Word tokens: letters, with internal apostrophes (straight or curly) and hyphens. */
 const WORD_PATTERN = /\p{L}[\p{L}\p{M}]*(?:['\u2019\u2013-]\p{L}[\p{L}\p{M}]*)*/gu;
 
-/** Normalizes a token for dictionary lookup: lowercase, curly apostrophe straightened. */
+/**
+ * Normalizes a token for dictionary lookup: lowercase, accent-folded (`café` → `cafe`, because the
+ * bundled lists are ASCII) and with a curly apostrophe straightened.
+ */
 function normalizeWord(word: string): string {
-  return word.toLowerCase().replace(/[\u2018\u2019]/gu, "'");
+  return word
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/gu, "'")
+    .normalize("NFC");
 }
 
 /** Suffixes tried after the direct lookup, longest first so `ies` wins over `s`. */
@@ -242,10 +275,13 @@ function isKnown(word: string, dictionary: ReadonlySet<string>): boolean {
   return parts.every((part) => knownForm(part, dictionary));
 }
 
-/** `true` for tokens that are never prose misspellings: acronyms and single letters. */
+/**
+ * `true` for tokens that are never prose misspellings: single letters, and all-caps words —
+ * acronyms (`NASA`), and shouted contractions (`YOU'RE`), which carry an apostrophe.
+ */
 function isSkippable(token: string): boolean {
   if (token.length < 2) return true;
-  return /^\p{Lu}[\p{Lu}\p{N}]*$/u.test(token);
+  return /\p{Lu}/u.test(token) && token === token.toUpperCase();
 }
 
 /**
@@ -297,8 +333,29 @@ function matchCase(original: string, suggestion: string): string {
 }
 
 /**
- * The closest dictionary words to `word`, best first: distance, then length difference, then
- * alphabetical. Distance 1 only for words of four letters or fewer (distance 2 there is noise).
+ * Words of each length, built once per dictionary. An 80k-entry list is only scanned for the
+ * lengths a suggestion can actually reach, so checking a noisy document stays interactive.
+ */
+const LENGTH_INDEXES = new WeakMap<ReadonlySet<string>, ReadonlyMap<number, readonly string[]>>();
+
+function wordsByLength(dictionary: ReadonlySet<string>): ReadonlyMap<number, readonly string[]> {
+  const cached = LENGTH_INDEXES.get(dictionary);
+  if (cached !== undefined) return cached;
+  const index = new Map<number, string[]>();
+  for (const word of dictionary) {
+    const bucket = index.get(word.length);
+    if (bucket === undefined) index.set(word.length, [word]);
+    else bucket.push(word);
+  }
+  LENGTH_INDEXES.set(dictionary, index);
+  return index;
+}
+
+/**
+ * The closest dictionary words to `word`, best first. Ranking is deterministic: distance, then
+ * length difference, then the candidate's position in the dictionary (SCOWL's size classes run
+ * most-common first, so `teh` reaches `the` before `meh`), then alphabetical. Distance 1 only for
+ * words of four letters or fewer, where distance 2 is mostly noise.
  */
 export function suggestWords(
   word: string,
@@ -306,25 +363,37 @@ export function suggestWords(
   maxSuggestions: number = DEFAULT_MAX_SUGGESTIONS,
 ): string[] {
   const normalized = normalizeWord(word);
+  if (maxSuggestions <= 0) return [];
   const maxDistance = normalized.replace(/[^a-z]/gu, "").length <= 4 ? 1 : 2;
   interface Candidate {
     readonly word: string;
     readonly distance: number;
     readonly lengthDelta: number;
+    /** Position in the dictionary: lower is more common, for the bundled list. */
+    readonly rank: number;
   }
   const candidates: Candidate[] = [];
-  for (const candidate of dictionary) {
-    if (candidate === normalized) continue;
-    const lengthDelta = Math.abs(candidate.length - normalized.length);
-    if (lengthDelta > maxDistance) continue;
-    const distance = editDistance(normalized, candidate, maxDistance);
-    if (distance > maxDistance) continue;
-    candidates.push({ word: candidate, distance, lengthDelta });
+  const byLength = wordsByLength(dictionary);
+  for (
+    let length = normalized.length - maxDistance;
+    length <= normalized.length + maxDistance;
+    length += 1
+  ) {
+    const bucket = byLength.get(length);
+    if (bucket === undefined) continue;
+    for (const [rank, candidate] of bucket.entries()) {
+      if (candidate === normalized) continue;
+      const lengthDelta = Math.abs(candidate.length - normalized.length);
+      const distance = editDistance(normalized, candidate, maxDistance);
+      if (distance > maxDistance) continue;
+      candidates.push({ word: candidate, distance, lengthDelta, rank });
+    }
   }
   candidates.sort(
     (left, right) =>
       left.distance - right.distance ||
       left.lengthDelta - right.lengthDelta ||
+      left.rank - right.rank ||
       (left.word < right.word ? -1 : left.word > right.word ? 1 : 0),
   );
   return candidates

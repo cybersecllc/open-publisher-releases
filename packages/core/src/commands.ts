@@ -117,6 +117,7 @@ export type CommandKind =
   | "MergeTableCells"
   | "SplitTableCell"
   | "SetTableAppearance"
+  | "SetTableHeaderRows"
   | "SetImageFit"
   | "SetImageCrop"
   | "SetImageAltText"
@@ -174,6 +175,7 @@ const COMMAND_KINDS: readonly string[] = [
   "MergeTableCells",
   "SplitTableCell",
   "SetTableAppearance",
+  "SetTableHeaderRows",
   "SetImageFit",
   "SetImageCrop",
   "SetImageAltText",
@@ -753,6 +755,20 @@ export interface SetTableAppearance {
 }
 
 /**
+ * Sets how many leading table rows are header rows (#637), `0..rows`. The count drives accessible
+ * PDF tagging only: those rows emit `/TH` cells with `/Scope /Column` inside `/THead`, and the
+ * remaining rows emit `/TD` inside `/TBody`; `0` keeps the historical `/Table` → `/TR` → `/TD`
+ * shape. A value the table already holds yields no patches, so apply-then-undo is the identity.
+ */
+export interface SetTableHeaderRows {
+  type: "SetTableHeaderRows";
+  pageId: string;
+  objectId: string;
+  /** Leading rows to tag as header rows, a whole number in `0..rows`. */
+  headerRows: number;
+}
+
+/**
  * Sets an image frame's fit mode and, optionally, its zoom. `scale` must be `>= 1` and only affects
  * a `cover` fit; `contain` and `stretch` render exactly as if it were `1`. The target object must
  * be an image frame.
@@ -1127,7 +1143,8 @@ export type Command =
   | MoveTableColumn
   | MergeTableCells
   | SplitTableCell
-  | SetTableAppearance;
+  | SetTableAppearance
+  | SetTableHeaderRows;
 
 // ---------------------------------------------------------------------------------------------
 // Errors
@@ -1706,6 +1723,8 @@ export function applyCommand(doc: Document, command: Command): ApplyResult {
       return applySplitTableCell(doc, command);
     case "SetTableAppearance":
       return applySetTableAppearance(doc, command);
+    case "SetTableHeaderRows":
+      return applySetTableHeaderRows(doc, command);
     case "SetImageFit":
       return applySetImageFit(doc, command);
     case "SetImageCrop":
@@ -2905,6 +2924,9 @@ function applyAddTableRow(doc: Document, command: AddTableRow): ApplyResult {
     );
     target.rowHeightsPt.splice(index, 0, sizePt);
     target.rows += 1;
+    // #637: an inserted row inside the header block keeps the existing header rows as headers, so
+    // the header count grows with the grid; inserting at or after the boundary leaves it alone.
+    if (index < target.headerRows) target.headerRows += 1;
     target.height = boxFromTracks(target.rowHeightsPt);
   });
 }
@@ -2927,9 +2949,16 @@ function applyRemoveTableRow(doc: Document, command: RemoveTableRow): ApplyResul
     if (draftPage === undefined) return;
     const target = findObject(draftPage.objects, command.objectId);
     if (target === undefined || target.type !== "table") return;
+    const removedHeader = command.index < target.headerRows;
     target.cells.splice(command.index, 1);
     target.rowHeightsPt.splice(command.index, 1);
     target.rows -= 1;
+    // #637: removing a header row shrinks the header count, and the count can never outrun the
+    // remaining rows — the invariant `0 <= headerRows <= rows` holds after every structural edit.
+    target.headerRows = Math.min(
+      target.rows,
+      Math.max(0, target.headerRows - (removedHeader ? 1 : 0)),
+    );
     target.height = boxFromTracks(target.rowHeightsPt);
   });
 }
@@ -3065,6 +3094,8 @@ function applyResizeTableGrid(doc: Document, command: ResizeTableGrid): ApplyRes
     target.cells = resizeCells(target.cells, rows, cols);
     target.rows = rows;
     target.cols = cols;
+    // #637: shrinking past the header block clamps the header count to the new row count.
+    target.headerRows = Math.min(target.headerRows, rows);
     target.width = boxFromTracks(target.colWidthsPt);
     target.height = boxFromTracks(target.rowHeightsPt);
   });
@@ -3342,6 +3373,42 @@ function applySetTableAppearance(doc: Document, command: SetTableAppearance): Ap
     const draftObject = findObject(draftPage.objects, command.objectId);
     if (draftObject === undefined || draftObject.type !== "table") return;
     Object.assign(draftObject, appearance);
+  });
+}
+
+/**
+ * Applies {@link SetTableHeaderRows} (#637). The count is validated through the schema's field and
+ * the relational bound (`0 <= headerRows <= rows`) before a patch exists; assigning the current
+ * value produces no patch, which keeps apply-then-undo the identity.
+ */
+function applySetTableHeaderRows(doc: Document, command: SetTableHeaderRows): ApplyResult {
+  const { page, object } = requireTableObject(
+    doc,
+    command.pageId,
+    command.objectId,
+    "SetTableHeaderRows",
+  );
+  const parsed = TableObjectSchema.safeParse({ ...object, headerRows: command.headerRows });
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    fail(
+      "invalid-table",
+      `SetTableHeaderRows: headerRows is invalid — ${first ? `${first.path.join(".") || "<root>"}: ${first.message}` : "unknown issue"}`,
+    );
+  }
+  if (command.headerRows > object.rows) {
+    fail(
+      "invalid-table",
+      `SetTableHeaderRows: table "${object.id}" has ${String(object.rows)} rows, so headerRows cannot be ${String(command.headerRows)}`,
+    );
+  }
+  assertUnlocked(page.objects, object, "SetTableHeaderRows", "be restructured");
+  return run(doc, (draft) => {
+    const draftPage = draft.pages.find((candidate) => candidate.id === command.pageId);
+    if (draftPage === undefined) return;
+    const draftObject = findObject(draftPage.objects, command.objectId);
+    if (draftObject === undefined || draftObject.type !== "table") return;
+    draftObject.headerRows = command.headerRows;
   });
 }
 
@@ -5138,6 +5205,9 @@ function coalescingKey(command: Command): string | null {
       ).filter((field) => command[field] !== undefined);
       return `SetTableAppearance:${command.objectId}:${fields.sort().join(",")}`;
     }
+    case "SetTableHeaderRows":
+      // A numeric burst on one table coalesces; another table starts a new undo step.
+      return `SetTableHeaderRows:${command.pageId}:${command.objectId}`;
     case "UpdateText":
       return `UpdateText:${command.storyId}`;
     case "SetTableCellText":

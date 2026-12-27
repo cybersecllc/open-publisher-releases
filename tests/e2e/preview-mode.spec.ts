@@ -4,6 +4,7 @@ import {
   collectConsoleErrors,
   objectCount,
   openEditor,
+  openViewMenu,
   selectObject,
   STARTER_RULE,
 } from "./editor-harness.js";
@@ -71,6 +72,7 @@ test("the toolbar button toggles the same flag, and the exit control leaves the 
 }) => {
   const errors = collectConsoleErrors(page);
   await openEditor(page);
+  await openViewMenu(page);
   const toggle = page.getByTestId("toggle-preview");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
@@ -82,6 +84,9 @@ test("the toolbar button toggles the same flag, and the exit control leaves the 
   await page.getByTestId("preview-exit").click();
   await expect(shell(page)).toHaveAttribute("data-preview", "off");
   await expect(page.getByTestId("toolbar")).toBeVisible();
+  // Leaving the mode also closed the popover the pointer left behind; open it again to read the
+  // same button's pressed state.
+  await openViewMenu(page);
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
   expect(errors).toEqual([]);
@@ -95,6 +100,7 @@ test("the mode is view state: the document, the dirty flag and the grid flag are
 
   // A user who turned the grid on keeps it on afterwards: the mode hides chrome, it does not switch
   // the view flags off.
+  await openViewMenu(page);
   await page.getByTestId("toggle-grid").click();
   await expect(page.getByTestId("page-grid")).toBeVisible();
   const objects = await objectCount(page);

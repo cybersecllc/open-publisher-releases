@@ -533,10 +533,10 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-dialog-title"
-        className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="flex max-h-[calc(100vh-2rem)] w-full max-w-2xl flex-col overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl md:overflow-hidden"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="mb-4 flex items-baseline justify-between">
+        <div className="mb-4 flex shrink-0 items-baseline justify-between">
           <h2 id="export-dialog-title" className="text-base font-semibold">
             Export
           </h2>
@@ -550,367 +550,389 @@ export function ExportDialog({ open, onClose, initialMergeKind = null }: ExportD
             Waiting for the document's fonts to load…
           </p>
         ) : (
-          <div className="space-y-4">
-            <label className="block">
-              <span className="mb-1 block text-xs text-neutral-400">What are you making?</span>
-              <select
-                data-testid="export-preset"
-                data-autofocus
-                aria-label="Export preset"
-                aria-describedby="export-preset-description"
-                value={activePreset ?? "custom"}
-                disabled={running}
-                onChange={(event) => applyPreset(event.target.value)}
-                className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-              >
-                {EXPORT_PRESETS.map((value) => (
-                  <option key={value} value={value}>
-                    {EXPORT_PRESET_LABELS[value]}
-                  </option>
-                ))}
-                <option value="custom">Custom settings</option>
-              </select>
-              <span
-                id="export-preset-description"
-                data-testid="export-preset-description"
-                className="mt-1 block text-xs text-neutral-400"
-              >
-                {activePreset === null
-                  ? "Your own combination — change any control below and this follows."
-                  : EXPORT_PRESET_DESCRIPTIONS[activePreset]}
-              </span>
-            </label>
-
-            <label className="block">
-              <span className="mb-1 block text-xs text-neutral-400">Format</span>
-              <select
-                data-testid="export-output"
-                aria-label="Export format"
-                aria-describedby="export-output-description"
-                value={output}
-                disabled={running}
-                onChange={(event) =>
-                  setImageOptions({
-                    ...imageOptions,
-                    output: event.target.value as ExportOutput,
-                  })
-                }
-                className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-              >
-                {EXPORT_OUTPUTS.map((value) => (
-                  <option key={value} value={value}>
-                    {EXPORT_OUTPUT_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-              <span
-                id="export-output-description"
-                data-testid="export-output-description"
-                className="mt-1 block text-xs text-neutral-400"
-              >
-                {EXPORT_OUTPUT_DESCRIPTIONS[output]}
-              </span>
-            </label>
-
-            {controls.arrangement ? (
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_240px]">
+            <div className="max-h-[82vh] min-h-0 space-y-4 overflow-y-auto pr-1">
               <label className="block">
-                <span className="mb-1 block text-xs text-neutral-400">Image quality</span>
+                <span className="mb-1 block text-xs text-neutral-400">What are you making?</span>
                 <select
-                  data-testid="export-image-quality"
-                  aria-label="Image quality"
-                  aria-describedby="export-image-quality-description"
-                  value={imageQuality}
+                  data-testid="export-preset"
+                  data-autofocus
+                  aria-label="Export preset"
+                  aria-describedby="export-preset-description"
+                  value={activePreset ?? "custom"}
                   disabled={running}
-                  onChange={(event) => setImageQuality(event.target.value as ImageQuality)}
+                  onChange={(event) => applyPreset(event.target.value)}
                   className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
                 >
-                  {IMAGE_QUALITY_OPTIONS.map((value) => (
+                  {EXPORT_PRESETS.map((value) => (
                     <option key={value} value={value}>
-                      {IMAGE_QUALITY_LABELS[value]}
+                      {EXPORT_PRESET_LABELS[value]}
                     </option>
                   ))}
+                  <option value="custom">Custom settings</option>
                 </select>
                 <span
-                  id="export-image-quality-description"
-                  data-testid="export-image-quality-description"
+                  id="export-preset-description"
+                  data-testid="export-preset-description"
                   className="mt-1 block text-xs text-neutral-400"
                 >
-                  Photos placed smaller than the preset allows are re-encoded on export. The
-                  original assets and the page layout are never changed.
+                  {activePreset === null
+                    ? "Your own combination — change any control below and this follows."
+                    : EXPORT_PRESET_DESCRIPTIONS[activePreset]}
                 </span>
               </label>
-            ) : null}
 
-            {controls.dpi ? (
               <label className="block">
-                <span className="mb-1 block text-xs text-neutral-400">Resolution</span>
+                <span className="mb-1 block text-xs text-neutral-400">Format</span>
                 <select
-                  data-testid="export-dpi"
-                  aria-label="Export resolution"
-                  value={String(imageOptions.dpi)}
+                  data-testid="export-output"
+                  aria-label="Export format"
+                  aria-describedby="export-output-description"
+                  value={output}
                   disabled={running}
                   onChange={(event) =>
                     setImageOptions({
                       ...imageOptions,
-                      dpi: parseImageDpi(event.target.value),
+                      output: event.target.value as ExportOutput,
                     })
                   }
                   className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
                 >
-                  {IMAGE_DPIS.map((dpi) => (
-                    <option key={dpi} value={String(dpi)}>
-                      {IMAGE_DPI_LABELS[dpi]}
+                  {EXPORT_OUTPUTS.map((value) => (
+                    <option key={value} value={value}>
+                      {EXPORT_OUTPUT_LABELS[value]}
                     </option>
                   ))}
                 </select>
-              </label>
-            ) : null}
-
-            {controls.quality ? (
-              <label className="block">
-                <span className="mb-1 block text-xs text-neutral-400">JPEG quality</span>
-                <input
-                  data-testid="export-quality"
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={quality}
-                  disabled={running}
-                  onChange={(event) => setQuality(Number(event.target.value))}
-                  className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-                />
-              </label>
-            ) : null}
-
-            {mergeAvailable ? (
-              <label className="block">
-                <span className="mb-1 block text-xs text-neutral-400">Mail merge</span>
-                <select
-                  data-testid="export-merge-kind"
-                  aria-label="Mail merge export"
-                  value={mergeKind}
-                  disabled={running}
-                  onChange={(event) => setMergeKind(event.target.value as "none" | MergeExportKind)}
-                  className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                <span
+                  id="export-output-description"
+                  data-testid="export-output-description"
+                  className="mt-1 block text-xs text-neutral-400"
                 >
-                  <option value="none">Current document only</option>
-                  <option value="pdf">{mergeScopeLabel} records — one PDF</option>
-                  <option value="zip">{mergeScopeLabel} records — ZIP of PDFs</option>
-                </select>
+                  {EXPORT_OUTPUT_DESCRIPTIONS[output]}
+                </span>
               </label>
-            ) : null}
 
-            {mergeMode === "none" ? (
-              <>
-                {controls.arrangement ? (
-                  <>
-                    <label className="block">
-                      <span className="mb-1 block text-xs text-neutral-400">Layout</span>
-                      <select
-                        data-testid="export-mode"
-                        aria-label="Export layout"
-                        value={mode}
-                        disabled={running}
-                        onChange={(event) => setMode(event.target.value as ExportMode)}
-                        className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-                      >
-                        {EXPORT_MODES.map((value) => (
-                          <option key={value} value={value}>
-                            {EXPORT_MODE_LABELS[value]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    {mode === "nup" ? (
-                      <div className="flex gap-3">
-                        <label className="flex-1">
-                          <span className="mb-1 block text-xs text-neutral-400">Rows</span>
-                          <input
-                            data-testid="export-rows"
-                            type="number"
-                            min={1}
-                            value={rows}
-                            disabled={running}
-                            onChange={(event) => setRows(Number(event.target.value))}
-                            className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-                          />
-                        </label>
-                        <label className="flex-1">
-                          <span className="mb-1 block text-xs text-neutral-400">Columns</span>
-                          <input
-                            data-testid="export-cols"
-                            type="number"
-                            min={1}
-                            value={cols}
-                            disabled={running}
-                            onChange={(event) => setCols(Number(event.target.value))}
-                            className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
-                          />
-                        </label>
-                      </div>
-                    ) : null}
-                  </>
-                ) : null}
-
+              {controls.arrangement ? (
                 <label className="block">
-                  <span className="mb-1 block text-xs text-neutral-400">Pages</span>
-                  <input
-                    data-testid="export-page-range"
-                    aria-label="Page range"
-                    placeholder="all, 3, or 1-4,7"
-                    value={pageRange}
+                  <span className="mb-1 block text-xs text-neutral-400">Image quality</span>
+                  <select
+                    data-testid="export-image-quality"
+                    aria-label="Image quality"
+                    aria-describedby="export-image-quality-description"
+                    value={imageQuality}
                     disabled={running}
-                    onChange={(event) => setPageRange(event.target.value)}
+                    onChange={(event) => setImageQuality(event.target.value as ImageQuality)}
+                    className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                  >
+                    {IMAGE_QUALITY_OPTIONS.map((value) => (
+                      <option key={value} value={value}>
+                        {IMAGE_QUALITY_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                  <span
+                    id="export-image-quality-description"
+                    data-testid="export-image-quality-description"
+                    className="mt-1 block text-xs text-neutral-400"
+                  >
+                    Photos placed smaller than the preset allows are re-encoded on export. The
+                    original assets and the page layout are never changed.
+                  </span>
+                </label>
+              ) : null}
+
+              {controls.dpi ? (
+                <label className="block">
+                  <span className="mb-1 block text-xs text-neutral-400">Resolution</span>
+                  <select
+                    data-testid="export-dpi"
+                    aria-label="Export resolution"
+                    value={String(imageOptions.dpi)}
+                    disabled={running}
+                    onChange={(event) =>
+                      setImageOptions({
+                        ...imageOptions,
+                        dpi: parseImageDpi(event.target.value),
+                      })
+                    }
+                    className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                  >
+                    {IMAGE_DPIS.map((dpi) => (
+                      <option key={dpi} value={String(dpi)}>
+                        {IMAGE_DPI_LABELS[dpi]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              {controls.quality ? (
+                <label className="block">
+                  <span className="mb-1 block text-xs text-neutral-400">JPEG quality</span>
+                  <input
+                    data-testid="export-quality"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={quality}
+                    disabled={running}
+                    onChange={(event) => setQuality(Number(event.target.value))}
                     className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
                   />
                 </label>
+              ) : null}
 
-                {controls.arrangement ? (
-                  <fieldset className="space-y-1">
-                    <legend className="mb-1 text-xs text-neutral-400">Print marks</legend>
-                    <label className="flex items-center gap-2">
-                      <input
-                        data-testid="export-bleed"
-                        type="checkbox"
-                        checked={bleed || crop || registration}
-                        disabled={running || crop || registration}
-                        onChange={(event) => setBleed(event.target.checked)}
-                      />
-                      <span>Bleed (0.125 in)</span>
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        data-testid="export-crop"
-                        type="checkbox"
-                        checked={crop}
-                        disabled={running}
-                        onChange={(event) => setCrop(event.target.checked)}
-                      />
-                      <span>Crop marks</span>
-                    </label>
-                    {/* Registration marks sit in the bleed band too, so ticking this also turns
+              {mergeAvailable ? (
+                <label className="block">
+                  <span className="mb-1 block text-xs text-neutral-400">Mail merge</span>
+                  <select
+                    data-testid="export-merge-kind"
+                    aria-label="Mail merge export"
+                    value={mergeKind}
+                    disabled={running}
+                    onChange={(event) =>
+                      setMergeKind(event.target.value as "none" | MergeExportKind)
+                    }
+                    className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                  >
+                    <option value="none">Current document only</option>
+                    <option value="pdf">{mergeScopeLabel} records — one PDF</option>
+                    <option value="zip">{mergeScopeLabel} records — ZIP of PDFs</option>
+                  </select>
+                </label>
+              ) : null}
+
+              {mergeMode === "none" ? (
+                <>
+                  {controls.arrangement ? (
+                    <>
+                      <label className="block">
+                        <span className="mb-1 block text-xs text-neutral-400">Layout</span>
+                        <select
+                          data-testid="export-mode"
+                          aria-label="Export layout"
+                          value={mode}
+                          disabled={running}
+                          onChange={(event) => setMode(event.target.value as ExportMode)}
+                          className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                        >
+                          {EXPORT_MODES.map((value) => (
+                            <option key={value} value={value}>
+                              {EXPORT_MODE_LABELS[value]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {mode === "nup" ? (
+                        <div className="flex gap-3">
+                          <label className="flex-1">
+                            <span className="mb-1 block text-xs text-neutral-400">Rows</span>
+                            <input
+                              data-testid="export-rows"
+                              type="number"
+                              min={1}
+                              value={rows}
+                              disabled={running}
+                              onChange={(event) => setRows(Number(event.target.value))}
+                              className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                            />
+                          </label>
+                          <label className="flex-1">
+                            <span className="mb-1 block text-xs text-neutral-400">Columns</span>
+                            <input
+                              data-testid="export-cols"
+                              type="number"
+                              min={1}
+                              value={cols}
+                              disabled={running}
+                              onChange={(event) => setCols(Number(event.target.value))}
+                              className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                            />
+                          </label>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-neutral-400">Pages</span>
+                    <input
+                      data-testid="export-page-range"
+                      aria-label="Page range"
+                      placeholder="all, 3, or 1-4,7"
+                      value={pageRange}
+                      disabled={running}
+                      onChange={(event) => setPageRange(event.target.value)}
+                      className="w-full rounded border border-neutral-600 bg-neutral-900 px-2 py-1"
+                    />
+                  </label>
+
+                  {controls.arrangement ? (
+                    <fieldset className="space-y-1">
+                      <legend className="mb-1 text-xs text-neutral-400">Print marks</legend>
+                      <label className="flex items-center gap-2">
+                        <input
+                          data-testid="export-bleed"
+                          type="checkbox"
+                          checked={bleed || crop || registration}
+                          disabled={running || crop || registration}
+                          onChange={(event) => setBleed(event.target.checked)}
+                        />
+                        <span>Bleed (0.125 in)</span>
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          data-testid="export-crop"
+                          type="checkbox"
+                          checked={crop}
+                          disabled={running}
+                          onChange={(event) => setCrop(event.target.checked)}
+                        />
+                        <span>Crop marks</span>
+                      </label>
+                      {/* Registration marks sit in the bleed band too, so ticking this also turns
                         bleed on — the request builder normalises the same way. */}
-                    <label className="flex items-center gap-2">
-                      <input
-                        data-testid="export-registration"
-                        type="checkbox"
-                        checked={registration}
-                        disabled={running}
-                        onChange={(event) => {
-                          setRegistration(event.target.checked);
-                          if (event.target.checked) setBleed(true);
+                      <label className="flex items-center gap-2">
+                        <input
+                          data-testid="export-registration"
+                          type="checkbox"
+                          checked={registration}
+                          disabled={running}
+                          onChange={(event) => {
+                            setRegistration(event.target.checked);
+                            if (event.target.checked) setBleed(true);
+                          }}
+                        />
+                        <span>Registration marks</span>
+                      </label>
+                    </fieldset>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex min-h-0 flex-col gap-3 md:border-l md:border-neutral-700/60 md:pl-4">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+                {mergeMode === "none" ? (
+                  <>
+                    {controls.arrangement ? (
+                      // A diagram of the imposition the export will produce, from the dialog's live form.
+                      <ExportSheetPreview
+                        input={{
+                          pageCount: previewPageCount(pageRange, pageCount),
+                          mode,
+                          rows,
+                          cols,
+                          pageWidthPt,
+                          pageHeightPt,
+                          bleed: bleed || crop || registration,
+                          crop,
                         }}
                       />
-                      <span>Registration marks</span>
-                    </label>
-                  </fieldset>
+                    ) : null}
+
+                    <p data-testid="export-summary" className="text-xs text-neutral-400">
+                      {plan === null
+                        ? (planError ?? "This document has no pages to export.")
+                        : describeExportPlan(plan)}
+                    </p>
+                  </>
+                ) : (
+                  <p data-testid="export-merge-summary" className="text-xs text-neutral-400">
+                    {mergeBudgetError ?? mergeSummary ?? "The mail-merge table has no records."}
+                  </p>
+                )}
+
+                {preflight === null ? (
+                  <p
+                    data-testid="export-preflight"
+                    role="status"
+                    className="text-xs text-neutral-400"
+                  >
+                    Preflight: waiting for the document's fonts to load.
+                  </p>
+                ) : (
+                  <p
+                    data-testid="export-preflight"
+                    data-blocked={preflight.canExport ? "false" : "true"}
+                    role="status"
+                    className={
+                      preflight.canExport
+                        ? "text-xs text-neutral-400"
+                        : "text-xs font-medium text-red-400"
+                    }
+                  >
+                    {preflight.canExport
+                      ? `Preflight: ${preflightHeadline(preflight).toLowerCase()}.`
+                      : `Preflight: ${preflightHeadline(preflight)} — fix the blocking issues to export.`}
+                  </p>
+                )}
+
+                {status.kind === "running" ? (
+                  <p
+                    data-testid="export-progress"
+                    role="status"
+                    className="text-xs text-neutral-300"
+                  >
+                    {status.progress.message}
+                  </p>
                 ) : null}
 
-                {controls.arrangement ? (
-                  // A diagram of the imposition the export will produce, from the dialog's live form.
-                  <ExportSheetPreview
-                    input={{
-                      pageCount: previewPageCount(pageRange, pageCount),
-                      mode,
-                      rows,
-                      cols,
-                      pageWidthPt,
-                      pageHeightPt,
-                      bleed: bleed || crop || registration,
-                      crop,
-                    }}
-                  />
+                {status.kind === "done" ? (
+                  <p data-testid="export-done" role="status" className="text-xs text-emerald-400">
+                    {status.message}
+                  </p>
                 ) : null}
 
-                <p data-testid="export-summary" className="text-xs text-neutral-400">
-                  {plan === null
-                    ? (planError ?? "This document has no pages to export.")
-                    : describeExportPlan(plan)}
-                </p>
-              </>
-            ) : (
-              <p data-testid="export-merge-summary" className="text-xs text-neutral-400">
-                {mergeBudgetError ?? mergeSummary ?? "The mail-merge table has no records."}
-              </p>
-            )}
+                {status.kind === "error" ? (
+                  <p data-testid="export-error" role="alert" className="text-xs text-red-400">
+                    {status.message}
+                  </p>
+                ) : null}
+              </div>
 
-            {preflight === null ? (
-              <p data-testid="export-preflight" role="status" className="text-xs text-neutral-400">
-                Preflight: waiting for the document's fonts to load.
-              </p>
-            ) : (
-              <p
-                data-testid="export-preflight"
-                data-blocked={preflight.canExport ? "false" : "true"}
-                role="status"
-                className={
-                  preflight.canExport
-                    ? "text-xs text-neutral-400"
-                    : "text-xs font-medium text-red-400"
-                }
-              >
-                {preflight.canExport
-                  ? `Preflight: ${preflightHeadline(preflight).toLowerCase()}.`
-                  : `Preflight: ${preflightHeadline(preflight)} — fix the blocking issues to export.`}
-              </p>
-            )}
-
-            {status.kind === "running" ? (
-              <p data-testid="export-progress" role="status" className="text-xs text-neutral-300">
-                {status.progress.message}
-              </p>
-            ) : null}
-
-            {status.kind === "done" ? (
-              <p data-testid="export-done" role="status" className="text-xs text-emerald-400">
-                {status.message}
-              </p>
-            ) : null}
-
-            {status.kind === "error" ? (
-              <p data-testid="export-error" role="alert" className="text-xs text-red-400">
-                {status.message}
-              </p>
-            ) : null}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                data-testid="export-cancel"
-                onClick={running ? cancelExport : close}
-                className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:opacity-50"
-              >
-                {running ? "Cancel export" : "Cancel"}
-              </button>
-              <button
-                type="button"
-                data-testid="export-package"
-                data-blocked={printGate.canExport ? "false" : "true"}
-                title={
-                  printGate.canExport
-                    ? "One ZIP with the print-ready PDF, the source, the fonts and print instructions"
-                    : `Preflight: ${printGate.summary}`
-                }
-                disabled={running || !printGate.canExport || documentLayout === null}
-                onClick={() => void startPrintPackage()}
-                className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:opacity-50"
-              >
-                Package for print shop (.zip)
-              </button>
-              <button
-                type="button"
-                data-testid="export-submit"
-                disabled={
-                  running ||
-                  (preflight !== null && !preflight.canExport) ||
-                  (mergeMode === "none" ? plan === null : mergeBudgetError !== null)
-                }
-                onClick={() => void startExport()}
-                className="rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
-              >
-                {running ? "Exporting…" : "Export"}
-              </button>
+              <div className="space-y-2 border-t border-neutral-700 pt-3">
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    data-testid="export-cancel"
+                    onClick={running ? cancelExport : close}
+                    className="w-full rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:opacity-50"
+                  >
+                    {running ? "Cancel export" : "Cancel"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-package"
+                    data-blocked={printGate.canExport ? "false" : "true"}
+                    title={
+                      printGate.canExport
+                        ? "One ZIP with the print-ready PDF, the source, the fonts and print instructions"
+                        : `Preflight: ${printGate.summary}`
+                    }
+                    disabled={running || !printGate.canExport || documentLayout === null}
+                    onClick={() => void startPrintPackage()}
+                    className="w-full rounded border border-neutral-600 px-3 py-1 text-center text-xs leading-tight hover:bg-neutral-700 disabled:opacity-50"
+                  >
+                    Package for print shop (.zip)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-submit"
+                    disabled={
+                      running ||
+                      (preflight !== null && !preflight.canExport) ||
+                      (mergeMode === "none" ? plan === null : mergeBudgetError !== null)
+                    }
+                    onClick={() => void startExport()}
+                    className="w-full rounded bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  >
+                    {running ? "Exporting…" : "Export"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}

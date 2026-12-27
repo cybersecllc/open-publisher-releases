@@ -155,3 +155,15 @@ export async function undo(page: Page): Promise<void> {
 export async function redo(page: Page): Promise<void> {
   await page.keyboard.press("Control+Shift+z");
 }
+
+/**
+ * Opens the quick-format bar's `More` panel when the window is too narrow for the inline extras
+ * (#608). At 1500 px and wider the six extras render in the strip itself and this is a no-op, so a
+ * spec can call it unconditionally and then use the fields as before.
+ */
+export async function openQuickFormatExtras(page: Page): Promise<void> {
+  const more = page.getByTestId("quick-format-more");
+  if ((await more.count()) === 0) return;
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+  await expect(page.getByTestId("quick-format-more-panel")).toBeVisible();
+}

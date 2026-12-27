@@ -657,6 +657,12 @@ export const TableObjectSchema = BaseObjectSchema.extend({
   borderWidthPt: NonNegativePt.default(1),
   headerRowFill: ColorWithAlphaSchema.nullable().optional(),
   alternatingRowFill: ColorWithAlphaSchema.nullable().optional(),
+  /**
+   * Number of leading rows tagged as table header rows (#637), `0..rows`. Structural shape only:
+   * the relation to `rows` is enforced by `validateDocument` (`bad-table-header-rows`). Defaults to
+   * `0`, so a document written before the field existed parses and serialises unchanged.
+   */
+  headerRows: z.number().int().min(0).default(0),
 });
 
 export type TableObject = z.infer<typeof TableObjectSchema>;

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type {
-  Document,
-  ImageFrameObject,
-  ShapeObject,
-  TableObject,
-  TextFrameObject,
+import {
+  TableObjectSchema,
+  type TableObject,
+  type Document,
+  type ImageFrameObject,
+  type ShapeObject,
+  type TextFrameObject,
 } from "./schema.js";
 import { assertValidDocument, validateDocument } from "./invariants.js";
 
@@ -115,6 +116,7 @@ function makeTable(id: string, rows = 2, cols = 3, extra: Partial<TableObject> =
     rowHeightsPt: Array.from({ length: rows }, () => 50),
     cells,
     cellPaddingPt: 4,
+    headerRows: 0,
     borderColor: "#000000",
     borderWidthPt: 1,
     ...BASE_OBJECT_DEFAULTS,
@@ -613,6 +615,39 @@ describe("validateDocument", () => {
     page2.objects = [table];
 
     expect(validateDocument(doc)).toEqual([]);
+  });
+
+  it("reports a table whose headerRows exceeds its row count (#637)", () => {
+    const doc = makeValidDocument();
+    const page2 = doc.pages[1];
+    if (page2 === undefined) throw new Error("factory bug");
+    page2.objects = [makeTable("t1", 2, 3, { headerRows: 3 })];
+
+    expect(validateDocument(doc)).toEqual([
+      {
+        code: "bad-table-header-rows",
+        path: ["pages", 1, "objects", 0, "headerRows"],
+        message: 'Table "t1" declares 3 header rows but has only 2 rows',
+      },
+    ]);
+  });
+
+  it("accepts headerRows equal to the row count and defaults a missing field to 0", () => {
+    const doc = makeValidDocument();
+    const page2 = doc.pages[1];
+    if (page2 === undefined) throw new Error("factory bug");
+    page2.objects = [makeTable("t1", 2, 3, { headerRows: 2 })];
+    expect(validateDocument(doc)).toEqual([]);
+
+    const raw = JSON.parse(JSON.stringify(makeTable("t2", 2, 3))) as Record<string, unknown>;
+    delete raw.headerRows;
+    expect(TableObjectSchema.parse(raw).headerRows).toBe(0);
+  });
+
+  it("rejects a negative or fractional headerRows in the schema (#637)", () => {
+    const table = makeTable("t1", 2, 3);
+    expect(TableObjectSchema.safeParse({ ...table, headerRows: -1 }).success).toBe(false);
+    expect(TableObjectSchema.safeParse({ ...table, headerRows: 1.5 }).success).toBe(false);
   });
 
   it("reports a polygon with fewer than 3 sides", () => {

@@ -214,6 +214,9 @@ describe("read_document / write_document are scoped to authorized paths (#146)",
       "pick_image_save_path",
       // #463: a native ZIP save dialog for mail-merge and print-package exports.
       "pick_zip_save_path",
+      // #463: the portable `.opub-template` open and save dialogs.
+      "pick_template_open",
+      "pick_template_save_path",
     ]) {
       expect(lib, `${command} must grant the path it returns`).toMatch(
         new RegExp(`fn ${command}[\\s\\S]{0,900}?grant`),
@@ -264,12 +267,13 @@ describe("read_document / write_document are scoped to authorized paths (#146)",
     expect(lib, "write_document must write the path authorize returned").toMatch(
       /fn write_document\([\s\S]{0,900}?write_atomically\(&target/,
     );
-    // `.opub` for read; `.opub`, `.pdf`, `.zip` and the raster exports `.png`/`.jpg`/`.jpeg` for
-    // write — the association, the export, the archive the web layer serializes, and the images
-    // the editor rasterises.
+    // `.opub` for read; `.opub`, `.opub-template`, `.pdf`, `.zip` and the raster exports
+    // `.png`/`.jpg`/`.jpeg` for write — the association, the template the web layer serializes,
+    // the export, the archive and the images the editor rasterises. The template is *not* in
+    // READ_EXTENSIONS: it is read through `read_template` against its own grant list (#463).
     expect(lib).toMatch(/READ_EXTENSIONS: &\[&str\] = &\[\s*"opub",?\s*\]/);
     expect(lib).toMatch(
-      /WRITE_EXTENSIONS: &\[&str\] = &\[\s*"opub",\s*"pdf",\s*"zip",\s*"png",\s*"jpg",\s*"jpeg",?\s*\]/,
+      /WRITE_EXTENSIONS: &\[&str\] = &\[\s*"opub",\s*"opub-template",\s*"pdf",\s*"zip",\s*"png",\s*"jpg",\s*"jpeg",?\s*\]/,
     );
   });
 
@@ -379,6 +383,28 @@ describe("the window cannot leave the app origin and each dialog grants one exte
     );
     expect(lib).toMatch(
       /JPEG_FORMAT: ImageFormat = ImageFormat \{[^}]*extensions: &\["jpg", "jpeg"\][^}]*\}/,
+    );
+    // #463: the template dialogs are their own pair, and the template reader is authorized
+    // against READ_TEMPLATE_EXTENSIONS — never READ_EXTENSIONS, which is the list that decides
+    // what a `.opub` open (and the recent menu and a launch argument) may open.
+    expect(lib).toMatch(/SAVE_TEMPLATE_EXTENSIONS: &\[&str\] = &\[TEMPLATE_EXTENSION\]/);
+    expect(lib).toMatch(/READ_TEMPLATE_EXTENSIONS: &\[&str\] = &\[TEMPLATE_EXTENSION\]/);
+    expect(lib, "the template open dialog must grant only its own list").toMatch(
+      /fn pick_template_open[\s\S]{0,900}?grant_choice\(&app, chosen, READ_TEMPLATE_EXTENSIONS\)/,
+    );
+    expect(lib, "the template save dialog must grant only its own list").toMatch(
+      /fn pick_template_save_path[\s\S]{0,1200}?grant_choice\(&app, chosen, SAVE_TEMPLATE_EXTENSIONS\)/,
+    );
+    // The reader: authorized against the template list, and reading the path `authorize`
+    // returned through the same capped reader `read_document` uses.
+    expect(lib, "read_template must authorize against the template list").toMatch(
+      /fn read_template\([\s\S]{0,300}?authorize_template_read\(/,
+    );
+    expect(lib, "authorize_template_read must pass READ_TEMPLATE_EXTENSIONS").toMatch(
+      /fn authorize_template_read[\s\S]{0,400}?READ_TEMPLATE_EXTENSIONS/,
+    );
+    expect(lib, "read_template must reuse read_capped").toMatch(
+      /fn read_template\([\s\S]{0,600}?read_capped\(&target\)/,
     );
   });
 

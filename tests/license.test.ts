@@ -106,7 +106,7 @@ describe("license contract", () => {
     const lists = (await readdir(directory)).filter(
       (name) => name.endsWith(".txt") && !name.endsWith(".COPYRIGHT.txt"),
     );
-    expect(lists).toContain("english-words.10.txt");
+    expect(lists.some((name) => /^english-words\.\d+\.txt$/u.test(name))).toBe(true);
 
     const problems: string[] = [];
     for (const list of lists) {

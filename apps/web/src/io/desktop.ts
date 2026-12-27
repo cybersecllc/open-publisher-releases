@@ -37,6 +37,20 @@ export interface OpubDesktopBridge {
    * chosen path, or `null` when cancelled.
    */
   saveZipAs?: (suggestedName?: string) => Promise<string | null>;
+  /**
+   * Native `.opub-template` save dialog, for exporting a custom template card (#463). Resolves to
+   * the chosen path, or `null` when cancelled.
+   */
+  saveTemplateAs?: (suggestedName?: string) => Promise<string | null>;
+  /**
+   * Native `.opub-template` open dialog, for importing a template from disk (#463). Resolves to the
+   * chosen path and its bytes, or `null` when cancelled; the bytes arrive in whichever array form
+   * the shell's IPC returns, so the caller normalizes them before validation.
+   */
+  openTemplate?: () => Promise<{
+    path: string;
+    bytes: Uint8Array | ArrayBuffer | number[];
+  } | null>;
   /** Native print trigger. */
   print?: () => Promise<void>;
   /** Registry for `opub://open-path` requests (file association, CLI argument). */

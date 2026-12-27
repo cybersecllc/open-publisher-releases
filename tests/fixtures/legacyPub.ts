@@ -21,6 +21,7 @@ const NOSTREAM = 0xffffffff;
 const TAG_PAGE = 0x0001;
 const TAG_TEXT_FRAME = 0x0002;
 const TAG_RUN = 0x0003;
+const TAG_IMAGE = 0x0004;
 const TAG_WORDART = 0x0005;
 
 export interface LegacyPubOptions {
@@ -33,6 +34,12 @@ export interface LegacyPubOptions {
    * it as `stream-ignored`, which is the second warning the report dialog has to list.
    */
   readonly extraStream?: string;
+  /**
+   * Adds a 96 × 96 pt PNG raster record, which the importer carries across as an image object plus
+   * an asset. Off by default: every existing caller keeps the exact bytes it had before the option
+   * existed, and only the layout/export round trip (#496) asks for it.
+   */
+  readonly includeImage?: boolean;
 }
 
 interface DirectorySpec {
@@ -233,6 +240,120 @@ function runRecord(text: string, sizePt = 18): QuillRecord {
   return { tag: TAG_RUN, payload };
 }
 
+/** A 96 × 96 pt frame record whose payload continues with the raster bytes. */
+function imageRecord(
+  png: Uint8Array,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): QuillRecord {
+  const payload = new Uint8Array(16 + png.length);
+  const view = new DataView(payload.buffer);
+  view.setInt32(0, Math.round(x * 100), true);
+  view.setInt32(4, Math.round(y * 100), true);
+  view.setInt32(8, Math.round(width * 100), true);
+  view.setInt32(12, Math.round(height * 100), true);
+  payload.set(png, 16);
+  return { tag: TAG_IMAGE, payload };
+}
+
+// ---------------------------------------------------------------------------------------------
+// A minimal opaque 2 × 2 RGB PNG. The importer only carries PNG/JPEG rasters across, and the PDF
+// exporter re-parses the bytes it embeds, so the fixture needs a genuinely valid PNG — not a header
+// the reader merely tolerates.
+// ---------------------------------------------------------------------------------------------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = (CRC_TABLE[(crc ^ byte) & 0xff] as number) ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function concatBytes(...parts: readonly Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, data.length);
+  const typeBytes = new TextEncoder().encode(type);
+  const crc = new Uint8Array(4);
+  new DataView(crc.buffer).setUint32(0, crc32(concatBytes(typeBytes, data)));
+  return concatBytes(length, typeBytes, data, crc);
+}
+
+/** zlib container over uncompressed ("stored") deflate blocks: deterministic, dependency-free. */
+function zlibStored(data: Uint8Array): Uint8Array {
+  const bytes: number[] = [0x78, 0x01]; // CMF/FLG: deflate, 32 KiB window, no preset dictionary
+  let offset = 0;
+  do {
+    const length = Math.min(0xffff, data.length - offset);
+    bytes.push(
+      offset + length >= data.length ? 1 : 0,
+      length & 0xff,
+      length >> 8,
+      ~length & 0xff,
+      (~length >> 8) & 0xff,
+    );
+    for (let index = 0; index < length; index += 1) bytes.push(data[offset + index] ?? 0);
+    offset += length;
+  } while (offset < data.length);
+  let a = 1;
+  let b = 0;
+  for (const byte of data) {
+    a = (a + byte) % 65521;
+    b = (b + a) % 65521;
+  }
+  const checksum = new Uint8Array(4);
+  new DataView(checksum.buffer).setUint32(0, ((b << 16) | a) >>> 0);
+  return concatBytes(Uint8Array.from(bytes), checksum);
+}
+
+/** A 2 × 2 truecolour PNG in one colour: signature, IHDR, stored-deflate IDAT, IEND. */
+function twoByTwoPng(red: number, green: number, blue: number): Uint8Array {
+  const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const header = new Uint8Array(13);
+  const headerView = new DataView(header.buffer);
+  headerView.setUint32(0, 2); // width
+  headerView.setUint32(4, 2); // height
+  header[8] = 8; // bit depth
+  header[9] = 2; // colour type: truecolour
+  // Two scanlines, each a filter byte followed by two RGB pixels.
+  const raw = new Uint8Array(2 * 7);
+  for (let row = 0; row < 2; row += 1) {
+    const base = row * 7;
+    raw[base] = 0; // filter: none
+    for (let column = 0; column < 2; column += 1)
+      raw.set([red, green, blue], base + 1 + column * 3);
+  }
+  return concatBytes(
+    signature,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", zlibStored(raw)),
+    pngChunk("IEND", new Uint8Array()),
+  );
+}
+
 /** A one-page `.pub` holding one text frame; optionally with a WordArt record and a stray stream. */
 export function legacyPubBytes(options: LegacyPubOptions = {}): Uint8Array {
   const records: QuillRecord[] = [
@@ -240,6 +361,9 @@ export function legacyPubBytes(options: LegacyPubOptions = {}): Uint8Array {
     frameRecord(72, 72, 468, 180),
     runRecord(options.text ?? "Hello Publisher"),
   ];
+  if (options.includeImage === true) {
+    records.push(imageRecord(twoByTwoPng(0x2f, 0x6f, 0x9f), 72, 300, 96, 96));
+  }
   if (options.wordArt === true) {
     records.push({ tag: TAG_WORDART, payload: new Uint8Array(12) });
   }

@@ -12,10 +12,14 @@
  *    header (signature, byte order, version, sector and mini-sector sizes, the mini-stream cutoff),
  *    walks the FAT, the DIFAT and the directory, and extracts a stream by path. Everything a hostile
  *    or corrupt file can do — truncate, lie about a sector size, point a chain at itself, declare a
- *    sector that is not in the file — becomes a {@link PubImportError} with a stable kebab-case
- *    code. Nothing here allocates from a number the file declares before that number is bounded by
- *    {@link MAX_PUB_FILE_BYTES}, nothing throws a raw `Error`, and there is no filesystem or network
- *    access: the reader takes bytes and returns bytes.
+ *    sector that is not in the file, declare more entries, streams or depth than a document can
+ *    hold, or declare more bytes in total than the budget allows — becomes a {@link PubImportError}
+ *    with a stable kebab-case code. Nothing here allocates from a number the file declares before
+ *    that number is bounded by {@link MAX_PUB_FILE_BYTES}, {@link MAX_PUB_STREAM_BYTES},
+ *    {@link MAX_PUB_TOTAL_STREAM_BYTES}, {@link MAX_PUB_STREAM_COUNT},
+ *    {@link MAX_PUB_DIRECTORY_ENTRIES} or {@link MAX_PUB_DIRECTORY_DEPTH}; nothing throws a raw
+ *    `Error`, and there is no filesystem or network access: the reader takes bytes and returns
+ *    bytes.
  *
  * 2. **The Quill decode + conversion** ({@link importPubToDocument}) is explicitly best-effort.
  *    Publisher's object records are not a published format, so the importer understands a small,
@@ -56,6 +60,15 @@ import { assertValidDocument } from "./invariants.js";
  * the `.opub` container and `apps/web`'s dialog copy table is `satisfies Record<OpubErrorCode, …>`,
  * so a new member there is a type error in a package this slice does not own. A
  * {@link PubImportError} is still an `OpubError` and still carries the code in `code`.
+ *
+ * The same holds for this union: `apps/web/src/io/errors.ts` has
+ * `satisfies Record<PubImportErrorCode, CodeCopy>`, so a new member here is a type error in a
+ * package that owns its own copy. The structural limits added for #496 therefore reuse the codes
+ * below and name the constant they enforce in their message — a directory past
+ * {@link MAX_PUB_DIRECTORY_ENTRIES} or {@link MAX_PUB_DIRECTORY_DEPTH} is `pub-corrupt-directory`,
+ * a declared count past {@link MAX_PUB_STREAM_COUNT} is `pub-too-many-sectors`, and a total
+ * extracted size past {@link MAX_PUB_TOTAL_STREAM_BYTES} is `pub-stream-too-large`. Splitting them
+ * into distinct codes is a follow-up that lands with the dialog copy, not before it.
  */
 export type PubImportErrorCode =
   // input safety
@@ -130,6 +143,24 @@ export const MAX_PUB_DIRECTORY_ENTRIES = 8_192;
 /** Hard ceiling for one extracted stream (32 MiB), checked before the buffer is allocated. */
 export const MAX_PUB_STREAM_BYTES = 32 * 1024 * 1024;
 
+/**
+ * Hard ceiling for the bytes one container may extract **in total** (64 MiB), checked before each
+ * buffer is allocated.
+ *
+ * Per-stream caps alone do not bound a container: nothing in MS-CFB forces two directory entries to
+ * point at disjoint sectors, so 8192 entries that each declare a 32 MiB stream can ask the reader
+ * for hundreds of gigabytes while the file itself stays small — the CFB equivalent of a zip bomb.
+ * The budget is what makes the total work a function of the constant, not of the file's entry
+ * count. It is generous (the input file is itself capped at 50 MiB) and no real `.pub` earns it.
+ */
+export const MAX_PUB_TOTAL_STREAM_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Hard ceiling for stream entries one container may declare (4096). A newsletter carries tens of
+ * streams; a photo-heavy brochure a few hundred. Past this the file is a bomb, not a document.
+ */
+export const MAX_PUB_STREAM_COUNT = 4_096;
+
 /** Hard ceiling for DIFAT sectors walked (each holds `sectorSize / 4 - 1` FAT sector numbers). */
 export const MAX_PUB_DIFAT_SECTORS = 1_024;
 
@@ -199,8 +230,12 @@ const CFB_ENTRY_OFFSET_START_SECTOR = 0x74;
 const CFB_ENTRY_OFFSET_STREAM_SIZE = 0x78;
 const CFB_ENTRY_NAME_BYTES = 64;
 
-/** Deepest storage nesting the directory walk will follow. */
-const MAX_DIRECTORY_DEPTH = 32;
+/**
+ * Deepest storage nesting the directory walk will follow (MS-CFB storages nest; a `.pub` nests two
+ * or three levels). The cap bounds both the recursion and the number of synthesised paths a cyclic
+ * `child` pointer can make the walk invent.
+ */
+export const MAX_PUB_DIRECTORY_DEPTH = 32;
 
 // ---------------------------------------------------------------------------------------------
 // Compound-file reader
@@ -218,6 +253,7 @@ function followChain(
   fat: Uint32Array,
   maxSectors: number,
   what: string,
+  overflowCode: PubImportErrorCode = "pub-too-many-sectors",
 ): number[] {
   const sectors: number[] = [];
   const seen = new Set<number>();
@@ -248,7 +284,7 @@ function followChain(
     }
     if (sectors.length >= maxSectors) {
       throw new PubImportError(
-        "pub-too-many-sectors",
+        overflowCode,
         `This .pub file is corrupt: ${what} chains more than ${maxSectors} sectors, far more than its declared size needs.`,
       );
     }
@@ -309,6 +345,10 @@ export class CompoundFile {
   private readonly miniFat: Uint32Array;
   /** Entries by lower-cased path, so a lookup is case-insensitive like the container is. */
   private readonly byPath: Map<string, DirectoryEntry>;
+  /** Total bytes this container may still extract; see {@link MAX_PUB_TOTAL_STREAM_BYTES}. */
+  private readonly maxTotalStreamBytes: number;
+  /** Bytes extracted so far, charged per read so repeated reads cannot slip past the budget. */
+  private usedStreamBytes = 0;
   /** Every entry in directory order, root first. */
   readonly entries: readonly CompoundStream[];
 
@@ -324,6 +364,7 @@ export class CompoundFile {
     miniFat: Uint32Array;
     byPath: Map<string, DirectoryEntry>;
     entries: DirectoryEntry[];
+    maxTotalStreamBytes?: number;
   }) {
     this.bytes = parts.bytes;
     this.sectorBytes = parts.sectorBytes;
@@ -332,6 +373,7 @@ export class CompoundFile {
     this.miniFat = parts.miniFat;
     this.byPath = parts.byPath;
     this.entries = parts.entries;
+    this.maxTotalStreamBytes = parts.maxTotalStreamBytes ?? MAX_PUB_TOTAL_STREAM_BYTES;
   }
 
   /** True when the container carries a stream (or storage) with this path, case-insensitively. */
@@ -404,8 +446,14 @@ export class CompoundFile {
    * cycle (`pub-cyclic-sector-chain`); a sector outside the file or a reserved value is a corrupt
    * FAT. `maxSectors` bounds the walk even when the chain is long and valid.
    */
-  private chain(start: number, fat: Uint32Array, maxSectors: number, what: string): number[] {
-    return followChain(this.totalSectors, start, fat, maxSectors, what);
+  private chain(
+    start: number,
+    fat: Uint32Array,
+    maxSectors: number,
+    what: string,
+    overflowCode: PubImportErrorCode = "pub-too-many-sectors",
+  ): number[] {
+    return followChain(this.totalSectors, start, fat, maxSectors, what, overflowCode);
   }
 
   /** Reads `size` bytes of a regular (non-mini) stream starting at `start`. */
@@ -476,6 +524,15 @@ export class CompoundFile {
         `This .pub file declares a ${sizeLabel(entry.size)} stream for "${entry.path}", over the ${sizeLabel(MAX_PUB_STREAM_BYTES)} limit (MAX_PUB_STREAM_BYTES).`,
       );
     }
+    // Charge the budget before the buffer exists. Charging on entry rather than on success means a
+    // caller that reads the same stream twice pays twice, which is the safe direction for a bomb.
+    if (this.usedStreamBytes + entry.size > this.maxTotalStreamBytes) {
+      throw new PubImportError(
+        "pub-stream-too-large",
+        `This .pub file's streams declare ${sizeLabel(this.usedStreamBytes + entry.size)} to be read in total, over the ${sizeLabel(this.maxTotalStreamBytes)} per-file limit (MAX_PUB_TOTAL_STREAM_BYTES). Nothing more was read.`,
+      );
+    }
+    this.usedStreamBytes += entry.size;
     if (entry.size < CFB_MINI_STREAM_CUTOFF) {
       const root = this.byPath.get("");
       if (root === undefined || root.size === 0) {
@@ -495,6 +552,15 @@ export class CompoundFile {
   }
 }
 
+/** Per-call ceiling overrides. Every field can only lower a hard limit, never raise it. */
+export interface CompoundFileLimits {
+  /**
+   * Total bytes this container may extract across all reads, clamped to
+   * {@link MAX_PUB_TOTAL_STREAM_BYTES}. An editor holding several files at once can lower it.
+   */
+  readonly maxTotalStreamBytes?: number;
+}
+
 /**
  * Opens a compound-file container, validating its header before anything else is read.
  *
@@ -502,9 +568,11 @@ export class CompoundFile {
  * (`pub-truncated-header`), a foreign signature (`pub-not-compound-file`), an unexpected version
  * (`pub-unsupported-version`), impossible sector geometry (`pub-bad-sector-size`), absurd counts
  * (`pub-too-many-sectors`), a broken FAT/DIFAT chain (`pub-corrupt-fat`, `pub-cyclic-sector-chain`)
- * and a directory that does not describe the file (`pub-corrupt-directory`).
+ * and a directory that does not describe the file (`pub-corrupt-directory` — also what a directory
+ * past {@link MAX_PUB_DIRECTORY_ENTRIES}, {@link MAX_PUB_DIRECTORY_DEPTH} or
+ * {@link MAX_PUB_STREAM_COUNT} reports).
  */
-export function openCompoundFile(bytes: Uint8Array): CompoundFile {
+export function openCompoundFile(bytes: Uint8Array, limits: CompoundFileLimits = {}): CompoundFile {
   if (!(bytes instanceof Uint8Array)) {
     throw new PubImportError(
       "pub-not-compound-file",
@@ -597,9 +665,12 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
   // -- FAT/DIFAT: collect the FAT sector numbers, then the FAT itself -------------------------
   const fatSectorNumbers: number[] = [];
   const pushFatSector = (sector: number, what: string): void => {
-    // `0` and `FREESECT` both mean "unused" here: MS-CFB only ever writes FREESECT, but
-    // zero-filled DIFAT arrays are common and sector 0 is never a FAT sector in a real file.
-    if (sector === CFB_FREESECT || sector === 0) return;
+    // Only FREESECT means "unused" in MS-CFB. Sector 0 is a perfectly ordinary sector and real
+    // Microsoft Publisher files put their FIRST FAT sector there (every file in the Apache POI
+    // `test-data/publisher` corpus does), so treating 0 as padding refused every genuine .pub as
+    // corrupt. Zero-filled DIFAT arrays are still tolerated: a trailing 0 costs nothing because the
+    // FAT sector list is truncated to the declared count below.
+    if (sector === CFB_FREESECT) return;
     if (sector >= totalSectors) {
       throw new PubImportError(
         "pub-corrupt-fat",
@@ -712,12 +783,15 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
   const directorySectorCap = Math.ceil(
     (MAX_PUB_DIRECTORY_ENTRIES * CFB_DIRECTORY_ENTRY_BYTES) / sectorBytes,
   );
+  // One sector of slack over the exact cap, so a directory that is one record too long is refused
+  // as "too many entries" (a fact about the directory) rather than as "too many sectors".
   const directorySectors = followChain(
     totalSectors,
     firstDirectorySector,
     fat,
-    directorySectorCap,
+    directorySectorCap + 1,
     "the directory chain",
+    "pub-corrupt-directory",
   );
 
   const rawEntries: DirectoryEntry[] = [];
@@ -728,9 +802,16 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
       cursor + CFB_DIRECTORY_ENTRY_BYTES <= offset + sectorBytes;
       cursor += CFB_DIRECTORY_ENTRY_BYTES
     ) {
-      if (rawEntries.length >= MAX_PUB_DIRECTORY_ENTRIES) break;
       const type = view.getUint8(cursor + CFB_ENTRY_OFFSET_TYPE);
       if (type !== CFB_TYPE_STORAGE && type !== CFB_TYPE_STREAM && type !== CFB_TYPE_ROOT) continue;
+      // Reaching the cap with a real entry still to come is a bomb or a corrupt directory: refuse
+      // it by name instead of silently decoding a partial directory (which would hide streams).
+      if (rawEntries.length >= MAX_PUB_DIRECTORY_ENTRIES) {
+        throw new PubImportError(
+          "pub-corrupt-directory",
+          `This .pub file's directory holds more than ${MAX_PUB_DIRECTORY_ENTRIES} entries (MAX_PUB_DIRECTORY_ENTRIES), far more than a document needs, so it was not read.`,
+        );
+      }
       const nameLength = view.getUint16(cursor + CFB_ENTRY_OFFSET_NAME_LENGTH, true);
       if (nameLength < 2 || nameLength > CFB_ENTRY_NAME_BYTES || nameLength % 2 !== 0) {
         throw new PubImportError(
@@ -774,6 +855,14 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
     );
   }
 
+  const declaredStreams = rawEntries.filter((entry) => entry.type === CFB_TYPE_STREAM).length;
+  if (declaredStreams > MAX_PUB_STREAM_COUNT) {
+    throw new PubImportError(
+      "pub-too-many-sectors",
+      `This .pub file's directory declares ${declaredStreams} streams, over the ${MAX_PUB_STREAM_COUNT}-stream limit (MAX_PUB_STREAM_COUNT). Nothing was read.`,
+    );
+  }
+
   // -- Paths: walk the red-black tree the directory describes --------------------------------
   const byPath = new Map<string, DirectoryEntry>();
   const ordered: DirectoryEntry[] = [];
@@ -781,10 +870,10 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
     if (index === 0 || index >= rawEntries.length) return;
     const entry = rawEntries[index];
     if (entry === undefined) return;
-    if (depth > MAX_DIRECTORY_DEPTH) {
+    if (depth > MAX_PUB_DIRECTORY_DEPTH) {
       throw new PubImportError(
         "pub-corrupt-directory",
-        `This .pub file is corrupt: its directory nests storages more than ${MAX_DIRECTORY_DEPTH} levels deep.`,
+        `This .pub file is corrupt: its directory nests storages more than ${MAX_PUB_DIRECTORY_DEPTH} levels deep (MAX_PUB_DIRECTORY_DEPTH).`,
       );
     }
     if (byPath.has(`${parentPath}/${entry.name}`.toLowerCase())) return; // already visited
@@ -858,6 +947,11 @@ export function openCompoundFile(bytes: Uint8Array): CompoundFile {
     miniFat,
     byPath,
     entries: ordered,
+    // A caller may tighten the budget; it may never raise it above the hard ceiling.
+    maxTotalStreamBytes: Math.min(
+      limits.maxTotalStreamBytes ?? MAX_PUB_TOTAL_STREAM_BYTES,
+      MAX_PUB_TOTAL_STREAM_BYTES,
+    ),
   });
 }
 
@@ -873,6 +967,10 @@ export type PubImportWarningCode =
   | "unsupported-fill"
   | "unsupported-image-format"
   | "page-structure-unknown"
+  | "page-geometry-approximated"
+  | "frame-geometry-approximated"
+  | "story-shape-unmapped"
+  | "chunk-payload-unsupported"
   | "page-size-defaulted"
   | "page-size-unified"
   | "margins-defaulted"
@@ -902,6 +1000,11 @@ export interface PubImportOptions {
    * with a tighter budget (an editor holding several files) can lower it, never raise it.
    */
   readonly maxBytes?: number;
+  /**
+   * Total extracted-stream ceiling for this call, clamped to {@link MAX_PUB_TOTAL_STREAM_BYTES}.
+   * Same contract as `maxBytes`: a caller with a tighter budget can lower it, never raise it.
+   */
+  readonly maxTotalStreamBytes?: number;
 }
 
 export interface PubImportResult {
@@ -950,13 +1053,23 @@ interface QuillRecord {
   readonly payloadLength: number;
 }
 
+interface QuillWalk {
+  readonly records: QuillRecord[];
+  /** True when the stream held more records than {@link MAX_QUILL_RECORDS}. */
+  readonly truncated: boolean;
+}
+
 /**
  * Walks the record envelope. Returns `undefined` when the stream is not in that shape (the first
  * record's tag or length does not fit), which is the caller's signal to fall back to text scanning.
+ *
+ * `truncated` reports that the stream carried more records than the reader decodes, so the caller
+ * can warn: a file that is cut short must never look like a file that ended.
  */
-function walkQuillRecords(stream: Uint8Array): QuillRecord[] | undefined {
+function walkQuillRecords(stream: Uint8Array): QuillWalk | undefined {
   const view = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
   const records: QuillRecord[] = [];
+  let truncated = false;
   let offset = 0;
   while (offset + QUILL_RECORD_HEADER_BYTES <= stream.length) {
     const tag = view.getUint16(offset, true);
@@ -966,15 +1079,18 @@ function walkQuillRecords(stream: Uint8Array): QuillRecord[] | undefined {
     // The envelope's tags live in one byte's range; anything else means this is not our shape.
     if (tag > 0xff) return undefined;
     if (length > stream.length - offset - QUILL_RECORD_HEADER_BYTES) return undefined;
+    if (records.length >= MAX_QUILL_RECORDS) {
+      truncated = true;
+      break;
+    }
     records.push({
       tag,
       payloadOffset: offset + QUILL_RECORD_HEADER_BYTES,
       payloadLength: length,
     });
-    if (records.length > MAX_QUILL_RECORDS) break;
     offset += QUILL_RECORD_HEADER_BYTES + length;
   }
-  return records.length > 0 ? records : undefined;
+  return records.length > 0 ? { records, truncated } : undefined;
 }
 
 /** Signed hundredths of a point at `offset`, or `undefined` when the payload is too short. */
@@ -1414,6 +1530,953 @@ function scanTextFallback(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Quill chunk stream (Publisher 2000+; the real `Quill/QuillSub/CONTENTS` layout)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Signature every Publisher 2000-and-later content stream starts with: `CHNKINK ` as eight ASCII
+ * bytes. A stream that carries it is *not* in the provisional record envelope above, so it takes
+ * the chunk path below — the envelope walker is left untouched for the synthesized fixtures.
+ */
+const QUILL_CHUNK_MAGIC = "CHNKINK ";
+const QUILL_CHUNK_MAGIC_BYTES = 8;
+/** u16 directory-entry count, little-endian, at this offset. */
+const QUILL_CHUNK_COUNT_OFFSET = 0x0c;
+/** First directory entry; entries are a fixed 24 bytes each, zero-filled after the last one. */
+const QUILL_CHUNK_DIRECTORY_OFFSET = 0x20;
+const QUILL_CHUNK_ENTRY_BYTES = 24;
+/** Each entry opens with this u16; a different value is the zero-filled end of the directory. */
+const QUILL_CHUNK_ENTRY_SIZE = 0x18;
+const QUILL_CHUNK_ENTRY_NAME_OFFSET = 0x02;
+const QUILL_CHUNK_ENTRY_INDEX_OFFSET = 0x06;
+const QUILL_CHUNK_ENTRY_DATA_OFFSET = 0x10;
+const QUILL_CHUNK_ENTRY_LENGTH_OFFSET = 0x14;
+const QUILL_CHUNK_NAME_BYTES = 4;
+/** The one chunk whose payload is story text; its bytes are UTF-16LE from first byte to last. */
+const QUILL_CHUNK_TEXT = "TEXT";
+/** Bound on directory entries decoded from one stream. */
+const MAX_QUILL_CHUNK_ENTRIES = 4_096;
+/** Bound on characters carried across from the TEXT chunks of one stream. */
+const MAX_CHUNK_TEXT_CHARS = 200_000;
+/** Line height and characters per line used to size a recovered frame, in points / characters. */
+const CHUNK_TEXT_LINE_PT = 14;
+const CHUNK_TEXT_CHARS_PER_LINE = 80;
+
+/** One directory entry of a `CHNKINK ` stream: a four-character name and a byte range. */
+interface QuillChunk {
+  readonly name: string;
+  readonly index: number;
+  readonly dataOffset: number;
+  readonly dataLength: number;
+}
+
+/** True when `stream` starts with the Publisher 2000+ chunk magic. */
+function isChunkStream(stream: Uint8Array): boolean {
+  if (stream.length < QUILL_CHUNK_MAGIC_BYTES) return false;
+  for (let index = 0; index < QUILL_CHUNK_MAGIC_BYTES; index += 1) {
+    if (stream[index] !== QUILL_CHUNK_MAGIC.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+/**
+ * Reads the chunk directory. Every field is bounds-checked against the stream before it is used:
+ * the declared entry count is capped by {@link MAX_QUILL_CHUNK_ENTRIES} *and* by the bytes that
+ * remain, a non-24-byte entry ends the walk (that is the zero fill after the table), a name that is
+ * not four printable ASCII characters ends it, and a chunk whose range leaves the stream ends it.
+ * Returns `undefined` when the header itself does not fit, so the caller can fall back.
+ *
+ * The layout was read off the three genuine fixtures: a u16 count at 0x0c, 24-byte entries from
+ * 0x20 (u16 0x18, the name, a u16 index, a second name, then the data offset and length as u32s),
+ * and payloads starting at 0x200. `TEXT` entries hold story text as plain UTF-16LE.
+ */
+function readChunkDirectory(stream: Uint8Array): QuillChunk[] | undefined {
+  if (!isChunkStream(stream) || stream.length < QUILL_CHUNK_DIRECTORY_OFFSET) return undefined;
+  const view = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
+  const declared = view.getUint16(QUILL_CHUNK_COUNT_OFFSET, true);
+  const roomFor = Math.floor(
+    (stream.length - QUILL_CHUNK_DIRECTORY_OFFSET) / QUILL_CHUNK_ENTRY_BYTES,
+  );
+  const count = Math.min(declared, roomFor, MAX_QUILL_CHUNK_ENTRIES);
+  const chunks: QuillChunk[] = [];
+  for (let entry = 0; entry < count; entry += 1) {
+    const base = QUILL_CHUNK_DIRECTORY_OFFSET + entry * QUILL_CHUNK_ENTRY_BYTES;
+    if (view.getUint16(base, true) !== QUILL_CHUNK_ENTRY_SIZE) break;
+    let name = "";
+    for (let byte = 0; byte < QUILL_CHUNK_NAME_BYTES; byte += 1) {
+      const code = view.getUint8(base + QUILL_CHUNK_ENTRY_NAME_OFFSET + byte);
+      if (code < 0x20 || code > 0x7e) break;
+      name += String.fromCharCode(code);
+    }
+    if (name.length !== QUILL_CHUNK_NAME_BYTES) break;
+    const dataOffset = view.getUint32(base + QUILL_CHUNK_ENTRY_DATA_OFFSET, true);
+    const dataLength = view.getUint32(base + QUILL_CHUNK_ENTRY_LENGTH_OFFSET, true);
+    if (dataOffset < QUILL_CHUNK_DIRECTORY_OFFSET || dataOffset > stream.length) break;
+    if (dataLength > stream.length - dataOffset) break;
+    chunks.push({
+      name,
+      index: view.getUint16(base + QUILL_CHUNK_ENTRY_INDEX_OFFSET, true),
+      dataOffset,
+      dataLength,
+    });
+  }
+  return chunks.length > 0 ? chunks : undefined;
+}
+
+/**
+ * Reduces a UTF-16 text payload to the characters an `.opub` story can carry: paragraph marks
+ * collapse to `\n`, tabs to spaces, and other control characters (field markers, object anchors)
+ * are dropped. Nothing is added, so no character here is invented.
+ */
+function cleanChunkText(raw: string): string {
+  let out = "";
+  for (const character of raw) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code === 0x0d || code === 0x0a) out += "\n";
+    else if (code === 0x09) out += " ";
+    else if (code >= 0x20 && code !== 0x7f) out += character;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Page geometry (the `Contents` document chunk)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Publisher stores page and shape coordinates in **EMU** (English Metric Units): 914400 to the
+ * inch, so the conversion to the canonical point is `emu / 914400 * 72`.
+ */
+const EMU_PER_INCH = 914_400;
+const POINTS_PER_INCH = 72;
+
+/**
+ * The schema's `pageSetup` bounds, applied *before* a decoded size is accepted. A width or height
+ * outside 1..14400 pt is not a page this importer can represent, so it is treated as unreadable and
+ * the caller falls back, exactly as though the field were absent.
+ */
+const MIN_PAGE_PT = 1;
+const MAX_PAGE_PT = 14_400;
+
+/** A page size read from the file, in points. */
+export interface PubPageGeometry {
+  readonly widthPt: number;
+  readonly heightPt: number;
+}
+
+/** Publisher's `Contents` document header: `E8 AC <version> 00`. */
+const PUB_CONTENTS_BYTE_0 = 0xe8;
+const PUB_CONTENTS_BYTE_1 = 0xac;
+/**
+ * Format version at `Contents+2`: `0x22` is the 95/97/2000 "flat chunk" dialect whose DOCUMENT
+ * chunk carries the page size directly, `0x2c` is the 2002+ "block" dialect whose DOCUMENT_SIZE
+ * property block does. Both are read below.
+ */
+const PUB_CONTENTS_VERSION_CHUNKED = 0x22;
+const PUB_CONTENTS_VERSION_BLOCKS = 0x2c;
+
+/** 95/97/2000 dialect: `u32` trailer offset at `Contents+0x16`. */
+const PUB_CONTENTS_TRAILER_OFFSET = 0x16;
+/**
+ * Trailer: `u16 count`, then `count` 10-byte block records `{u16 skip, u16 id, u16 parent,
+ * u32 chunkOffset}`.
+ */
+const PUB_CONTENTS_TRAILER_HEADER_BYTES = 2;
+const PUB_CONTENTS_BLOCK_BYTES = 10;
+const PUB_CONTENTS_BLOCK_OFFSET_OFFSET = 6;
+/** Bound on block records walked in one trailer; a document needs a few hundred at most. */
+const MAX_PUB_DOCUMENT_BLOCKS = 4_096;
+/** The DOCUMENT chunk's `u16` type marker (95/97/2000 dialect). */
+const PUB_DOCUMENT_MARKER = 0x0015;
+/** Page width and height inside the DOCUMENT chunk, `u32` EMU each. */
+const PUB_DOCUMENT_WIDTH_OFFSET = 0x14;
+const PUB_DOCUMENT_HEIGHT_OFFSET = 0x18;
+const PUB_DOCUMENT_BYTES = PUB_DOCUMENT_HEIGHT_OFFSET + 4;
+
+/** 2002+ dialect: the DOCUMENT_SIZE property block opens `u8 0x00, u8 0x88, u32 length`. */
+const PUB_PROPERTY_BLOCK_PREFIX_0 = 0x00;
+const PUB_PROPERTY_BLOCK_PREFIX_1 = 0x88;
+/** Property record: `u16 id, u8 type 0x20 (int32), u32 value`. */
+const PUB_PROPERTY_INT_TYPE = 0x20;
+const PUB_PROPERTY_WIDTH_ID = 0x03;
+const PUB_PROPERTY_HEIGHT_ID = 0x04;
+const PUB_PROPERTY_RECORD_BYTES = 6;
+
+/** Converts a stored EMU length to points, rounded to 1/100 pt, or `undefined` when out of bounds. */
+function emuToPt(emu: number): number | undefined {
+  const pt = (emu / EMU_PER_INCH) * POINTS_PER_INCH;
+  if (!Number.isFinite(pt) || pt < MIN_PAGE_PT || pt > MAX_PAGE_PT) return undefined;
+  return Math.round(pt * 100) / 100;
+}
+
+/** Bounds-checked little-endian `u32` at `offset`, or `undefined` when it would run past the end. */
+function readU32At(stream: Uint8Array, offset: number): number | undefined {
+  if (offset < 0 || offset + 4 > stream.length) return undefined;
+  return (
+    (stream[offset]! |
+      (stream[offset + 1]! << 8) |
+      (stream[offset + 2]! << 16) |
+      (stream[offset + 3]! << 24)) >>>
+    0
+  );
+}
+
+/** Bounds-checked little-endian `u16` at `offset`, or `undefined` when it would run past the end. */
+function readU16At(stream: Uint8Array, offset: number): number | undefined {
+  if (offset < 0 || offset + 2 > stream.length) return undefined;
+  return stream[offset]! | (stream[offset + 1]! << 8);
+}
+
+/**
+ * Reads the page size from the 95/97/2000 `Contents` dialect.
+ *
+ * The stream is `E8 AC 22 00`, a header, chunks, and a trailer at the `u32` stored at `+0x16`.
+ * The trailer names every block by offset; the block whose first `u16` is
+ * {@link PUB_DOCUMENT_MARKER} (0x0015, Publisher's DOCUMENT chunk) holds the page width and
+ * height as `u32` EMU at `+0x14`/`+0x18`. Every count and offset is bounded by the stream length
+ * and by {@link MAX_PUB_DOCUMENT_BLOCKS} before it is used, so a corrupt trailer cannot make the
+ * walk unbounded, and a block that names bytes past the stream is skipped rather than read.
+ */
+function decodeChunkedPageGeometry(stream: Uint8Array): PubPageGeometry | undefined {
+  const trailer = readU32At(stream, PUB_CONTENTS_TRAILER_OFFSET);
+  if (trailer === undefined || trailer < 0x1a) return undefined;
+  const declared = readU16At(stream, trailer);
+  if (declared === undefined) return undefined;
+  const roomFor = Math.floor(
+    (stream.length - trailer - PUB_CONTENTS_TRAILER_HEADER_BYTES) / PUB_CONTENTS_BLOCK_BYTES,
+  );
+  if (roomFor <= 0) return undefined;
+  const count = Math.min(declared, roomFor, MAX_PUB_DOCUMENT_BLOCKS);
+  for (let block = 0; block < count; block += 1) {
+    const base = trailer + PUB_CONTENTS_TRAILER_HEADER_BYTES + block * PUB_CONTENTS_BLOCK_BYTES;
+    const chunkOffset = readU32At(stream, base + PUB_CONTENTS_BLOCK_OFFSET_OFFSET);
+    if (chunkOffset === undefined || chunkOffset + PUB_DOCUMENT_BYTES > stream.length) continue;
+    if (readU16At(stream, chunkOffset) !== PUB_DOCUMENT_MARKER) continue;
+    const widthEmu = readU32At(stream, chunkOffset + PUB_DOCUMENT_WIDTH_OFFSET);
+    const heightEmu = readU32At(stream, chunkOffset + PUB_DOCUMENT_HEIGHT_OFFSET);
+    if (widthEmu === undefined || heightEmu === undefined) continue;
+    const widthPt = emuToPt(widthEmu);
+    const heightPt = emuToPt(heightEmu);
+    if (widthPt !== undefined && heightPt !== undefined) return { widthPt, heightPt };
+  }
+  return undefined;
+}
+
+/**
+ * Reads the page size from the 2002+ `Contents` dialect (`E8 AC 2C 00`).
+ *
+ * That dialect replaces fixed chunks with `{u8 id, u8 type}` blocks. The DOCUMENT_SIZE block
+ * (`00 88 <u32 length>`) carries its properties as `u16 id, u8 type, value` records; ids
+ * {@link PUB_PROPERTY_WIDTH_ID} and {@link PUB_PROPERTY_HEIGHT_ID} with type `0x20` are the page
+ * width and height as `u32` EMU. Rather than re-implement the whole block grammar, the stream is
+ * scanned for that exact property pair and accepted only when it is introduced by the block
+ * prefix, both values land inside the page bounds, and the points are finite. The scan is a single
+ * bounded pass over bytes the caller already has, and takes the first match in stream order, so two
+ * conversions of the same bytes return the same size.
+ */
+function decodeBlockPageGeometry(stream: Uint8Array): PubPageGeometry | undefined {
+  const last = stream.length - PUB_PROPERTY_RECORD_BYTES * 2;
+  for (let offset = 0; offset <= last; offset += 1) {
+    if (stream[offset] !== PUB_PROPERTY_WIDTH_ID) continue;
+    if (stream[offset + 1] !== PUB_PROPERTY_INT_TYPE) continue;
+    if (stream[offset + PUB_PROPERTY_RECORD_BYTES] !== PUB_PROPERTY_HEIGHT_ID) continue;
+    if (stream[offset + PUB_PROPERTY_RECORD_BYTES + 1] !== PUB_PROPERTY_INT_TYPE) continue;
+    // The pair inside a DOCUMENT_SIZE block is introduced by `00 88 <u32 length>`; without that
+    // anchor a coincidental byte pattern elsewhere in the stream could be read as a page size.
+    if (offset < PUB_PROPERTY_RECORD_BYTES) continue;
+    if (stream[offset - 6] !== PUB_PROPERTY_BLOCK_PREFIX_0) continue;
+    if (stream[offset - 5] !== PUB_PROPERTY_BLOCK_PREFIX_1) continue;
+    const widthEmu = readU32At(stream, offset + 2);
+    const heightEmu = readU32At(stream, offset + 2 + PUB_PROPERTY_RECORD_BYTES);
+    if (widthEmu === undefined || heightEmu === undefined) continue;
+    const widthPt = emuToPt(widthEmu);
+    const heightPt = emuToPt(heightEmu);
+    if (widthPt !== undefined && heightPt !== undefined) return { widthPt, heightPt };
+  }
+  return undefined;
+}
+
+/**
+ * Decodes the page size from a `Contents` stream, whichever Publisher dialect wrote it, or
+ * `undefined` when the stream is not a `Contents` document or carries no readable size. This is
+ * the only place page geometry is read; a stream the importer does not recognise is not guessed
+ * at, and the caller falls back to US Letter with a warning.
+ *
+ * Empirically, all three Apache POI fixtures are A4: `Sample_2010.pub` (2002+ dialect) stores
+ * 7560000 × 10692000 EMU in its DOCUMENT_SIZE block — 8.2677 × 11.6929 in — and `Sample98.pub`
+ * (95/97 dialect) stores the same pair in its DOCUMENT chunk. `Simple.pub` (2007) stores it in the
+ * DOCUMENT_SIZE block too. (The corpus brief expected two of them to be US Letter; the bytes do
+ * not agree, so the tests assert the file's own A4 size for all three and cover Letter with a
+ * synthetic 2002+ stream.)
+ */
+export function decodePubPageGeometry(stream: Uint8Array): PubPageGeometry | undefined {
+  if (stream.length < 4) return undefined;
+  if (stream[0] !== PUB_CONTENTS_BYTE_0 || stream[1] !== PUB_CONTENTS_BYTE_1) return undefined;
+  if (stream[3] !== 0x00) return undefined;
+  if (stream[2] === PUB_CONTENTS_VERSION_CHUNKED) return decodeChunkedPageGeometry(stream);
+  if (stream[2] === PUB_CONTENTS_VERSION_BLOCKS) return decodeBlockPageGeometry(stream);
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Frame geometry (Escher shapes, and the 95/97 `Contents` block fallback)
+// ---------------------------------------------------------------------------------------------
+
+/** Bounds-checked signed little-endian `i32` at `offset`, or `undefined` when it would run out. */
+function readI32At(stream: Uint8Array, offset: number): number | undefined {
+  const value = readU32At(stream, offset);
+  return value === undefined ? undefined : value | 0;
+}
+
+/** One shape's bounds as stored by Publisher: signed EMU offsets from the page centre. */
+interface ShapeBoundsEmu {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  /** Story/text id from the shape's ClientTextbox, when the shape carries text. */
+  readonly storyId?: number;
+  /** Shape id from the shape's Opt record, when present. */
+  readonly shapeId?: number;
+}
+
+/** A frame rectangle converted to points and clamped inside the page. */
+interface FrameRectPt {
+  readonly xPt: number;
+  readonly yPt: number;
+  readonly widthPt: number;
+  readonly heightPt: number;
+  /** Story id of the shape this rectangle came from, when it declares one. */
+  readonly storyId?: number;
+}
+
+/** OfficeArt record header: u16 version/instance, u16 type, u32 payload length. */
+const ESCHER_HEADER_BYTES = 8;
+const ESCHER_CONTAINER_VERSION = 0xf;
+const ESCHER_REC_SP_CONTAINER = 0xf004;
+const ESCHER_REC_OPT = 0xf00b;
+const ESCHER_REC_CLIENT_TEXTBOX = 0xf00d;
+const ESCHER_REC_CLIENT_ANCHOR = 0xf010;
+/** ClientAnchor's four property records: `01 20 <i32>` .. `04 20 <i32>`. */
+const ESCHER_ANCHOR_PROPERTY_TYPE = 0x20;
+const ESCHER_ANCHOR_PROPERTY_BYTES = 6;
+const ESCHER_ANCHOR_PROPERTY_COUNT = 4;
+const ESCHER_ANCHOR_BYTES = ESCHER_ANCHOR_PROPERTY_BYTES * ESCHER_ANCHOR_PROPERTY_COUNT;
+const ESCHER_ANCHOR_IDS = [0x01, 0x02, 0x03, 0x04] as const;
+/** ClientTextbox story id property and Opt shape-id property. */
+const ESCHER_TEXTBOX_STORY_ID = 0x01;
+const ESCHER_OPT_SHAPE_ID = 0x80;
+/** Bound on shapes decoded from one file. */
+const MAX_PUB_SHAPES = 4_096;
+
+/** 95/97 `Contents` text-shape block prefix; the four i32 EMU bounds follow it directly. */
+const PUB_CONTENTS_TEXT_BLOCK_PREFIX = [0x08, 0x00, 0x7e, 0x76, 0x00, 0x00] as const;
+const PUB_CONTENTS_TEXT_STORY_OFFSET = 0x58;
+const PUB_CONTENTS_TEXT_BLOCK_BYTES = PUB_CONTENTS_TEXT_STORY_OFFSET + 2;
+
+/** Reads the four bounds from a ClientAnchor payload, scanning past its 4-byte prefix. */
+function decodeEscherClientAnchor(
+  stream: Uint8Array,
+  view: DataView,
+  start: number,
+  end: number,
+): Omit<ShapeBoundsEmu, "storyId" | "shapeId"> | undefined {
+  const last = end - ESCHER_ANCHOR_BYTES;
+  for (let offset = start; offset <= last; offset += 1) {
+    let matched = true;
+    for (let property = 0; property < ESCHER_ANCHOR_PROPERTY_COUNT; property += 1) {
+      const base = offset + property * ESCHER_ANCHOR_PROPERTY_BYTES;
+      if (
+        stream[base] !== ESCHER_ANCHOR_IDS[property] ||
+        stream[base + 1] !== ESCHER_ANCHOR_PROPERTY_TYPE
+      ) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    return {
+      left: view.getInt32(offset + 2, true),
+      top: view.getInt32(offset + 8, true),
+      right: view.getInt32(offset + 14, true),
+      bottom: view.getInt32(offset + 20, true),
+    };
+  }
+  return undefined;
+}
+
+/** Story id from a ClientTextbox payload (`0a 00 00 00 01 20 <u32>`). */
+function decodeEscherTextboxStoryId(
+  stream: Uint8Array,
+  start: number,
+  end: number,
+): number | undefined {
+  for (let offset = start; offset + 6 <= end; offset += 1) {
+    if (
+      stream[offset] === ESCHER_TEXTBOX_STORY_ID &&
+      stream[offset + 1] === ESCHER_ANCHOR_PROPERTY_TYPE
+    ) {
+      const storyId = readU32At(stream, offset + 2);
+      if (storyId !== undefined && storyId > 0) return storyId;
+    }
+  }
+  return undefined;
+}
+
+/** Shape id from an Opt payload's `0x0080` property. */
+function decodeEscherOptShapeId(
+  stream: Uint8Array,
+  start: number,
+  end: number,
+): number | undefined {
+  for (let offset = start; offset + 6 <= end; offset += 1) {
+    if (stream[offset] === ESCHER_OPT_SHAPE_ID && stream[offset + 1] === 0x00) {
+      const shapeId = readU32At(stream, offset + 2);
+      if (shapeId !== undefined && shapeId > 0) return shapeId;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Decodes text-shape rectangles from an `Escher/EscherStm` stream.
+ *
+ * The stream is a sequence of OfficeArt records; text shapes are `SpContainer` (`0xF004`) records
+ * whose children hold the ClientAnchor (`0xF010`) bounds and the ClientTextbox (`0xF00D`) story id.
+ * Top-level records are not always contiguous, so the container scan tolerates gaps, while the
+ * children inside a container must tile its payload exactly or the candidate is ignored.
+ */
+function decodeEscherShapes(stream: Uint8Array): ShapeBoundsEmu[] {
+  if (stream.length < ESCHER_HEADER_BYTES) return [];
+  const view = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
+  const shapes: ShapeBoundsEmu[] = [];
+  for (
+    let offset = 0;
+    offset + ESCHER_HEADER_BYTES <= stream.length && shapes.length < MAX_PUB_SHAPES;
+    offset += 1
+  ) {
+    if (view.getUint16(offset + 2, true) !== ESCHER_REC_SP_CONTAINER) continue;
+    if ((view.getUint16(offset, true) & 0xf) !== ESCHER_CONTAINER_VERSION) continue;
+    const length = view.getUint32(offset + 4, true);
+    const payloadStart = offset + ESCHER_HEADER_BYTES;
+    const payloadEnd = payloadStart + length;
+    if (payloadEnd > stream.length) continue;
+
+    let anchor: Omit<ShapeBoundsEmu, "storyId" | "shapeId"> | undefined;
+    let storyId: number | undefined;
+    let shapeId: number | undefined;
+    let child = payloadStart;
+    let valid = true;
+    while (child < payloadEnd) {
+      if (child + ESCHER_HEADER_BYTES > payloadEnd) {
+        valid = false;
+        break;
+      }
+      const type = view.getUint16(child + 2, true);
+      const recordLength = view.getUint32(child + 4, true);
+      const dataStart = child + ESCHER_HEADER_BYTES;
+      const dataEnd = dataStart + recordLength;
+      if (dataEnd > payloadEnd) {
+        valid = false;
+        break;
+      }
+      if (type === ESCHER_REC_CLIENT_ANCHOR && anchor === undefined) {
+        anchor = decodeEscherClientAnchor(stream, view, dataStart, dataEnd);
+      } else if (type === ESCHER_REC_CLIENT_TEXTBOX && storyId === undefined) {
+        storyId = decodeEscherTextboxStoryId(stream, dataStart, dataEnd);
+      } else if (type === ESCHER_REC_OPT && shapeId === undefined) {
+        shapeId = decodeEscherOptShapeId(stream, dataStart, dataEnd);
+      }
+      child = dataEnd;
+    }
+    if (!valid) continue;
+    // A valid container is skipped whole so bytes inside it cannot be mistaken for another header.
+    offset = payloadEnd - 1;
+    if (anchor === undefined || storyId === undefined) continue;
+    shapes.push({
+      ...anchor,
+      storyId,
+      ...(shapeId === undefined ? {} : { shapeId }),
+    });
+  }
+  return shapes;
+}
+
+/**
+ * Decodes text-shape rectangles from the 95/97 `Contents` stream when there is no Escher stream.
+ *
+ * The trailer named at `Contents+0x16` lists 10-byte block records; a block whose offset points at
+ * `08 00 7e 76 00 00` is a text box, followed immediately by its four signed i32 EMU bounds, with
+ * the story id as a u16 at `+0x58`. Other prefixes (tables, frames) are skipped.
+ */
+function decodeContentsShapeBlocks(stream: Uint8Array): ShapeBoundsEmu[] {
+  if (stream.length < 4) return [];
+  if (stream[0] !== PUB_CONTENTS_BYTE_0 || stream[1] !== PUB_CONTENTS_BYTE_1) return [];
+  if (stream[2] !== PUB_CONTENTS_VERSION_CHUNKED || stream[3] !== 0x00) return [];
+  const trailer = readU32At(stream, PUB_CONTENTS_TRAILER_OFFSET);
+  if (trailer === undefined || trailer < 0x1a) return [];
+  const declared = readU16At(stream, trailer);
+  if (declared === undefined) return [];
+  const roomFor = Math.floor(
+    (stream.length - trailer - PUB_CONTENTS_TRAILER_HEADER_BYTES) / PUB_CONTENTS_BLOCK_BYTES,
+  );
+  if (roomFor <= 0) return [];
+  const count = Math.min(declared, roomFor, MAX_PUB_DOCUMENT_BLOCKS);
+  const shapes: ShapeBoundsEmu[] = [];
+  for (let block = 0; block < count && shapes.length < MAX_PUB_SHAPES; block += 1) {
+    const base = trailer + PUB_CONTENTS_TRAILER_HEADER_BYTES + block * PUB_CONTENTS_BLOCK_BYTES;
+    const chunkOffset = readU32At(stream, base + PUB_CONTENTS_BLOCK_OFFSET_OFFSET);
+    if (chunkOffset === undefined || chunkOffset + PUB_CONTENTS_TEXT_BLOCK_BYTES > stream.length) {
+      continue;
+    }
+    let matchesPrefix = true;
+    for (let index = 0; index < PUB_CONTENTS_TEXT_BLOCK_PREFIX.length; index += 1) {
+      if (stream[chunkOffset + index] !== PUB_CONTENTS_TEXT_BLOCK_PREFIX[index]) {
+        matchesPrefix = false;
+        break;
+      }
+    }
+    if (!matchesPrefix) continue;
+    const storyId = readU16At(stream, chunkOffset + PUB_CONTENTS_TEXT_STORY_OFFSET);
+    if (storyId === undefined || storyId === 0) continue;
+    const left = readI32At(stream, chunkOffset + 6);
+    const top = readI32At(stream, chunkOffset + 10);
+    const right = readI32At(stream, chunkOffset + 14);
+    const bottom = readI32At(stream, chunkOffset + 18);
+    if (left === undefined || top === undefined || right === undefined || bottom === undefined) {
+      continue;
+    }
+    if (right <= left || bottom <= top) continue;
+    shapes.push({ left, top, right, bottom, storyId });
+  }
+  return shapes;
+}
+
+/** Finds text-shape bounds in the Escher stream, else in a chunked `Contents` stream. */
+function decodePubShapeBounds(
+  container: CompoundFile,
+  loaded: readonly { readonly path: string; readonly data: Uint8Array | undefined }[],
+): ShapeBoundsEmu[] {
+  const escherPath = container
+    .streams()
+    .find((stream) => (stream.path.split("/").pop() ?? "").toLowerCase() === "escherstm")?.path;
+  if (escherPath !== undefined) {
+    const data = container.readStream(escherPath);
+    if (data !== undefined && data.length > 0) {
+      const shapes = decodeEscherShapes(data);
+      if (shapes.length > 0) return shapes;
+    }
+  }
+  for (const stream of loaded) {
+    if (stream.data === undefined) continue;
+    if ((stream.path.split("/").pop() ?? "").toLowerCase() !== "contents") continue;
+    const shapes = decodeContentsShapeBlocks(stream.data);
+    if (shapes.length > 0) return shapes;
+  }
+  return [];
+}
+
+/** Converts stored EMU to points rounded to 1/100 pt. */
+function emuToFramePt(emu: number): number {
+  return Math.round((emu / EMU_PER_INCH) * POINTS_PER_INCH * 100) / 100;
+}
+
+/**
+ * Turns page-centre-relative shape bounds into page-absolute rectangles, clamped inside the page
+ * and at least 1 pt in both dimensions (the schema invariant).
+ */
+function shapeBoundsToFrameRects(
+  shapes: readonly ShapeBoundsEmu[],
+  pageWidthPt: number,
+  pageHeightPt: number,
+): FrameRectPt[] {
+  const emuPerPt = EMU_PER_INCH / POINTS_PER_INCH;
+  const halfWidthEmu = Math.round(pageWidthPt * emuPerPt) / 2;
+  const halfHeightEmu = Math.round(pageHeightPt * emuPerPt) / 2;
+  const rects: FrameRectPt[] = [];
+  for (const shape of shapes) {
+    const rawX = emuToFramePt(shape.left + halfWidthEmu);
+    const rawY = emuToFramePt(shape.top + halfHeightEmu);
+    const rawWidth = emuToFramePt(shape.right - shape.left);
+    const rawHeight = emuToFramePt(shape.bottom - shape.top);
+    if (
+      !Number.isFinite(rawX) ||
+      !Number.isFinite(rawY) ||
+      !Number.isFinite(rawWidth) ||
+      !Number.isFinite(rawHeight)
+    ) {
+      continue;
+    }
+    const xPt = clamp(rawX, 0, Math.max(0, pageWidthPt - 1));
+    const yPt = clamp(rawY, 0, Math.max(0, pageHeightPt - 1));
+    const widthPt = Math.min(Math.max(1, rawWidth), Math.max(1, pageWidthPt - xPt));
+    const heightPt = Math.min(Math.max(1, rawHeight), Math.max(1, pageHeightPt - yPt));
+    rects.push({
+      xPt,
+      yPt,
+      widthPt,
+      heightPt,
+      ...(shape.storyId === undefined ? {} : { storyId: shape.storyId }),
+    });
+  }
+  return rects;
+}
+
+/** `SYID` chunk: story ids in the same order as the `STRS` lengths. */
+const QUILL_CHUNK_SYID = "SYID";
+/** `STRS` chunk: per-story text lengths in UTF-16 code units. */
+const QUILL_CHUNK_STRS = "STRS";
+/** `SYID` payload: an opaque `u32` header (the highest story id in the fixtures), `u32 num`, then `num` × `u32` story ids. */
+const QUILL_SYID_HEADER_BYTES = 8;
+/** `STRS` payload prefix: `u32 num`, `u32 8`, then at +12 `num` × `u32` lengths. */
+const QUILL_STRS_HEADER_BYTES = 12;
+const QUILL_STRS_HEADER_WORD = 8;
+/** Bound on story spans decoded from one SYID/STRS pair. */
+const MAX_QUILL_STORY_SPANS = 4_096;
+
+/** One story's id and its text length in UTF-16 code units, as the Quill chunks declare them. */
+interface QuillStorySpan {
+  readonly storyId: number;
+  readonly length: number;
+}
+
+/**
+ * Pairs the `SYID` story ids with the `STRS` per-story lengths, which Publisher stores in the same
+ * order. Returns `undefined` when either chunk is absent or does not match the documented layout,
+ * when their counts disagree, or when no story carries any length — in which case the caller keeps
+ * the deterministic whole-text fallback rather than guessing a mapping.
+ */
+function decodeQuillStorySpans(
+  chunks: readonly QuillChunk[],
+  stream: Uint8Array,
+): QuillStorySpan[] | undefined {
+  const ordered = [...chunks].sort(
+    (left, right) => left.index - right.index || left.dataOffset - right.dataOffset,
+  );
+  const syid = ordered.find((chunk) => chunk.name === QUILL_CHUNK_SYID);
+  const strs = ordered.find((chunk) => chunk.name === QUILL_CHUNK_STRS);
+  if (syid === undefined || strs === undefined) return undefined;
+  if (syid.dataLength < QUILL_SYID_HEADER_BYTES) return undefined;
+  if (strs.dataLength < QUILL_STRS_HEADER_BYTES) return undefined;
+
+  // The first word is an opaque header value (in the fixtures it is the highest story id); the
+  // count is the second word and the ids follow the 8-byte prefix.
+  const syidCount = readU32At(stream, syid.dataOffset + 4);
+  if (syidCount === undefined) return undefined;
+  if (syidCount === 0) return undefined;
+  if (syidCount > MAX_QUILL_STORY_SPANS) return undefined;
+  if (syid.dataLength < QUILL_SYID_HEADER_BYTES + syidCount * 4) return undefined;
+
+  const strsCount = readU32At(stream, strs.dataOffset);
+  const strsHeaderWord = readU32At(stream, strs.dataOffset + 4);
+  if (strsCount === undefined || strsHeaderWord === undefined) return undefined;
+  if (strsCount !== syidCount || strsHeaderWord !== QUILL_STRS_HEADER_WORD) return undefined;
+  if (strs.dataLength < QUILL_STRS_HEADER_BYTES + strsCount * 4) return undefined;
+
+  const spans: QuillStorySpan[] = [];
+  let totalLength = 0;
+  for (let index = 0; index < syidCount; index += 1) {
+    const storyId = readU32At(stream, syid.dataOffset + QUILL_SYID_HEADER_BYTES + index * 4);
+    const length = readU32At(stream, strs.dataOffset + QUILL_STRS_HEADER_BYTES + index * 4);
+    if (storyId === undefined || length === undefined || storyId === 0) return undefined;
+    totalLength += length;
+    spans.push({ storyId, length });
+  }
+  return totalLength > 0 ? spans : undefined;
+}
+
+/** One recovered story's raw UTF-16 text and the id Publisher gave it. */
+interface QuillStoryText {
+  readonly storyId: number;
+  readonly raw: string;
+}
+
+/**
+ * Splits the concatenated `TEXT` payload at the cumulative UTF-16 code-unit lengths `STRS`
+ * declares, so each slice holds exactly the paragraphs of one story. When the payload is longer
+ * than the declared lengths the excess is appended to the last story (text is never dropped); when
+ * it is shorter the later stories simply come out empty.
+ */
+function splitQuillTextByStory(raw: string, spans: readonly QuillStorySpan[]): QuillStoryText[] {
+  const stories: QuillStoryText[] = [];
+  let offset = 0;
+  for (const span of spans) {
+    const end = Math.min(raw.length, offset + span.length);
+    stories.push({ storyId: span.storyId, raw: raw.slice(offset, end) });
+    offset = end;
+  }
+  if (offset < raw.length && stories.length > 0) {
+    const last = stories[stories.length - 1]!;
+    stories[stories.length - 1] = { storyId: last.storyId, raw: last.raw + raw.slice(offset) };
+  }
+  return stories;
+}
+
+/**
+ * Decodes a `CHNKINK ` content stream into draft pages.
+ *
+ * The chunk directory gives exact text: the fixtures' `TEXT` payloads are continuous UTF-16LE with
+ * `\r` paragraph marks, so the words come out verbatim and paragraph breaks survive. The chunk
+ * stream itself carries no page size — the geometry lives in the separate `Contents` document
+ * stream, which `importPubToDocument` decodes with {@link decodePubPageGeometry} and passes in as
+ * `geometry`. When it is present the pages take the file's own size and the import does not claim
+ * the geometry was approximated; when it is absent (an unreadable or missing document chunk) the
+ * pages fall back to US Letter and `page-geometry-approximated` says so.
+ *
+ * Frame rectangles come from the file's Escher shapes (or the 95/97 `Contents` block fallback),
+ * supplied as `shapeBounds` and converted against the page centre. Each shape carries the story id
+ * of the text it owns. The recovered text is split into stories by the Quill `SYID`/`STRS` chunks
+ * (story ids in the `SYID` order, lengths in UTF-16 code units in the matching `STRS` order) and
+ * each story is placed at the rectangle whose story id matches it. The fallbacks are deterministic
+ * and never drop text:
+ *
+ * - A story whose id matches no rectangle is placed as a stacked frame at the page margin (the
+ *   pre-geometry placement) and `story-shape-unmapped` names the story ids.
+ * - A rectangle whose story id matches no recovered text (or repeats a story id already placed, as
+ *   a chained frame would) stays an empty-but-valid text frame at its own rectangle.
+ * - Without a readable `SYID`/`STRS` pair there is no story-to-shape link, so the whole recovered
+ *   text takes the first rectangle in stream order and the remaining rectangles stay empty.
+ * - When no rectangle is available at all, every story keeps the stacked fallback and
+ *   `frame-geometry-approximated` says so.
+ *
+ * Returns `undefined` when the stream does not carry a readable chunk directory, which hands the
+ * stream back to the fallback scan (and its `page-structure-unknown`).
+ */
+function decodeChunkTextStream(
+  stream: Uint8Array,
+  warnings: PubImportWarning[],
+  warningBudget: { reported: boolean },
+  geometry: PubPageGeometry | undefined,
+  shapeBounds: readonly ShapeBoundsEmu[],
+): DraftPage[] | undefined {
+  const chunks = readChunkDirectory(stream);
+  if (chunks === undefined) return undefined;
+  const pageWidthPt = geometry?.widthPt ?? DEFAULT_PAGE_WIDTH_PT;
+  const pageHeightPt = geometry?.heightPt ?? DEFAULT_PAGE_HEIGHT_PT;
+  const frameRects =
+    geometry === undefined ? [] : shapeBoundsToFrameRects(shapeBounds, pageWidthPt, pageHeightPt);
+
+  const textChunks = chunks
+    .filter((chunk) => chunk.name === QUILL_CHUNK_TEXT)
+    .sort((left, right) => left.index - right.index || left.dataOffset - right.dataOffset);
+  const otherNames = [
+    ...new Set(chunks.filter((c) => c.name !== QUILL_CHUNK_TEXT).map((c) => c.name)),
+  ]
+    .sort()
+    .join(", ");
+  if (otherNames.length > 0) {
+    const geometryDetail =
+      geometry === undefined
+        ? "Publisher's paragraph and character styles and layout tables (the FDPP/FDPC chunks) were not decoded"
+        : frameRects.length > 0
+          ? "the page size and frame rectangles were recovered, but Publisher's paragraph and character styles and layout tables (the FDPP/FDPC chunks) were not decoded"
+          : "the page size was recovered from the document chunk, but Publisher's frame geometry and styles (the FDPP/FDPC chunks) were not decoded";
+    pushWarning(
+      warnings,
+      {
+        code: "chunk-payload-unsupported",
+        message: `The Publisher content stream also holds the chunk types ${otherNames}; they carry styles and layout tables instead of words, and are not decoded: ${geometryDetail}, so the imported text is placed without its original formatting.`,
+        pageIndex: 0,
+      },
+      warningBudget,
+    );
+  }
+  if (geometry === undefined) {
+    pushWarning(
+      warnings,
+      {
+        code: "page-geometry-approximated",
+        message:
+          "The file's text was recovered from its Quill TEXT chunks, but no readable page geometry (a Contents DOCUMENT chunk) was found: the text is placed as stacked frames on a US Letter page, so the original page size, frame positions and page count are not reproduced.",
+        pageIndex: 0,
+      },
+      warningBudget,
+    );
+  }
+
+  const decoder = new TextDecoder("utf-16le");
+  const pages: DraftPage[] = [
+    { widthPt: pageWidthPt, heightPt: pageHeightPt, frames: [], images: [] },
+  ];
+  let page = pages[0]!;
+  let yPt = DEFAULT_MARGIN_PT;
+  let carried = 0;
+  let truncationReported = false;
+  let frameGeometryApproximated = false;
+
+  // The STRS lengths are cumulative over the whole TEXT payload, not per chunk, so decode every
+  // TEXT chunk in directory order into one string before splitting it by story.
+  let combinedRaw = "";
+  for (const chunk of textChunks) {
+    combinedRaw += decoder.decode(
+      stream.subarray(chunk.dataOffset, chunk.dataOffset + chunk.dataLength),
+    );
+  }
+
+  const spans = decodeQuillStorySpans(chunks, stream);
+
+  /** Turns one story's raw text into trimmed paragraphs under the shared character budget. */
+  const addStoryText = (
+    table: Map<number, { runs: DraftRun[]; lines: number }>,
+    storyId: number,
+    raw: string,
+  ): void => {
+    const paragraphs = cleanChunkText(raw)
+      .split("\n")
+      .map((paragraph) => paragraph.trimEnd());
+    while (paragraphs.length > 0 && paragraphs[0] === "") paragraphs.shift();
+    while (paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === "") paragraphs.pop();
+    if (paragraphs.length === 0) return;
+    const existing = table.get(storyId);
+    const runs: DraftRun[] = existing === undefined ? [] : [...existing.runs];
+    let lines = existing?.lines ?? 0;
+    for (const paragraph of paragraphs) {
+      const remaining = MAX_CHUNK_TEXT_CHARS - carried;
+      if (remaining <= 0) {
+        if (!truncationReported) {
+          truncationReported = true;
+          pushWarning(
+            warnings,
+            {
+              code: "content-truncated",
+              message: `The recovered text passed ${MAX_CHUNK_TEXT_CHARS} characters, so the remaining TEXT was dropped.`,
+              pageIndex: 0,
+            },
+            warningBudget,
+          );
+        }
+        break;
+      }
+      const text = paragraph.slice(0, remaining);
+      carried += text.length;
+      lines += Math.max(1, Math.ceil(text.length / CHUNK_TEXT_CHARS_PER_LINE));
+      // An empty paragraph is a blank line: it advances the layout but carries no run, because a
+      // run with no characters would be dropped later anyway.
+      if (text.length > 0) runs.push({ text, bold: false, italic: false, underline: false });
+    }
+    if (runs.length > 0) table.set(storyId, { runs, lines });
+  };
+
+  const storyTexts = new Map<number, { runs: DraftRun[]; lines: number }>();
+  const storyOrder: number[] = [];
+  if (spans !== undefined) {
+    for (const story of splitQuillTextByStory(combinedRaw, spans)) {
+      if (!storyOrder.includes(story.storyId)) storyOrder.push(story.storyId);
+      addStoryText(storyTexts, story.storyId, story.raw);
+    }
+  } else if (combinedRaw.length > 0) {
+    // No story map: one unnamed story holding the whole payload (id 0 cannot collide with a shape,
+    // whose story id is always positive).
+    storyOrder.push(0);
+    addStoryText(storyTexts, 0, combinedRaw);
+  }
+
+  const hasText = storyTexts.size > 0;
+  const usedStoryIds = new Set<number>();
+  const unmatchedStoryIds: number[] = [];
+
+  if (hasText && frameRects.length > 0) {
+    // Rectangles keep the file's stream order. With a story map each rectangle takes the runs of
+    // the story it declares; its story is spent after the first frame so a chained second frame
+    // stays empty rather than duplicating the words. Without a story map the whole text takes the
+    // first rectangle.
+    for (const rect of frameRects) {
+      let runs: DraftRun[] = [];
+      if (spans !== undefined) {
+        if (rect.storyId !== undefined && !usedStoryIds.has(rect.storyId)) {
+          runs = storyTexts.get(rect.storyId)?.runs ?? [];
+          if (runs.length > 0) usedStoryIds.add(rect.storyId);
+        }
+      } else if (usedStoryIds.size === 0) {
+        runs = storyTexts.get(0)?.runs ?? [];
+        usedStoryIds.add(0);
+      }
+      pages[0]!.frames.push({
+        xPt: rect.xPt,
+        yPt: rect.yPt,
+        widthPt: rect.widthPt,
+        heightPt: rect.heightPt,
+        runs,
+      });
+    }
+    if (spans !== undefined) {
+      for (const storyId of storyOrder) {
+        if (storyTexts.has(storyId) && !usedStoryIds.has(storyId)) unmatchedStoryIds.push(storyId);
+      }
+    }
+  } else if (hasText) {
+    // No rectangle came from the file: every story keeps the stacked placement and the warning
+    // below says the geometry was approximated.
+    for (const storyId of storyOrder) {
+      if (storyTexts.has(storyId)) unmatchedStoryIds.push(storyId);
+    }
+    frameGeometryApproximated = true;
+  }
+
+  // Stories with no owning rectangle are placed as stacked frames at the page margin, in story
+  // order, rather than dropped.
+  for (const storyId of unmatchedStoryIds) {
+    const text = storyTexts.get(storyId);
+    if (text === undefined) continue;
+    const available = page.heightPt - DEFAULT_MARGIN_PT - DEFAULT_MARGIN_PT;
+    const heightPt = Math.min(available, Math.max(1, CHUNK_TEXT_LINE_PT * text.lines + 6));
+    if (page.frames.length > 0 && yPt + heightPt > page.heightPt - DEFAULT_MARGIN_PT) {
+      page = { widthPt: page.widthPt, heightPt: page.heightPt, frames: [], images: [] };
+      pages.push(page);
+      yPt = DEFAULT_MARGIN_PT;
+    }
+    page.frames.push({
+      xPt: DEFAULT_MARGIN_PT,
+      yPt,
+      widthPt: Math.max(1, page.widthPt - DEFAULT_MARGIN_PT * 2),
+      heightPt,
+      runs: text.runs,
+    });
+    yPt += heightPt + 12;
+  }
+
+  // Only a story that had a rectangle available and found none is reported this way; when the
+  // file had no rectangles at all the `frame-geometry-approximated` warning already covers it.
+  if (frameRects.length > 0 && unmatchedStoryIds.length > 0) {
+    pushWarning(
+      warnings,
+      {
+        code: "story-shape-unmapped",
+        message: `The file's story ${unmatchedStoryIds.length === 1 ? "id" : "ids"} ${unmatchedStoryIds.join(", ")} ${unmatchedStoryIds.length === 1 ? "owns" : "own"} text in its TEXT chunk but no shape rectangle declares ${unmatchedStoryIds.length === 1 ? "it" : "them"}, so that text is placed as a stacked frame at the page margin rather than where Publisher put it.`,
+        pageIndex: 0,
+      },
+      warningBudget,
+    );
+  }
+  if (frameGeometryApproximated) {
+    pushWarning(
+      warnings,
+      {
+        code: "frame-geometry-approximated",
+        message:
+          "The file's shape rectangles could not be read from its Escher or Contents records, so the recovered text is placed as stacked frames rather than where Publisher put it.",
+        pageIndex: 0,
+      },
+      warningBudget,
+    );
+  }
+
+  if (pages.every((draft) => draft.frames.length === 0)) {
+    pushWarning(
+      warnings,
+      {
+        code: "empty-page",
+        message:
+          "The Publisher content stream carries no TEXT chunk with characters, so no text could be placed.",
+        pageIndex: 0,
+      },
+      warningBudget,
+    );
+  }
+  return pages;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Document assembly
 // ---------------------------------------------------------------------------------------------
 
@@ -1592,7 +2655,11 @@ export function importPubToDocument(
 
   const warnings: PubImportWarning[] = [];
   const warningBudget = { reported: false };
-  const container = openCompoundFile(bytes);
+  const container = openCompoundFile(bytes, {
+    ...(options.maxTotalStreamBytes === undefined
+      ? {}
+      : { maxTotalStreamBytes: options.maxTotalStreamBytes }),
+  });
 
   const contentStreams = container
     .streams()
@@ -1618,9 +2685,40 @@ export function importPubToDocument(
     );
   }
 
+  // Read each content stream once, so the chunk-magic probe and the decode below share one read
+  // (every read is charged to the container's extraction budget).
+  const loaded = contentStreams.map((stream) => ({
+    path: stream.path,
+    data: container.readStream(stream.path),
+  }));
+  // Page size lives in the `Contents` document stream (the DOCUMENT chunk / DOCUMENT_SIZE block),
+  // not in the `CHNKINK ` stream that carries the words. Read it once, from the first content
+  // stream that has one, so the chunk decoder can size the pages the way Publisher did. A file
+  // with no readable geometry keeps the US Letter fallback and its `page-geometry-approximated`.
+  let pageGeometry: PubPageGeometry | undefined;
+  for (const stream of loaded) {
+    if (stream.data === undefined) continue;
+    pageGeometry = decodePubPageGeometry(stream.data);
+    if (pageGeometry !== undefined) break;
+  }
+
+  // Frame rectangles live in the Escher stream, or for 95/97 files without one in `Contents`
+  // records. Decode them once from the container/loaded streams so the chunk decoder can place the
+  // text frames the way Publisher did; a file with none keeps the stacked fallback and its
+  // `frame-geometry-approximated`.
+  const shapeBounds = decodePubShapeBounds(container, loaded);
+
+  // A `CHNKINK ` stream is the authoritative Publisher 2000+ content. Publisher 98 files such as
+  // `Sample98.pub` keep both that stream and a legacy root `Contents` stream whose bytes are a
+  // duplicate of the same story; importing both would place the words twice and scan the legacy
+  // copy as unknown structure, so the legacy copy is named and skipped instead.
+  const hasChunkStream = loaded.some(
+    (stream) => stream.data !== undefined && isChunkStream(stream.data),
+  );
+
   const pages: DraftPage[] = [];
-  for (const stream of contentStreams) {
-    const data = container.readStream(stream.path);
+  for (const stream of loaded) {
+    const data = stream.data;
     if (data === undefined) continue;
     if (data.length === 0) {
       pushWarning(
@@ -1634,12 +2732,47 @@ export function importPubToDocument(
       );
       continue;
     }
-    const records = walkQuillRecords(data);
-    const decoded =
-      records === undefined
-        ? scanTextFallback(data, warnings, warningBudget)
-        : decodeQuillStream(data, records, warnings, warningBudget);
-    for (const page of decoded) {
+    if (hasChunkStream && !isChunkStream(data)) {
+      pushWarning(
+        warnings,
+        {
+          code: "stream-ignored",
+          message: `The content stream "${stream.path}" duplicates page content that this file also carries as a Quill chunk stream; the chunk text was imported instead and this copy was not scanned.`,
+        },
+        warningBudget,
+      );
+      continue;
+    }
+    const chunkPages = isChunkStream(data)
+      ? decodeChunkTextStream(data, warnings, warningBudget, pageGeometry, shapeBounds)
+      : undefined;
+    if (chunkPages !== undefined) {
+      for (const page of chunkPages) {
+        if (pages.length >= MAX_IMPORTED_PAGES) break;
+        pages.push(page);
+      }
+      continue;
+    }
+    const walk = walkQuillRecords(data);
+    if (walk === undefined) {
+      for (const page of scanTextFallback(data, warnings, warningBudget)) {
+        if (pages.length >= MAX_IMPORTED_PAGES) break;
+        pages.push(page);
+      }
+      continue;
+    }
+    if (walk.truncated) {
+      pushWarning(
+        warnings,
+        {
+          code: "content-truncated",
+          message: `The content stream "${stream.path}" holds more than ${MAX_QUILL_RECORDS} records; only the first ${MAX_QUILL_RECORDS} were read, so later pages and objects are missing.`,
+          pageIndex: Math.max(0, pages.length - 1),
+        },
+        warningBudget,
+      );
+    }
+    for (const page of decodeQuillStream(data, walk.records, warnings, warningBudget)) {
       if (pages.length >= MAX_IMPORTED_PAGES) break;
       pages.push(page);
     }

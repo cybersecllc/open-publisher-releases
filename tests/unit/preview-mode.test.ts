@@ -202,15 +202,23 @@ describe("Preview Mode — where it is wired", () => {
     ).toMatch(/event\.defaultPrevented\) return;[\s\S]{0,120}clearSelection/);
   });
 
-  it("is a toolbar button bound to the same store action", async () => {
+  it("is a toolbar control bound to the same store action", async () => {
     const toolbar = await source("components", "Toolbar.tsx");
-    expect(toolbar, "the toolbar has no Preview button").toContain('data-testid="toggle-preview"');
-    expect(toolbar, "the Preview button does not report its pressed state").toMatch(
+    expect(toolbar, "the toolbar has no Preview toggle").toContain('data-testid="toggle-preview"');
+    expect(toolbar, "the Preview toggle does not report its pressed state").toMatch(
       /data-testid="toggle-preview"[\s\S]{0,160}aria-pressed=\{previewMode\}/,
     );
-    expect(toolbar, "the Preview button does not toggle the store flag").toMatch(
-      /data-testid="toggle-preview"[\s\S]{0,400}setPreviewMode\(!previewMode\)/,
+    // The toggle lives in the `View ▾` popover (#582), so it presses the handler the toolbar passes
+    // down rather than reaching into the store itself.
+    expect(toolbar, "the Preview toggle is not wired to the View menu's handler").toMatch(
+      /data-testid="toggle-preview"[\s\S]{0,400}onClick=\{onPreview\}/,
     );
+    // …and that handler is still the one store action the `W` chord runs.
+    expect(toolbar, "Preview is not bound to the store flag").toMatch(
+      /onPreview=\{\(\) => setPreviewMode\(!previewMode\)\}/,
+    );
+    // The control is behind a trigger, not gone: the popover that holds it is on the bar.
+    expect(toolbar, "the toolbar has no View popover trigger").toContain('data-testid="view-menu"');
   });
 
   it("cannot trap the user: the exit control is outside the hidden chrome", async () => {

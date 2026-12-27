@@ -155,6 +155,7 @@ export interface TableInspectorActions {
   mergeCells(anchor: TableCellAddress, span: TableSpanExtent): void;
   splitCell(row: number, column: number): void;
   setAppearance(patch: TableAppearancePatch): void;
+  setHeaderRows(headerRows: number): void;
 }
 
 /**
@@ -190,6 +191,8 @@ export function createTableInspectorActions(options: {
     splitCell: (row, column) =>
       executeCommand({ type: "SplitTableCell", ...target(), row, column }),
     setAppearance: (patch) => executeCommand({ type: "SetTableAppearance", ...target(), ...patch }),
+    setHeaderRows: (headerRows) =>
+      executeCommand({ type: "SetTableHeaderRows", ...target(), headerRows }),
   };
 }
 
@@ -360,6 +363,27 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
             const parsed = parseNumber(event.target.value);
             if (parsed === null) return;
             resize(table.rows, parsed);
+          }}
+          className={NUMBER_INPUT}
+        />
+      </label>
+
+      {/* #637: leading rows tagged `/TH` inside `/THead` in the accessible PDF structure tree. */}
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-neutral-400">Header rows</span>
+        <input
+          data-testid="table-header-rows"
+          aria-label="Table header row count"
+          type="number"
+          min={0}
+          max={table.rows}
+          step={1}
+          disabled={locked}
+          value={table.headerRows ?? 0}
+          onChange={(event) => {
+            const parsed = parseNumber(event.target.value);
+            if (parsed === null) return;
+            actions.setHeaderRows(Math.min(table.rows, Math.max(0, Math.round(parsed))));
           }}
           className={NUMBER_INPUT}
         />
@@ -639,10 +663,10 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
         </label>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-neutral-400">Border colour</span>
+          <span className="text-neutral-400">Border color</span>
           <input
             data-testid="table-border-colour"
-            aria-label="Table border colour"
+            aria-label="Table border color"
             type="color"
             disabled={locked}
             value={table.borderColor.slice(0, 7)}
@@ -656,7 +680,7 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
           <div className="flex items-center gap-1">
             <input
               data-testid="table-header-fill"
-              aria-label="Header row fill colour"
+              aria-label="Header row fill color"
               type="color"
               disabled={locked}
               value={table.headerRowFill?.slice(0, 7) ?? "#ffffff"}
@@ -682,7 +706,7 @@ export function TableInspector({ table, pageId, locked }: TableInspectorProps) {
           <div className="flex items-center gap-1">
             <input
               data-testid="table-alternating-fill"
-              aria-label="Alternating row fill colour"
+              aria-label="Alternating row fill color"
               type="color"
               disabled={locked}
               value={table.alternatingRowFill?.slice(0, 7) ?? "#ffffff"}

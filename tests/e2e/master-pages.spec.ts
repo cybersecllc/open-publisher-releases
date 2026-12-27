@@ -197,8 +197,14 @@ test("master-edit mode edits the master's text through the command engine", asyn
   await expect(editor).toHaveValue("Page {{pageNumber}} of {{pageCount}}");
 
   await editor.fill("Page {{pageNumber}}");
+  // Page numbers live on the Inspector's Page tab (#584); master-edit offers Master | Page | Design.
+  await page.getByTestId("inspector-tab-page").click();
   await expect(page.getByTestId("page-number-template")).toHaveText("Page {{pageNumber}}");
   await expect(page.getByTestId("page-number-value")).toHaveText("Page 1");
+
+  // Back to Master so the inline editor is mounted again: the Master panel unmounts when another
+  // Inspector tab (#584) is active, and the undo below runs on the document history, not the textarea.
+  await page.getByTestId("inspector-tab-master").click();
 
   // Leave the textarea (it owns native undo) and walk the document history instead. The heading is
   // the neutral target: the Masters panel that hosted `master-page-count` is unmounted while Layers
@@ -206,6 +212,8 @@ test("master-edit mode edits the master's text through the command engine", asyn
   await page.getByTestId("studio-layers").getByRole("heading", { name: "Layers" }).click();
   await expect(editor).not.toBeFocused();
   await page.keyboard.press("Control+z");
+  // The template field lives on the Page tab (#584); switch back to read it after the undo.
+  await page.getByTestId("inspector-tab-page").click();
   await expect(page.getByTestId("page-number-template")).toHaveText(
     "Page {{pageNumber}} of {{pageCount}}",
   );

@@ -21,6 +21,12 @@
  */
 
 import { desktopBridge, type OpubDesktopBridge } from "../io/desktop.js";
+import {
+  announcePrint,
+  printFailedAnnouncement,
+  printFinishedAnnouncement,
+  type PrintNotifier,
+} from "./printFeedback.js";
 
 /** Which path printed. Also what the tests assert on. */
 export type PrintRoute = "native" | "browser";
@@ -53,19 +59,32 @@ function nativePrinter(bridge: OpubDesktopBridge | null): (() => Promise<void>) 
  * A bridge that exists but carries no `print` — an older bridge, or a partially stubbed one — falls
  * through to the browser path rather than failing: a print request should never dead-end because a
  * capability probe was incomplete.
+ *
+ * Every attempt ends in one toast (#589): `printFeedback.ts` owns the copy, so a finished print
+ * says so and points at `Export…` for bleed/booklet work, and a failed one names the reason. The
+ * error is still rethrown — the toast is a report, not a swallowed failure — and `notify` is
+ * injectable so a test can read the message instead of painting it.
  */
 export async function printDocument(
   host?: PrintHost,
   bridge: OpubDesktopBridge | null = desktopBridge(),
+  notify?: PrintNotifier,
 ): Promise<PrintRoute> {
-  const native = nativePrinter(bridge);
-  if (native !== null) {
-    await native();
-    return "native";
-  }
+  try {
+    const native = nativePrinter(bridge);
+    if (native !== null) {
+      await native();
+      announcePrint(printFinishedAnnouncement("native"), notify);
+      return "native";
+    }
 
-  const view = host ?? (globalThis as { window?: PrintHost }).window;
-  if (view === undefined || typeof view.print !== "function") throw new PrintUnavailableError();
-  view.print();
-  return "browser";
+    const view = host ?? (globalThis as { window?: PrintHost }).window;
+    if (view === undefined || typeof view.print !== "function") throw new PrintUnavailableError();
+    view.print();
+    announcePrint(printFinishedAnnouncement("browser"), notify);
+    return "browser";
+  } catch (error) {
+    announcePrint(printFailedAnnouncement(error), notify);
+    throw error;
+  }
 }

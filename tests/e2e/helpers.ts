@@ -282,6 +282,33 @@ export async function openMastersPanel(page: Page): Promise<void> {
   await expect(page.getByTestId("master-pages-panel")).toBeVisible();
 }
 
+/**
+ * Opens the top toolbar's `View ▾` popover (#582) and leaves it open.
+ *
+ * The five view toggles and the Units selector moved in there, so a spec that presses one of them
+ * clicks this trigger first. The popover is a disclosure, not a menu: clicking a toggle does not
+ * close it, which is why the same open serves several toggles in a row.
+ */
+export async function openViewMenu(page: Page): Promise<void> {
+  const trigger = page.getByTestId("view-menu");
+  await expect(trigger).toBeVisible();
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+  await expect(page.getByTestId("view-options")).toBeVisible();
+}
+
+/**
+ * Opens the top toolbar's `Tools ▾` menu (#582) and leaves it open.
+ *
+ * Find, Check spelling, Keyboard shortcuts and Brand Kit moved behind this trigger. The menu closes
+ * itself when an item is chosen, so every activation needs its own call.
+ */
+export async function openToolsMenu(page: Page): Promise<void> {
+  const trigger = page.getByTestId("tools-menu");
+  await expect(trigger).toBeVisible();
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+  await expect(page.getByTestId("tools-menu-items")).toBeVisible();
+}
+
 /** Collects console errors and uncaught exceptions for the run-wide zero-error invariant. */
 export function collectConsoleErrors(page: Page): string[] {
   const errors: string[] = [];

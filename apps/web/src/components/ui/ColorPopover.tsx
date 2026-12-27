@@ -128,7 +128,7 @@ export function ColorPopover({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        title={`${label}: ${value ?? "None"} — choose a colour`}
+        title={`${label}: ${value ?? "None"} — choose a color`}
         onClick={() => onOpenChange(!open)}
         className="flex h-5 w-8 items-center justify-center overflow-hidden rounded border border-neutral-600 disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -145,7 +145,7 @@ export function ColorPopover({
       {open && (
         <div
           role="dialog"
-          aria-label={`${label} colour`}
+          aria-label={`${label} color`}
           data-testid={testId === undefined ? undefined : `${testId}-popover`}
           onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
             if (!isPopoverCloseKey(event.key)) return;
@@ -154,12 +154,12 @@ export function ColorPopover({
             event.stopPropagation();
             onOpenChange(false);
           }}
-          className="absolute top-full right-0 z-20 mt-1 flex w-56 flex-col gap-2 rounded border border-neutral-600 bg-neutral-800 p-2 shadow-lg"
+          className="absolute top-full right-0 z-20 mt-1 flex w-56 flex-col gap-2 rounded border border-neutral-600 bg-neutral-800 p-2 whitespace-normal shadow-lg"
         >
           <span className="flex items-center gap-2">
             <input
               type="color"
-              aria-label={`${label} colour wheel`}
+              aria-label={`${label} color wheel`}
               value={value ?? "#000000"}
               onChange={(event) => {
                 const hex = normalizeHexColor(event.currentTarget.value);
@@ -253,14 +253,14 @@ export function ColorPopover({
             {brandSwatch === null ? (
               <span
                 className="text-[11px] text-neutral-400"
-                title="Connect a Brand Kit to pin its colours here"
+                title="Connect a Brand Kit to pin its colors here"
               >
                 not connected
               </span>
             ) : (
               <button
                 type="button"
-                aria-label={`Use brand colour ${brandSwatch}`}
+                aria-label={`Use brand color ${brandSwatch}`}
                 aria-pressed={value === brandSwatch}
                 onClick={() => onChange(brandSwatch)}
                 style={{ backgroundColor: brandSwatch }}

@@ -236,7 +236,7 @@ export function paletteSwapPreview(
   };
 }
 
-/** `12 fills, 3 strokes and 2 text colours` — the preview's one-line description. */
+/** `12 fills, 3 strokes and 2 text colors` — the preview's one-line description. */
 export function summarizeSwap(summary: PaletteSwapSummary): string {
   const parts: string[] = [];
   const push = (count: number, singular: string, plural: string): void => {
@@ -245,9 +245,9 @@ export function summarizeSwap(summary: PaletteSwapSummary): string {
   push(summary.fills, "fill", "fills");
   push(summary.strokes, "stroke", "strokes");
   push(summary.gradients, "gradient", "gradients");
-  push(summary.text, "text colour", "text colours");
+  push(summary.text, "text color", "text colors");
   push(summary.styles, "named style", "named styles");
-  if (parts.length === 0) return "Nothing in this document uses those colours.";
+  if (parts.length === 0) return "Nothing in this document uses those colors.";
   if (parts.length === 1) return parts[0]!;
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }

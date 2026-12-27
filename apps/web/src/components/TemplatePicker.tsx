@@ -3,6 +3,7 @@ import type { LayoutResult } from "@opub/layout";
 import {
   TEMPLATE_MANIFEST,
   createTemplate,
+  type TemplateFamily,
   type TemplateId,
   type TemplateManifestEntry,
 } from "@opub/templates";
@@ -20,7 +21,7 @@ import { useModalFocus } from "../a11y/dialogFocus.js";
 import { PageCanvas } from "../canvas/PageCanvas.js";
 import { useFontRegistry } from "../hooks/useBundledFonts.js";
 import { describeOpubError } from "../io/errors.js";
-import { downloadBytes, readFileBytes } from "../io/files.js";
+import { readFileBytes } from "../io/files.js";
 import { useIoStore } from "../io/index.js";
 import {
   clearRecentDocumentsEverywhere,
@@ -29,9 +30,9 @@ import {
   type RecentDocumentEntry,
 } from "../io/recentDocuments.js";
 import { openRecentDocument, replaceDocumentWhenClean } from "../io/session.js";
-import { showToast } from "../state/toastStore.js";
 import { RecentDocumentsRow } from "./RecentDocumentsMenu.js";
 import {
+  CUSTOM_TEMPLATE_GROUP_ID,
   customTemplateKey,
   customTemplateRow,
   groupTemplatePickerRows,
@@ -45,11 +46,14 @@ import {
   reviveCustomTemplate,
   type CustomTemplateRecord,
 } from "../templates/customTemplates.js";
+import { templateFileName } from "../templates/portableTemplates.js";
 import {
-  exportTemplateFile,
-  importTemplateFile,
-  templateFileName,
-} from "../templates/portableTemplates.js";
+  importTemplateFromDesktop,
+  importTemplateFromPicker,
+  saveTemplateFile,
+  templateOpenBridge,
+  type TemplateImportResult,
+} from "../templates/portableTransfer.js";
 import { executeTemplateCommand } from "../templates/commands.js";
 import { cloneDocument, layoutTemplatePreview } from "../templates/preview.js";
 import { previewAssetUrls } from "../templates/previewAssets.js";
@@ -70,10 +74,158 @@ import {
  *
  * The modal is gated on the shared font registry: without it there is no layout and therefore no
  * preview, so the card grid waits (the E2E convention is the same 30 s ceiling as `openEditor`).
+ *
+ * The gallery (#587) is a shop window, so it leads with the designs that show what the editor
+ * paints: `All` renders the {@link FEATURED_TEMPLATE_IDS} cards in a leading `Featured` section and
+ * then the manifest's family groups, and a category pill filters those same rows. A double-click on
+ * a card runs the very closure the Create button runs, so "start with this design" is one code path
+ * whether it came from a click on the button or from the card itself.
  */
 
 /** The picker needs the same cold-runner headroom as the editor's font gate (30 s). */
 export const TEMPLATE_PICKER_FONT_TIMEOUT_MS = 30_000;
+
+/**
+ * The designs the gallery leads with (#587).
+ *
+ * A first run used to open on two blank white pages: correct, and the least persuasive possible
+ * shop window. These are the templates that show what the editor paints — colour, type, bleeds —
+ * and the picker puts them in a `Featured` section above the family groups. The ids are stable
+ * manifest ids; an id the manifest no longer ships simply contributes no card.
+ */
+export const FEATURED_TEMPLATE_IDS: readonly string[] = [
+  "tri-fold-brochure",
+  "newsletter",
+  "event-flyer",
+  "social-promo-square",
+  "certificate",
+  "greeting-card",
+];
+
+/** Group id and label for the leading section, so it is addressable like any family group. */
+export const FEATURED_SECTION_ID = "featured";
+export const FEATURED_SECTION_LABEL = "Featured";
+
+/** One filter pill. */
+export interface TemplateCategory {
+  readonly id: TemplateCategoryId;
+  readonly label: string;
+  /**
+   * The manifest families the pill keeps. `null` keeps every built-in row (`all`, `featured`);
+   * `customOnly` pills ignore families and show the saved templates instead.
+   */
+  readonly families: readonly TemplateFamily[] | null;
+  /** True for "My Templates": the saved cards, and nothing else. */
+  readonly customOnly?: boolean;
+}
+
+/** The pill ids, in display order. */
+export type TemplateCategoryId =
+  | "all"
+  | "featured"
+  | "brochures"
+  | "flyers"
+  | "newsletters"
+  | "cards-labels"
+  | "social"
+  | "blank"
+  | "mine";
+
+/**
+ * The pills, in display order (#587).
+ *
+ * A pill filters the same rows the gallery already renders — it is not a second template list, so a
+ * template cannot appear under a pill the manifest does not put it in. `Featured` is a selection of
+ * families rather than a family: it names the ids above, and `All` lifts that same selection to the
+ * top before the family sections, which is how "leads with the colourful designs" is spelled here.
+ */
+export const TEMPLATE_CATEGORIES: readonly TemplateCategory[] = [
+  { id: "all", label: "All", families: null },
+  { id: "featured", label: "Featured", families: null },
+  { id: "brochures", label: "Brochures", families: ["brochure"] },
+  { id: "flyers", label: "Flyers", families: ["flyer"] },
+  { id: "newsletters", label: "Newsletters", families: ["newsletter"] },
+  {
+    id: "cards-labels",
+    label: "Cards & Labels",
+    families: ["business-card", "greeting-card", "postcard", "name-badge", "label", "certificate"],
+  },
+  { id: "social", label: "Social", families: ["social"] },
+  { id: "blank", label: "Blank", families: ["blank"] },
+  { id: "mine", label: "My Templates", families: null, customOnly: true },
+];
+
+/** True when `row` is one of the {@link FEATURED_TEMPLATE_IDS}. */
+export function isFeaturedTemplate(row: TemplatePickerRow): boolean {
+  return row.source === "builtin" && FEATURED_TEMPLATE_IDS.includes(row.id);
+}
+
+/** The featured cards, in {@link FEATURED_TEMPLATE_IDS} order rather than manifest order. */
+export function featuredTemplateRows(
+  rows: readonly TemplatePickerRow[],
+): readonly TemplatePickerRow[] {
+  const byId = new Map(rows.filter(isFeaturedTemplate).map((row) => [row.id, row]));
+  return FEATURED_TEMPLATE_IDS.flatMap((id) => {
+    const row = byId.get(id);
+    return row === undefined ? [] : [row];
+  });
+}
+
+/**
+ * The sections one pill renders, in display order.
+ *
+ * - `mine` is the saved cards' own group, unchanged.
+ * - `featured` is a single leading section of the featured cards.
+ * - every other pill keeps the manifest's family groups, filtered by its families; `all` additionally
+ *   lifts the featured cards into a leading `Featured` section and leaves them out of the family
+ *   groups below, so each template appears exactly once.
+ *
+ * A pill with no matches renders no sections at all, which is what lets the dialog say so instead of
+ * showing an empty grid.
+ */
+export function templateCategorySections(
+  groups: readonly TemplatePickerGroup[],
+  category: TemplateCategoryId,
+): readonly TemplatePickerGroup[] {
+  const definition = TEMPLATE_CATEGORIES.find((candidate) => candidate.id === category);
+  // An id the gallery does not know is an empty selection, not "show everything": the pills are the
+  // only writer of `category`, so a miss means a stale pill and the honest answer is no sections.
+  if (definition === undefined) return [];
+  if (definition.customOnly === true) {
+    return groups.filter((group) => group.id === CUSTOM_TEMPLATE_GROUP_ID);
+  }
+
+  const allRows = groups.flatMap((group) => group.rows);
+  if (definition.id === "featured") {
+    return [
+      {
+        id: FEATURED_SECTION_ID,
+        label: FEATURED_SECTION_LABEL,
+        rows: [...featuredTemplateRows(allRows)],
+      },
+    ];
+  }
+
+  // "All" leads with the featured cards; every other family pill is a plain filter.
+  const leading = definition.id === "all" ? featuredTemplateRows(allRows) : [];
+  const leadingKeys = new Set(leading.map((row) => row.key));
+  const families = definition.families;
+
+  const rest = groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => {
+        if (leadingKeys.has(row.key)) return false;
+        if (families === null) return true;
+        return row.family !== null && families.includes(row.family);
+      }),
+    }))
+    .filter((group) => group.rows.length > 0);
+
+  return leading.length === 0
+    ? rest
+    : [{ id: FEATURED_SECTION_ID, label: FEATURED_SECTION_LABEL, rows: [...leading] }, ...rest];
+}
 
 interface PickerItem {
   readonly row: TemplatePickerRow;
@@ -195,12 +347,15 @@ function TemplateCard({
   selected,
   autofocus,
   onSelect,
+  onActivate,
   onExport,
 }: {
   readonly item: PickerItem;
   readonly selected: boolean;
   readonly autofocus?: boolean;
   readonly onSelect: (key: string) => void;
+  /** Double-click: select this card and start the document in one gesture (#587). */
+  readonly onActivate: (key: string) => void;
   /** Present for custom cards only: offers the template as a portable file (issue #198). */
   readonly onExport?: (item: PickerItem) => void;
 }) {
@@ -215,6 +370,8 @@ function TemplateCard({
         data-autofocus={autofocus === true ? true : undefined}
         aria-pressed={selected}
         onClick={() => onSelect(item.row.key)}
+        onDoubleClick={() => onActivate(item.row.key)}
+        title={`${item.row.title} — double-click to start with this design`}
         className={`flex w-full flex-col overflow-hidden rounded border text-left transition ${
           selected
             ? "border-indigo-400 bg-neutral-700 ring-1 ring-indigo-400"
@@ -228,9 +385,14 @@ function TemplateCard({
           <span data-testid="template-row-title" className="text-xs font-medium text-neutral-100">
             {item.row.title}
           </span>
+          {/* `whitespace-normal` is load-bearing (#607): the dialog is mounted inside the toolbar
+              `<header>`, whose `whitespace-nowrap` is intentional for the toolbar row, and a dialog
+              inherits text properties from where it sits in the DOM. Without this the description
+              cannot wrap, so `line-clamp-2` never clamps and the text is cut mid-word at the card
+              edge. Resetting it here keeps the toolbar's nowrap and every other dialog untouched. */}
           <span
             data-testid="template-row-description"
-            className="line-clamp-2 text-[11px] leading-snug text-neutral-300"
+            className="line-clamp-2 text-[11px] leading-snug whitespace-normal text-neutral-300"
           >
             {item.row.description}
           </span>
@@ -247,7 +409,7 @@ function TemplateCard({
           data-testid="template-export"
           data-template-id={item.row.id}
           className="self-end rounded border border-neutral-600 px-2 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-700"
-          onClick={() => onExport(item)}
+          onClick={() => void onExport(item)}
         >
           Export .opub-template
         </button>
@@ -268,6 +430,9 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
   const [customs, setCustoms] = useState<PickerItem[]>([]);
   const [customsLoaded, setCustomsLoaded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // Gallery filter (#587). Every open starts on "All", so a user who left the picker on "Blank"
+  // does not have to remember to clear it before they can find a brochure again.
+  const [category, setCategory] = useState<TemplateCategoryId>("all");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Portable-file failures keep the two-part dialog copy (`title` + plain-language `message`) so a
@@ -299,6 +464,7 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
     setError(null);
     setTransferError(null);
     setBusy(false);
+    setCategory("all");
     setSelectedKey((current) => current ?? builtins[0]?.row.key ?? null);
 
     void (async () => {
@@ -357,6 +523,9 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
     return map;
   }, [builtins, customs]);
 
+  /** The sections the selected pill shows (#587). `groups` is still the unfiltered truth. */
+  const sections = useMemo(() => templateCategorySections(groups, category), [groups, category]);
+
   const selected = selectedKey === null ? undefined : itemsByKey.get(selectedKey);
 
   if (!open) return null;
@@ -400,13 +569,29 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
    * Choosing a card replaces the open document, so a document with unsaved edits asks first
    * (issue #203): the prompt's Discard runs this same closure, Save writes the `.opub` before the
    * template loads, and Cancel leaves the current document and this picker exactly as they are.
+   *
+   * Both gestures go through here — the Create button and a card double-click (#587) — so
+   * "start with this design" cannot mean two different things depending on how it was asked for.
    */
-  const onCreate = () => {
-    if (selected === undefined || busy) return;
+  const createItem = (item: PickerItem) => {
+    if (busy) return;
     replaceDocumentWhenClean(
-      `the “${selected.row.title}” template`,
-      () => void createFromTemplate(selected),
+      `the “${item.row.title}” template`,
+      () => void createFromTemplate(item),
     );
+  };
+
+  const onCreate = () => {
+    if (selected === undefined) return;
+    createItem(selected);
+  };
+
+  /** Double-click on a card (#587): select it and start the document in the same gesture. */
+  const onActivate = (key: string) => {
+    const item = itemsByKey.get(key);
+    if (item === undefined) return;
+    setSelectedKey(key);
+    createItem(item);
   };
 
   /**
@@ -439,30 +624,52 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
    * Export one custom card as a portable `.opub-template` (issue #198). The bytes come from the
    * record the card was built from — the same document and assets the picker previews — so what
    * lands on disk is what the user sees, and exporting twice gives byte-identical files.
+   *
+   * Where they land depends on the build (#463): `saveTemplateFile` asks the shell for a path
+   * through the native Save dialog when the bridge has `saveTemplateAs`, and otherwise keeps the
+   * browser download. A cancelled dialog writes nothing and toasts nothing, so this only has to
+   * turn a real failure into the picker's transfer-error copy.
    */
-  const onExport = (item: PickerItem) => {
+  const onExport = async (item: PickerItem) => {
     const record = item.record;
     if (record === undefined) return;
     setTransferError(null);
-    let fileName = templateFileName(record.name);
     try {
-      const file = exportTemplateFile(record);
-      fileName = file.fileName;
-      if (!downloadBytes(file.bytes, file.fileName)) {
-        throw new Error("This browser cannot start a download.");
-      }
-      showToast(`Exported ${file.fileName}`, "success");
+      await saveTemplateFile(record);
     } catch (exportError) {
-      const summary = describeOpubError(exportError, { fileName, operation: "save" });
+      const summary = describeOpubError(exportError, {
+        fileName: templateFileName(record.name),
+        operation: "save",
+      });
       setTransferError({ title: summary.title, message: summary.message });
     }
   };
 
   /**
-   * Import an `.opub-template` from disk. `importTemplateFile` runs the container's full validation
-   * before anything is stored, so a corrupt, unsafe or document-shaped file is refused with the
-   * plain-language copy from `io/errors.ts` and the picker's list stays untouched. A good file is
-   * saved under a fresh id and appears under Custom straight away, selected and ready to create.
+   * Puts an import result on screen: a refusal becomes the transfer-error copy, a cancel changes
+   * nothing at all, and a stored record appears under Custom straight away, selected and ready.
+   */
+  const applyImport = (result: TemplateImportResult) => {
+    if (result.error !== undefined) {
+      setTransferError({ title: result.error.title, message: result.error.message });
+      return;
+    }
+    const record = result.record;
+    // Cancelled: no record, no store write, and the list the user is looking at stays as it is.
+    if (result.cancelled || record === undefined) return;
+    const item = customItem(record);
+    setCustoms((current) => [
+      ...current.filter((existing) => existing.row.id !== item.row.id),
+      item,
+    ]);
+    setSelectedKey(item.row.key);
+  };
+
+  /**
+   * The browser half of Import (issue #198): a hidden native file input, so the picked bytes reach
+   * the same hardened reader as File → Open. `importTemplateFromPicker` reads the bytes and runs
+   * the container's full validation before anything is stored, so a corrupt, unsafe or
+   * document-shaped file is refused with the plain-language copy from `io/errors.ts`.
    */
   const onImport = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -473,21 +680,35 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
     setError(null);
     setTransferError(null);
     try {
-      const record = importTemplateFile(await readFileBytes(file));
-      await getCustomTemplateStore().save(record);
-      const item = customItem(record);
-      setCustoms((current) => [
-        ...current.filter((existing) => existing.row.id !== item.row.id),
-        item,
-      ]);
-      setSelectedKey(item.row.key);
-      showToast(`Imported “${record.name}”`, "success");
-    } catch (importError) {
-      const summary = describeOpubError(importError, { fileName: file.name, operation: "open" });
-      setTransferError({ title: summary.title, message: summary.message });
+      applyImport(await importTemplateFromPicker(() => readFileBytes(file), file.name));
     } finally {
       setBusy(false);
     }
+  };
+
+  /**
+   * The Import button (#463): in the desktop shell this opens the native open dialog and the bytes
+   * come back through `importTemplateFromPicker`, the same validation `onImport` uses. Every other build
+   * — and a shell too old to have `openTemplate` — clicks the hidden file input exactly as before.
+   * A cancelled dialog resolves quietly and leaves the Custom list untouched.
+   */
+  const onImportClick = () => {
+    if (busy) return;
+    const bridge = templateOpenBridge();
+    if (bridge === null) {
+      importInputRef.current?.click();
+      return;
+    }
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      setTransferError(null);
+      try {
+        applyImport(await importTemplateFromDesktop(bridge));
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   return (
@@ -504,7 +725,7 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-neutral-700 bg-neutral-800 text-sm text-neutral-200 shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-neutral-700 bg-neutral-800 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-baseline justify-between border-b border-neutral-700 px-5 py-3">
@@ -512,8 +733,8 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
             <h2 id={titleId} className="text-base font-semibold">
               New document from a template
             </h2>
-            <p className="mt-0.5 text-xs text-neutral-400">
-              Every template is previewed through the editor's layout engine.
+            <p data-testid="template-picker-subtitle" className="mt-0.5 text-xs text-neutral-400">
+              Choose a starting design — every element is editable.
             </p>
           </div>
           <button
@@ -548,7 +769,36 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
             </p>
           ) : (
             <>
-              {groups.map((group) => (
+              {/* Category pills (#587). Buttons with `aria-pressed`, not tabs: the grid below is one
+                  region and the pills only filter it, so there is no panel to move focus between. */}
+              <div
+                data-testid="template-category-pills"
+                role="group"
+                aria-label="Filter templates by category"
+                className="mb-4 flex flex-wrap gap-1.5"
+              >
+                {TEMPLATE_CATEGORIES.map((pill) => {
+                  const active = pill.id === category;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      data-testid="template-category"
+                      data-category={pill.id}
+                      aria-pressed={active}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                        active
+                          ? "border-indigo-400 bg-neutral-700 text-neutral-100 ring-1 ring-indigo-400"
+                          : "border-neutral-600 text-neutral-300 hover:border-neutral-500 hover:bg-neutral-700"
+                      }`}
+                      onClick={() => setCategory(pill.id)}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {sections.map((group) => (
                 <section
                   key={group.id}
                   data-testid={`template-group-${group.id}`}
@@ -568,6 +818,7 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
                           selected={row.key === selectedKey}
                           autofocus={row.key === selected?.row.key}
                           onSelect={setSelectedKey}
+                          onActivate={onActivate}
                           onExport={row.source === "custom" ? onExport : undefined}
                         />
                       );
@@ -575,6 +826,14 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
                   </div>
                 </section>
               ))}
+              {sections.every((group) => group.rows.length === 0) ? (
+                <p
+                  data-testid="template-category-empty"
+                  className="py-6 text-center text-xs text-neutral-400"
+                >
+                  Nothing in this category yet.
+                </p>
+              ) : null}
               {customsLoaded && customs.length === 0 ? (
                 <p data-testid="template-custom-empty" className="text-xs text-neutral-400">
                   Save the current document as a template, or import an .opub-template file, to see
@@ -627,13 +886,14 @@ export function TemplatePickerDialog({ open, onClose }: TemplatePickerDialogProp
               </span>
             ) : null}
             {/* Import (issue #198): a hidden native file input, so the picked bytes reach the same
-                hardened reader as File → Open. The visible button is the only tab stop. */}
+                hardened reader as File → Open. The visible button is the only tab stop; in the
+                desktop shell it opens the native dialog instead (#463). */}
             <button
               type="button"
               data-testid="template-import"
               disabled={busy}
               className="rounded border border-neutral-600 px-3 py-1 text-xs hover:bg-neutral-700 disabled:cursor-not-allowed disabled:text-neutral-500"
-              onClick={() => importInputRef.current?.click()}
+              onClick={onImportClick}
             >
               Import .opub-template…
             </button>
@@ -757,7 +1017,7 @@ export function SaveTemplateDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-md rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm text-neutral-200 shadow-2xl"
+        className="w-full max-w-md rounded-lg border border-neutral-700 bg-neutral-800 p-5 text-sm whitespace-normal text-neutral-200 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => void onSubmit(event)}
       >

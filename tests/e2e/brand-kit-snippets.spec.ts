@@ -20,6 +20,7 @@ import {
   dismissRestorePrompt,
   objectCount,
   openEditor,
+  openToolsMenu,
   pageCanvas,
   selectObject,
   shiftClickObject,
@@ -52,6 +53,7 @@ async function insertLogo(page: Page): Promise<string> {
 
 /** Opens the Brand Kit popover and waits for the snippet list to settle. */
 async function openBrandKit(page: Page) {
+  await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   const panel = page.getByTestId("brand-kit-panel");
   await expect(panel).toBeVisible();

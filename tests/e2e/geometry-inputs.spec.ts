@@ -75,9 +75,12 @@ test("a locked object's geometry inputs are disabled and the edit is refused", a
   await openEditor(page);
   await selectObject(page, STARTER_RULE);
 
+  // Lock lives on the Arrange tab (#584); the geometry inputs it disables live on Style.
+  await page.getByTestId("inspector-tab-arrange").click();
   await page.getByTestId("arrange-lock").click();
   await expect(page.getByTestId("arrange-lock")).toHaveText("Unlock");
 
+  await page.getByTestId("inspector-tab-style").click();
   for (const field of ["x", "y", "width", "height", "rotation"]) {
     await expect(page.getByTestId(`inspector-selection-${field}`)).toBeDisabled();
   }

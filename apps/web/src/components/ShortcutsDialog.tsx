@@ -52,7 +52,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-title"
-        className="max-h-[80vh] w-full max-w-xl overflow-auto rounded-lg border border-neutral-600 bg-neutral-800 p-4 text-neutral-200 shadow-xl"
+        className="max-h-[80vh] w-full max-w-xl overflow-auto rounded-lg border border-neutral-600 bg-neutral-800 p-4 whitespace-normal text-neutral-200 shadow-xl"
       >
         <div className="mb-3 flex items-baseline justify-between gap-3">
           <h2 id="shortcuts-title" className="text-sm font-semibold text-neutral-100">

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,32 +56,38 @@ describe("pre-push gate", () => {
 
   it("reports a dirty tree and a branch with no upstream", async () => {
     const repo = await mkdtemp(path.join(tmpdir(), "opub-prepush-"));
-    const git = (args: string[]) =>
-      spawnSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" });
+    try {
+      const git = (args: string[]) =>
+        spawnSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" });
 
-    expect(git(["init", "-b", "main"]).status).toBe(0);
-    await writeFile(path.join(repo, "a.txt"), "one\n");
-    expect(git(["add", "a.txt"]).status).toBe(0);
-    expect(
-      git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]).status,
-    ).toBe(0);
+      expect(git(["init", "-b", "main"]).status).toBe(0);
+      await writeFile(path.join(repo, "a.txt"), "one\n");
+      expect(git(["add", "a.txt"]).status).toBe(0);
+      expect(
+        git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]).status,
+      ).toBe(0);
 
-    const clean = JSON.parse(gate(["--preflight"], repo).stdout) as {
-      clean: boolean;
-      upstream: string | null;
-      dirtyFiles: string[];
-    };
-    expect(clean.clean).toBe(true);
-    // A fresh local branch has nothing to push to: the "finished with no remote branch" failure.
-    expect(clean.upstream).toBeNull();
+      const clean = JSON.parse(gate(["--preflight"], repo).stdout) as {
+        clean: boolean;
+        upstream: string | null;
+        dirtyFiles: string[];
+      };
+      expect(clean.clean).toBe(true);
+      // A fresh local branch has nothing to push to: the "finished with no remote branch" failure.
+      expect(clean.upstream).toBeNull();
 
-    await writeFile(path.join(repo, "a.txt"), "two\n");
-    const dirty = JSON.parse(gate(["--preflight"], repo).stdout) as {
-      clean: boolean;
-      dirtyFiles: string[];
-    };
-    expect(dirty.clean).toBe(false);
-    expect(dirty.dirtyFiles.join("\n")).toContain("a.txt");
+      await writeFile(path.join(repo, "a.txt"), "two\n");
+      const dirty = JSON.parse(gate(["--preflight"], repo).stdout) as {
+        clean: boolean;
+        dirtyFiles: string[];
+      };
+      expect(dirty.clean).toBe(false);
+      expect(dirty.dirtyFiles.join("\n")).toContain("a.txt");
+    } finally {
+      // The test runs the real gate in a throwaway repo; without this cleanup every `pnpm test`
+      // leaves an `opub-prepush-*` git checkout behind in TMPDIR (measured: 61 accumulated).
+      await rm(repo, { recursive: true, force: true });
+    }
   });
 
   it("dry-run prints the commands without executing them", () => {

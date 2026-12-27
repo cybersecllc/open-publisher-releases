@@ -271,7 +271,10 @@ export function OpubIo() {
       // Print is a browser/desktop action in both environments, so the editor's own handler is what
       // decides *which* print path runs — see `apps/web/src/print/printDocument.ts`. Named
       // explicitly rather than as a catch-all, so a future action cannot silently print.
-      else if (action === "print") void printDocument();
+      // #589: `printDocument` reports its own outcome through a toast, so a refusal needs no
+      // second handler here — the catch only keeps a printed failure from reading as an unhandled
+      // rejection in the console.
+      else if (action === "print") void printDocument().catch(() => {});
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

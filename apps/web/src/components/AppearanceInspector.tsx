@@ -247,11 +247,11 @@ export function AppearanceInspector({
         <legend className="text-neutral-400">Stroke</legend>
 
         <div className={LABEL_ROW}>
-          <span className={LABEL}>Colour</span>
+          <span className={LABEL}>Color</span>
           <div className="flex items-center gap-1">
             <input
               data-testid="stroke-colour"
-              aria-label="Stroke colour"
+              aria-label="Stroke color"
               type="color"
               disabled={locked}
               title={title}

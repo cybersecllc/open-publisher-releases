@@ -62,9 +62,13 @@ function open(activeIndex: number, enabled: boolean[] = ALL_ENABLED): MenuKeySta
 function insertMenuSource(): string {
   const start = toolbar.indexOf("function InsertMenu(");
   if (start < 0) throw new Error("Toolbar.tsx no longer declares InsertMenu");
-  const end = toolbar.indexOf("\nexport function Toolbar(", start + 1);
-  if (end < 0) throw new Error("Toolbar.tsx no longer declares the toolbar after InsertMenu");
-  return toolbar.slice(start, end);
+  // Bounded by the NEXT top-level declaration, not by one chosen name: the toolbar file now holds the
+  // View and Tools popovers between InsertMenu and the exported Toolbar (#582), and the old
+  // name-based end marker swallowed both, so every "not to contain" assertion below matched another
+  // component's markup instead of the Insert menu's.
+  const next = /^function |^export function /m.exec(toolbar.slice(start + 1));
+  if (next === null) throw new Error("Toolbar.tsx declares nothing after InsertMenu");
+  return toolbar.slice(start, start + 1 + next.index);
 }
 
 /** Requirements the Insert menu's source must meet to honour `aria-haspopup="menu"`. */
