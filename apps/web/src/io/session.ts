@@ -284,7 +284,7 @@ function resolveCloseRequest(action: "close" | "cancel"): void {
   const bridge = desktopBridge();
   if (bridge === null || typeof bridge.resolveClose !== "function") return;
   void Promise.resolve(bridge.resolveClose(action)).catch((error: unknown) => {
-    console.warn(`Could not answer the close request with "${action}":`, error);
+    console.warn("Could not answer the close request with %s:", action, error);
   });
 }
 
@@ -772,7 +772,7 @@ export async function openRecentDocumentNow(
       // The shell answers with the canonical path — the one it granted — and that is what is read.
       target = authorized.trim();
     } catch (error) {
-      console.warn(`Could not re-open the recent document ${trimmed}:`, error);
+      console.warn("Could not re-open the recent document %s:", trimmed, error);
       await dropUnavailableRecentDocument(trimmed, label);
       return false;
     }

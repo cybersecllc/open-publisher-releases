@@ -7,9 +7,13 @@
 > (an elevated runner) still proves it automatically.
 >
 > **Re-confirmed on the next release: v0.4.0 installed and ran for the operator on 2026-12-26** —
-> a deliberately repeated human check, because v0.4.0 is the first release cut after the M8/M9/M10
-> feature waves and the installer is rebuilt on every tag. Same verdict: installs, launches, opens a
-> document, works.
+> a deliberately repeated human check, because the installer is rebuilt on every tag. Same verdict:
+> installs, launches, opens a document, works.
+>
+> **v0.5.0 (2026-12-27) has not had the operator pass yet.** It is the release that ships the
+> M8/M9/M10 features (53 commits on top of v0.4.0), so the latest human evidence is the v0.4.0 run
+> above — CI's `install-verify` job still cannot install the perMachine MSI on the unelevated
+> `NetworkService` runner.
 
 Windows CI built, inspected and smoke-tested the `.msi` but could not **install** it. Nothing proved
 that `msiexec` lays the product down, that the Start Menu entry works, that Windows writes the

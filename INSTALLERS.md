@@ -4,10 +4,10 @@ Windows installers for **Open Publisher**, an open-source desktop publishing app
 The source is in this repository under `apps/`, `packages/` and `tests/`; the
 [Releases](https://github.com/cybersecllc/open-publisher-releases/releases) page carries the built installers.
 
-## v0.5.0 (Windows x64) — latest
+## v0.6.0 (Windows x64) — latest
 
-- **Setup Installer (`.exe`, recommended for most users):** [open-publisher_0.5.0_x64-setup.exe](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.5.0/open-publisher_0.5.0_x64-setup.exe) (6.2 MB, per-user NSIS installer — no admin rights required)
-- **MSI Installer (`.msi`, IT / per-machine):** [open-publisher_0.5.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.5.0/open-publisher_0.5.0_x64_en-US.msi) (6.9 MB, WiX installer)
+- **Setup Installer (`.exe`, recommended for most users):** [open-publisher_0.6.0_x64-setup.exe](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.6.0/open-publisher_0.6.0_x64-setup.exe) (6.5 MB, per-user NSIS installer — no admin rights required)
+- **MSI Installer (`.msi`, IT / per-machine):** [open-publisher_0.6.0_x64_en-US.msi](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.6.0/open-publisher_0.6.0_x64_en-US.msi) (7.2 MB, WiX installer)
 
 Open Publisher targets **Windows 10/11 (64-bit) only**. macOS and Linux desktop
 bundles are not planned.
@@ -16,11 +16,11 @@ bundles are not planned.
 
 ```powershell
 # Per-machine MSI install:
-curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.5.0/open-publisher_0.5.0_x64_en-US.msi
+curl.exe -L -o "$env:TEMP\opub.msi" https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.6.0/open-publisher_0.6.0_x64_en-US.msi
 Start-Process msiexec.exe -ArgumentList '/i',"$env:TEMP\opub.msi" -Wait
 ```
 
-Or open the [v0.5.0 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.5.0)
+Or open the [v0.6.0 release page](https://github.com/cybersecllc/open-publisher-releases/releases/tag/v0.6.0)
 and run either the `setup.exe` or `.msi` installer.
 
 ### Updating
@@ -29,13 +29,14 @@ Each release attaches a signed `latest.json`. Starting with **v0.3.1**, installe
 builds check `latest.json` at launch and display a dismissible in-app notice when
 a newer version is available (with release notes and an opt-out toggle); the
 signature is verified against the minisign public key pinned in the binary.
-Anyone currently on `v0.1.0`, `v0.3.0` or `v0.4.0` should install `v0.5.0` manually once.
+Anyone currently on `v0.1.0` or `v0.3.0` should install `v0.6.0` manually once;
+`v0.3.1` and later update themselves.
 
 ### Notes
 
 - Windows 10/11 x64.
 - The installers are **not Authenticode-signed yet**, so SmartScreen may warn:
-  choose *More info → Run anyway*. The *update* signature (above) is separate
+  choose _More info → Run anyway_. The _update_ signature (above) is separate
   and already in place.
 - Installing registers the `.opub` document association; double-clicking a
   `.opub` file opens it in the editor.

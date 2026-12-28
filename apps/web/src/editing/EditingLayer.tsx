@@ -73,7 +73,7 @@ export function runGroupingAction(action: GroupingAction): boolean {
     }
     return true;
   } catch (error) {
-    console.warn(`Editing shortcut "${action}" failed:`, error);
+    console.warn("Editing shortcut %s failed:", action, error);
     return false;
   }
 }
@@ -176,7 +176,7 @@ export function EditingLayer() {
         return;
       }
       void runEditingAction(action).catch((error: unknown) => {
-        console.warn(`Editing shortcut "${action}" failed:`, error);
+        console.warn("Editing shortcut %s failed:", action, error);
       });
     };
     window.addEventListener("keydown", onKeyDown);

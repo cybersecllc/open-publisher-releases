@@ -21,6 +21,18 @@ export function stepPageIndex(index: number, delta: number, pageCount: number): 
 }
 
 /**
+ * Time of the last autosave snapshot, in local time without a date (#653).
+ *
+ * The status bar is the crash-recovery marker a user (and the E2E lane) can see: autosave used to
+ * set `autosavedAtIso` with nothing rendering it, so the only way to know a draft was on disk was
+ * to crash and look. The full ISO timestamp stays in the element's `title`.
+ */
+function formatAutosavedAt(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString();
+}
+
+/**
  * Bottom status bar. `[data-testid="font-status"]`, `[data-testid="font-probe"]` and
  * `[data-testid="font-probes"]` are the contract the smoke E2E test asserts on: "Fonts ready: 28
  * faces" plus a JSON measurement identical to the Node golden values — `font-probe` for Inter
@@ -70,6 +82,7 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
   const pageCount = useDocumentStore((state) => state.document.pages.length);
   const activePageIndex = useDocumentStore((state) => state.activePageIndex);
   const setActivePage = useDocumentStore((state) => state.setActivePage);
+  const autosavedAtIso = useIoStore((state) => state.autosavedAtIso);
   const autosaveError = useIoStore((state) => state.autosaveError);
 
   // The steppers and their disabled state come from one answer each (#587).
@@ -196,6 +209,16 @@ export function StatusBar({ theme, onToggleTheme }: { theme: Theme; onToggleThem
         </div>
       </div>
       <span className="flex items-center gap-4 overflow-hidden">
+        {autosavedAtIso !== null && (
+          <span
+            data-testid="autosave-status"
+            role="status"
+            title={`Autosaved at ${autosavedAtIso}`}
+            className="truncate text-neutral-400"
+          >
+            Autosaved at {formatAutosavedAt(autosavedAtIso)}
+          </span>
+        )}
         {autosaveError !== null && (
           <span
             data-testid="status-autosave-error"

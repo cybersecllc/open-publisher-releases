@@ -229,3 +229,45 @@ criterion by criterion against `main`.
 - Structural PDF tests verify metadata and `/StructTreeRoot` tagging; `.pub` importer rejects corrupt inputs safely and always outputs schema-valid `.opub` documents.
 - Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.
 - Gate [#498](https://github.com/cybersecllc/open-publisher/issues/498) closed.
+
+## M11 — Hardening (no new features)
+
+Status (2026-12-27): **closed.** All four deliverables landed and the gate issue
+[#655](https://github.com/cybersecllc/open-publisher/issues/655) is closed: #651 in
+[#660](https://github.com/cybersecllc/open-publisher/pull/660), #652 in
+[#657](https://github.com/cybersecllc/open-publisher/pull/657), #653 in
+[#658](https://github.com/cybersecllc/open-publisher/pull/658), #654 in
+[#659](https://github.com/cybersecllc/open-publisher/pull/659). The roadmap ends at M10 and v0.5.0
+shipped it, so M11 is not a feature milestone: it is the pass that makes the existing surface
+survivable — large documents, hostile inputs, a killed process, and displays that are not at 100%
+scaling. Every item is one of those four, and each is proven the same way the rest of this repo
+proves things: a guard that fails when the protection is removed.
+
+Gate evidence: every guard was mutation-proved red then green in its PR (quadratic layout regression
+-> cold layout 2628.93 ms vs 1800 ms budget; duplicate zip entry accepted -> refusal test fails when
+`Object.hasOwn` guard removed; autosave schedule disabled -> all three e2e cases fail at the
+`autosave-status` wait; resize delta multiplied by `devicePixelRatio` -> `scaling-125` fails expected
+88 ± 0.5 got 94.0 while 1.0 passes); no existing budget was widened (the two CSV timing cases became
+a linear-growth shape guard because an absolute wall-clock ceiling measured the runner — the same
+2 000 ms number read 2 189 ms on the rig against ~900 ms here); measured numbers are printed in test
+logs and failure messages; four defects found here carry LESSONS rules 78-81 and GUARDS rows 78-81;
+Linux CI and Windows CI were green on the final tree.
+
+Why these four and not more: they are the failure classes CI structurally cannot see today. The layout
+and PDF suites are strong on structure and blind to scale, to adversarial bytes, to process death and
+to fractional device pixel ratios.
+
+### Deliverables
+- **M11.1** — 100-page performance envelope: seeded fixture, budgets for cold layout, per-edit layout, PDF export and `.opub` parse, in the isolated perf lane ([#651](https://github.com/cybersecllc/open-publisher/issues/651)).
+- **M11.2** — Malformed and hostile inputs fail as data, never as a crash: seeded mutation per format, structured refusals, decompression budgets enforced before allocation ([#652](https://github.com/cybersecllc/open-publisher/issues/652)).
+- **M11.3** — A killed process must not lose the document: autosave + restore proven by hard reload, clean-close negative case, bounded store ([#653](https://github.com/cybersecllc/open-publisher/issues/653)).
+- **M11.4** — Layout integrity at 125%, 150% and 200% display scaling, including print invariance ([#654](https://github.com/cybersecllc/open-publisher/issues/654)).
+
+### Verification Gates
+- Every guard is proven to fail when its protection is removed (red then green), with the negative
+  control named in the PR.
+- No existing budget, threshold or assertion is widened to accommodate a new test.
+- Each measured number is printed in the step summary or the failure message, not only asserted.
+- A defect found by hardening gets a `LESSONS` entry and a `GUARDS` row in the same PR.
+- Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`,
+  `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.

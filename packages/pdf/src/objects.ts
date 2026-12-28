@@ -167,8 +167,17 @@ export interface ObjectPaintDeps {
   readonly tableFaces: ReadonlyMap<string, PDFFont>;
   /** Placed cell text for this page, keyed by table id (`LayoutResult.tables`). */
   readonly tableLayouts: ReadonlyMap<string, TableLayout>;
-  /** Paints one text frame at its position in the object array. */
-  readonly drawTextFrame: (object: TextFrameObject, alpha: number) => void;
+  /**
+   * Paints one text frame at its position in the object array. `offsetX`/`offsetY` are the
+   * accumulated group origin (0 for a page-level frame); a grouped frame's lines are already in
+   * page space from layout, so the callback uses them for the frame box and rotation centre only.
+   */
+  readonly drawTextFrame: (
+    object: TextFrameObject,
+    alpha: number,
+    offsetX: number,
+    offsetY: number,
+  ) => void;
   /**
    * Registers a `/Figure` structure element for an image with alt text and returns its page-local
    * MCID. Absent when tagging is off, which keeps the historical `/Alt`-only marked content.
@@ -539,7 +548,7 @@ export function paintObjects(
     const effectiveAlpha = alpha * object.opacity;
     switch (object.type) {
       case "text":
-        deps.drawTextFrame(object, effectiveAlpha);
+        deps.drawTextFrame(object, effectiveAlpha, offsetX, offsetY);
         break;
       case "shape":
         drawShape(deps, object, effectiveAlpha, offsetX, offsetY);
@@ -561,8 +570,9 @@ export function paintObjects(
  * Groups are painted by recursing with the group's translation added to every child.
  *
  * A group's own `rotationDeg` is not composed onto its children yet; child coordinates are
- * translated only. The layout engine does not lay out text inside groups either, so a text frame in
- * a group has no `LayoutResult` entry and paints nothing.
+ * translated only. Text frames inside a group are laid out by the engine (#356) at the same
+ * accumulated origin, so their lines are already in page space and only the frame box needs the
+ * offset.
  */
 function paintGroup(
   deps: ObjectPaintDeps,

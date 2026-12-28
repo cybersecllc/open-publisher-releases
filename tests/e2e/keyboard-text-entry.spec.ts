@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { objectGrabPoint } from "./editor-harness.js";
+import { openEditor } from "./helpers";
 
 /**
  * Keyboard entry into canvas text editing (#40, audit items A8/A15).
@@ -15,11 +16,8 @@ import { objectGrabPoint } from "./editor-harness.js";
 test("Enter opens the selected text frame for typing and Escape returns focus to the page", async ({
   page,
 }) => {
-  await page.goto("/?templates=0");
-  await expect(page.getByTestId("font-status")).toHaveText("Fonts ready: 28 faces", {
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId("page-canvas").first()).toBeVisible();
+  await openEditor(page);
+  await expect(page.getByTestId("font-status")).toHaveText("Fonts ready: 28 faces");
 
   // The starter document's own multi-line story — not the master footer, which paints first but is
   // not edited in place (`PageCanvas` hit-tests `page.objects` only).

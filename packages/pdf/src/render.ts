@@ -320,17 +320,23 @@ export async function exportToPdf(
             tagTable: (rows: readonly (readonly TaggedTableCell[])[], headerRows: number) =>
               structure.beginTable(pageIndex, rows, headerRows),
           }),
-      drawTextFrame: (object, alpha) => {
+      drawTextFrame: (object, alpha, offsetX, offsetY) => {
         const layout = layouts?.get(object.id);
-        // A text frame with no layout entry is one the layout engine does not place — currently a
-        // frame nested in a group — so there is no geometry to paint.
+        // Every text frame the layout engine places has an entry here, including a frame nested in
+        // a group (#356): layout baked the group origin into the line coordinates, so the lines are
+        // already in page space. Only the frame box and rotation centre stay object-relative and
+        // need the same origin added.
         if (layout === undefined) return;
         // The canvas rotates a text frame as one group about its centre; mirror that with a
         // translate/rotate/translate sandwich around the fill, the glyph runs and the stroke.
         const rotation = object.rotationDeg;
+        const placed =
+          offsetX === 0 && offsetY === 0
+            ? object
+            : { ...object, x: object.x + offsetX, y: object.y + offsetY };
         if (rotation !== 0) {
-          const centreX = contentX(plainGeometry, object.x + object.width / 2);
-          const centreY = contentY(plainGeometry, object.y + object.height / 2);
+          const centreX = contentX(plainGeometry, placed.x + placed.width / 2);
+          const centreY = contentY(plainGeometry, placed.y + placed.height / 2);
           page.pushOperators(
             pushGraphicsState(),
             translate(centreX, centreY),
@@ -338,7 +344,7 @@ export async function exportToPdf(
             translate(-centreX, -centreY),
           );
         }
-        drawFrameBox(page, plainGeometry, object, alpha);
+        drawFrameBox(page, plainGeometry, placed, alpha);
         // One structure element per paragraph block, wrapped in `BDC … EMC` with a page-local MCID
         // that the element references: `/P` by default, `/H1`–`/H6` for a heading style and
         // `/LI` (inside the `/L` the tree groups it into) for a list paragraph. Blocks come from
@@ -398,6 +404,19 @@ function objectsOnPage(doc: Document, page: Page): readonly PageObject[] {
 }
 
 /**
+ * Whether `id` names a text object on this page, descending into groups the same way layout does
+ * (#356): a grouped frame is laid out at the accumulated group origin, so its layout entry is
+ * expected here and must not be rejected as orphaned.
+ */
+function hasTextObject(objects: readonly PageObject[], id: string): boolean {
+  for (const object of objects) {
+    if (object.type === "text" && object.id === id) return true;
+    if (object.type === "group" && hasTextObject(object.children, id)) return true;
+  }
+  return false;
+}
+
+/**
  * Validates every `FrameLayout` against the page it names and indexes it by `pageIndex` + frame id.
  *
  * A master-page frame is laid out once per page that paints it, so the frame id alone is not a key;
@@ -415,9 +434,7 @@ function indexFrameLayouts(doc: Document, layoutResult: LayoutResult): Map<strin
       );
     }
     const page = doc.pages[pageIndex] as Page;
-    const onPage = objectsOnPage(doc, page).some(
-      (object) => object.type === "text" && object.id === layout.frameId,
-    );
+    const onPage = hasTextObject(objectsOnPage(doc, page), layout.frameId);
     if (!onPage) {
       throw new Error(
         `LayoutResult frame "${layout.frameId}" has no text object on page ${pageIndex}`,

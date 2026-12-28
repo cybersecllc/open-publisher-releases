@@ -31,7 +31,29 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Display-scaling integrity (#654): the same focused spec runs at 125%, 150% and 200%
+  // device-pixel ratios. Points are canonical, so stored geometry, guide/frame document
+  // coordinates and exported PDF boxes must not move with the screen scale factor. The default
+  // `chromium` project above still runs every spec (including this one at 1.0), and the port
+  // chooser above is shared by all projects because Playwright starts one webServer per run.
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "scaling-125",
+      testMatch: /display-scaling\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], deviceScaleFactor: 1.25 },
+    },
+    {
+      name: "scaling-150",
+      testMatch: /display-scaling\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], deviceScaleFactor: 1.5 },
+    },
+    {
+      name: "scaling-200",
+      testMatch: /display-scaling\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], deviceScaleFactor: 2 },
+    },
+  ],
   webServer: {
     // The wrapper re-probes the port immediately before spawning and the server keeps
     // --strictPort, so a lost race fails loudly on this port instead of drifting to one that

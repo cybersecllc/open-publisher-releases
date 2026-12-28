@@ -109,7 +109,7 @@ test("File → Save downloads a valid .opub named after the document title", asy
 });
 
 test("opening an .opub through the picker replaces the document", async ({ page }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   await openFile(page, "field-notes.opub", customOpub("Field Notes"));
 
   await expect(page.getByTestId("document-title")).toHaveText("Field Notes");
@@ -119,7 +119,7 @@ test("opening an .opub through the picker replaces the document", async ({ page 
 });
 
 test("dropping an .opub anywhere in the window opens it", async ({ page }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   const base64 = customOpub("Dropped Notes").toString("base64");
 
   await page.evaluate((payload) => {
@@ -141,7 +141,7 @@ test("dropping an .opub anywhere in the window opens it", async ({ page }) => {
 test("a file that is not a ZIP shows a plain-language dialog and keeps the document", async ({
   page,
 }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   await expect(page.getByTestId("document-title")).toHaveText("Untitled");
 
   await openFile(page, "holiday-photos.opub", Buffer.from("this is definitely not a zip archive"));
@@ -165,7 +165,7 @@ test("a file that is not a ZIP shows a plain-language dialog and keeps the docum
 });
 
 test("a newer .opub format is named as the problem, not as corruption", async ({ page }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   await openFile(page, "from-the-future.opub", futureVersionOpub());
 
   await expect(page.getByTestId("error-dialog-title")).toHaveText(
@@ -181,7 +181,7 @@ test("a newer .opub format is named as the problem, not as corruption", async ({
 });
 
 test("an autosaved session is offered for recovery after a reload", async ({ page }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   await openFile(page, "recovered.opub", customOpub("Recovered Draft"));
   await expect(page.getByTestId("document-title")).toHaveText("Recovered Draft");
 
@@ -206,7 +206,7 @@ test("an autosaved session is offered for recovery after a reload", async ({ pag
 });
 
 test("declining recovery keeps the fresh document and clears the offer", async ({ page }) => {
-  await page.goto("/?templates=0");
+  await openEditor(page);
   await openFile(page, "discarded.opub", customOpub("Discarded Draft"));
   // Same as above: the snapshot needs an edit to exist (#238).
   await page.getByTestId("page-add").click();

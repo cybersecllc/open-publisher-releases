@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -211,6 +211,67 @@ async function knownScripts(): Promise<Set<string>> {
   return scripts;
 }
 
+/** Matches a fenced code block, opening line through closing fence. */
+const FENCE_BLOCK_RE = /^```[^\n]*\n[\s\S]*?^```/gm;
+/** An inline code span on one line. */
+const INLINE_CODE_RE = /`([^`\n]+)`/g;
+
+/**
+ * A token that claims to be a repo-root-relative path.
+ *
+ * Deliberately conservative, mirroring the external `doc_reference_audit.py` heuristic: it must
+ * contain `/`, carry a code/doc suffix, start without `/`, `~` or `./`, and contain no whitespace,
+ * glob character, colon (line number or URL scheme), backslash or ellipsis. Bare filenames,
+ * extensions (`.opub`), identifiers (`LayoutResult.tables`), commands and URLs are not path claims.
+ */
+const PATH_TOKEN_RE = /^(?!\.{1,2}\/|\/|~)[A-Za-z0-9_.@-]+\/[A-Za-z0-9_.@/-]+[A-Za-z0-9_]$/;
+const PATH_SUFFIXES = [
+  ".py",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".json",
+  ".yml",
+  ".yaml",
+  ".md",
+  ".sh",
+  ".html",
+  ".toml",
+  ".css",
+  ".txt",
+  ".conf",
+  ".sql",
+];
+/** Paths that belong to another checkout or to a repository wiki, not this tree. */
+const EXTERNAL_PATH_PREFIXES = ["wiki/", "knowledge-context/"];
+/** Generated, installed or fixture-and-artifact trees a doc may name without them existing. */
+const GENERATED_PATH_PREFIXES = [
+  "node_modules/",
+  "dist/",
+  "target/",
+  "apps/web/dist/",
+  "apps/desktop/dist/",
+  "packages/pdf/test/__artifacts__/",
+  "test-data/",
+  "graphify-out/",
+];
+
+function isRepoPathToken(token: string): boolean {
+  if (token === "" || token.includes("://")) return false;
+  if (/^(https?:|mailto:|www\.)/.test(token)) return false;
+  if (!PATH_TOKEN_RE.test(token)) return false;
+  if (!token.includes("/") || !PATH_SUFFIXES.some((suffix) => token.endsWith(suffix))) return false;
+  if (
+    [...EXTERNAL_PATH_PREFIXES, ...GENERATED_PATH_PREFIXES].some((prefix) =>
+      token.startsWith(prefix),
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Every `pnpm <command>` token quoted in fenced blocks and inline code spans, with the file that
  * quoted it, across `files`.
@@ -313,5 +374,28 @@ describe("documentation contract", () => {
       .filter(({ command }) => !scripts.has(command))
       .map(({ command, file }) => `${file} -> pnpm ${command}`);
     expect([...new Set(unknown)].sort()).toEqual([]);
+  });
+
+  it("every backticked repo path in the docs resolves from the repo root", async () => {
+    // The documentation set matches the reference audit: top-level pages plus `docs/**`. Nested
+    // component READMEs (`apps/desktop/README.md`, `ci/rig-runner/README.md`) write paths relative
+    // to their own directory because they are read from there, so they are not listed here.
+    const files = (await markdownFiles()).filter(
+      (file) => !file.includes("/") || file.startsWith("docs/"),
+    );
+    const broken: string[] = [];
+    for (const file of files) {
+      const text = (await readMarkdown(file)).replace(FENCE_BLOCK_RE, "");
+      for (const match of text.matchAll(INLINE_CODE_RE)) {
+        const token = (match[1] ?? "").trim();
+        if (!isRepoPathToken(token)) continue;
+        try {
+          await stat(path.join(root, token));
+        } catch {
+          broken.push(`${file} -> \`${token}\``);
+        }
+      }
+    }
+    expect([...new Set(broken)].sort()).toEqual([]);
   });
 });

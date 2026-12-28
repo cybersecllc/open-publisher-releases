@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { openEditor } from "./helpers";
+
 /**
  * Canvas text editing (issue #28): double-click enters a frame, the caret is drawn from the layout,
  * typing edits through the command engine, and Escape commits while the edited frame's painted
@@ -22,14 +24,10 @@ test("double-click edits a text frame with a layout-placed caret and commits on 
   page,
 }) => {
   const errors = await collectConsoleErrors(page);
-  await page.goto("/?templates=0");
-  // Loading the 28 bundled faces is the slowest step on a cold runner, and there is no layout (and
-  // no registry to place a caret from) until it resolves. Give this ONE readiness wait headroom,
-  // as the smoke and export specs do; the assertion itself is unchanged.
-  await expect(page.getByTestId("font-status")).toHaveText("Fonts ready: 28 faces", {
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId("page-canvas").first()).toBeVisible();
+  await openEditor(page);
+  // Keep the exact bundled-face count this spec always asserted; openEditor() only waits on the
+  // shape of the status line.
+  await expect(page.getByTestId("font-status")).toHaveText("Fonts ready: 28 faces");
 
   // Target a *page-owned* text frame by id, not the first text-bearing group on the canvas: the
   // master page's objects are painted before the page's own (`paintOrderObjects` prepends them), so

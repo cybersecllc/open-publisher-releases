@@ -555,6 +555,15 @@ function inflateEntries(
   for (const entry of directory.entries) {
     // Directory entries carry no payload and are not files the format knows.
     if (entry.name.endsWith("/")) continue;
+    // A name declared twice makes "which copy is the document" depend on directory order, which is
+    // attacker-controlled: `document.json` could be listed once valid and once hostile. Refuse the
+    // shape instead of letting the last write win (#652).
+    if (Object.hasOwn(inflated, entry.name)) {
+      throw new OpubError(
+        "unsafe-entry-path",
+        `Rejected .opub entry "${entry.name}": the central directory declares it more than once, so which copy is the entry is ambiguous.`,
+      );
+    }
 
     if (entry.compressionMethod === ZIP_METHOD_STORE) {
       if (entry.compressedSize !== entry.uncompressedSize) {
