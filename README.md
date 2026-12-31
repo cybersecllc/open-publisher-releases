@@ -6,10 +6,10 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 
 ---
 
-## Download (Windows x64 — v0.5.0)
+## Download (Windows x64 — v0.6.0)
 
-- **[Download Open Publisher v0.5.0 — Setup Installer (`.exe`, 6.2 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.5.0/open-publisher_0.5.0_x64-setup.exe)** *(Recommended — installs for your user, no admin prompt required)*
-- **[Download Open Publisher v0.5.0 — MSI Installer (`.msi`, 6.9 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.5.0/open-publisher_0.5.0_x64_en-US.msi)** *(Standard Windows Installer package for machine-wide / IT deployment)*
+- **[Download Open Publisher v0.6.0 — Setup Installer (`.exe`, 6.5 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.6.0/open-publisher_0.6.0_x64-setup.exe)** *(Recommended — installs for your user, no admin prompt required)*
+- **[Download Open Publisher v0.6.0 — MSI Installer (`.msi`, 7.2 MB)](https://github.com/cybersecllc/open-publisher-releases/releases/download/v0.6.0/open-publisher_0.6.0_x64_en-US.msi)** *(Standard Windows Installer package for machine-wide / IT deployment)*
 
 [All Releases](https://github.com/cybersecllc/open-publisher-releases/releases) · [Install, Update & Fork Guide](INSTALLERS.md)
 
@@ -18,17 +18,17 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 > Full Authenticode signing is on the roadmap; in-app update checks already verify a cryptographically signed manifest (`latest.json`) pinned into the binary.
 
 - **Platform:** Windows 10 / 11 (64-bit) only.
-- **Updates:** Starting with `v0.3.1`, Open Publisher checks for newer releases automatically at startup and shows a dismissible notice when an update is available. *(If you installed `v0.1.0` or `v0.3.0`, install `v0.5.0` manually once; from `v0.3.1` onward the app updates itself.)*
+- **Updates:** Starting with `v0.3.1`, Open Publisher checks for newer releases automatically at startup and shows a dismissible notice when an update is available. *(If you installed `v0.1.0` or `v0.3.0`, install `v0.6.0` manually once; from `v0.3.1` onward the app updates itself.)*
 - **File association:** Installing registers `.opub` files so double-clicking a document opens it directly in Open Publisher.
 
 ---
 
 ## What You Can Build
 
-- **Everyday print & digital layouts:** Start from **12 built-in templates** (newsletters, brochures, flyers, postcards, cards, certificates, booklets) or custom page sizes and facing-page spreads.
+- **Everyday print & digital layouts:** Start from **built-in templates** (newsletters, brochures, flyers, postcards, greeting cards, certificates, name badges, address labels, booklets) or custom page sizes and facing-page spreads.
 - **Layout-first editing:** Text frames, linked story chains across columns and pages, master pages, automatic page numbers, tables, image cropping, smart alignment guides, and layers.
 - **Mail merge & brand profiles:** Merge CSV data into letters, postcards, and certificates, and reuse business/organization info across templates.
-- **Screen-to-PDF accuracy:** A single deterministic layout engine drives both the interactive canvas and the PDF exporter—what you see on screen is what prints, with **bleed, crop/registration marks, booklet imposition, N-up sheets**, and **72 / 150 / 300 DPI PNG/JPEG export**.
+- **Screen-to-PDF accuracy:** A single deterministic layout engine drives both the interactive canvas and the PDF exporter—what you see on screen is what prints, with **bleed, crop/registration marks, booklet imposition, N-up sheets**, and **72 / 96 / 150 / 300 DPI PNG/JPEG export**.
 - **Local-first, zero subscription:** Your `.opub` documents stay on your machine with autosave and crash recovery. No account, no internet connection required, no monthly fee.
 
 ---
@@ -36,7 +36,7 @@ Designed for **small businesses, non-profits, churches, schools, and everyday cr
 ## FAQ & Feedback
 
 - **Can it open existing Microsoft Publisher (`.pub`) files?**
-  Not yet. Open Publisher currently uses the open `.opub` document format ([docs/DOCUMENT_SCHEMA.md](docs/DOCUMENT_SCHEMA.md)). Legacy `.pub` binary import is planned for v2 ([docs/SPEC.md](docs/SPEC.md)).
+  Yes, as a best-effort import: **File → Import Microsoft Publisher (.pub)…** converts the file's pages, text, page size and frame placement into a new `.opub` document, then shows an import report listing everything it could **not** carry over. Per-run character formatting is still approximated, so imported text keeps its words and its position but not its original bold/italic, font size or font face; the limits and the warnings that announce them are recorded in [docs/M10-GATE.md](docs/M10-GATE.md).
 - **Is the source code open?**
   Yes—the full MIT-licensed source snapshot lives right here in `apps/`, `packages/`, and `tests/`.
 - **Found a bug or missing a workflow you relied on in Publisher?**
