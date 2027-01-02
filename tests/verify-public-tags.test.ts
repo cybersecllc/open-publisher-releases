@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  *
  * On 2026-12-27 the public `v0.5.0` tag resolved to the `v0.4.0` snapshot — and so did every tag
  * before it: a tag cut before the snapshot commit landed and never moved, while the `.msi` and
- * `latest.json` described the new build. `docs/RELEASE-PROTOCOL.md` requires the tag, the
+ * `latest.json` described the new build. the development repository's RELEASE-PROTOCOL page requires the tag, the
  * installer and the manifest to name one build, so the check is a script a release runs
  * (`node scripts/verify-public-tags.mjs`) and this test pins both directions of it.
  *

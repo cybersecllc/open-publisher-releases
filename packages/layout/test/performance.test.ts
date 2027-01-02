@@ -303,6 +303,8 @@ describe("performance guard", () => {
 
   beforeAll(async () => {
     doc = buildDocument();
+    // Clear a scratch dir a cancelled earlier run left behind before writing into it.
+    await rm(workDir, { recursive: true, force: true });
     await mkdir(workDir, { recursive: true });
   }, 60_000);
 

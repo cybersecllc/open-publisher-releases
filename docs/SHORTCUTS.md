@@ -182,6 +182,8 @@ tokens is not a match.
 | Resize from a handle | left-drag a `data-selection-handle` | Implemented | `Pasteboard.tsx:362-378` and `:510-538`; handles drawn in `apps/web/src/selection/SelectionOverlay.tsx:105-116` |
 | Constrain resize to the aspect ratio | `Shift` while dragging a handle | Implemented | `resizeFrame(inner, point, event.shiftKey)` at `Pasteboard.tsx:511` |
 | Rotate | left-drag `data-selection-rotate` | Implemented; `Shift` snaps | `Pasteboard.tsx:381-389` and `:541` |
+| Resize from the keyboard | focus a handle with `Tab`, then `←` `→` `↑` `↓` (1 pt) or `Shift+Arrow` (10 pt) | Implemented — one `SetObjectGeometry` per press; the opposite edge is anchored | pure rule `apps/web/src/selection/handleKeyboard.ts`, wired by `SelectionOverlay.tsx` (#720 A8 handles half) |
+| Rotate from the keyboard | focus the rotate handle with `Tab`, then `←`/`→` (1°) or `Shift+←`/`Shift+→` (15°) | Implemented — same command, wrapped into `(-180, 180]` | `nextRotationDeg` in `apps/web/src/selection/handleKeyboard.ts` (#720) |
 | Cancel snapping for one gesture | hold `Ctrl`/`Cmd` while dragging | Implemented | `snapDuringDrag(..., event.ctrlKey \|\| event.metaKey)` at `Pasteboard.tsx`; `Alt`-drag duplicates instead (#272) |
 | Duplicate an object and drag the copy | `Alt`+left-drag on a selected object | Implemented | `Pasteboard.tsx` duplicate gesture; one `AddObjects` at pointer-up (#272) |
 | Clear the selection | `Escape` | Implemented | `clearSelection()` at `editor.ts:203`; `Pasteboard.tsx:258-261` does the same when the canvas has focus |
@@ -254,8 +256,10 @@ measures text through the DOM, which is why the caret cannot drift from the pain
 
 Text editing is reachable without a pointer since #40 A8: with the canvas pane focused, `Tab`/
 `Shift+Tab` selects an object and `Enter`/`F2` opens the overlay on the selected text frame (a
-double-click still opens it too, and places the caret where it landed). Resize and rotate handles
-remain pointer-only, recorded in [`ACCESSIBILITY.md`](./ACCESSIBILITY.md).
+double-click still opens it too, and places the caret where it landed). Resize and rotate reach the
+keyboard too: with one object selected, `Tab` walks on from the object into its eight resize handles
+and its rotate handle, and the arrows resize or turn it (see the table above; #720 closed the
+handles half of A8, recorded in [`ACCESSIBILITY.md`](./ACCESSIBILITY.md)).
 
 | Action | Binding | Status | Implementation |
 | --- | --- | --- | --- |

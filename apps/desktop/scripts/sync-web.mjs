@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Builds the existing web app and mirrors its output into `apps/desktop/dist`.
+ * Builds the existing web app and mirrors its output into the development repository's dist.
  *
  * The desktop package owns no UI of its own: the shell loads the real `apps/web` build.
- * Tauri serves exactly one `frontendDist` directory and `apps/web/dist` sits outside this
+ * Tauri serves exactly one `frontendDist` directory and the development repository's dist sits outside this
  * package, so the build is copied here as a generated, git-ignored artifact. The copy then
  * gets one appended tag — `bridge.js` — which is how desktop plumbing reaches the app
  * without editing `apps/web`.
@@ -11,7 +11,7 @@
  * Absolute asset URLs (`/assets/...`) come out of the web build unchanged, which is why the
  * mirror lives at the root of `frontendDist` rather than in a subdirectory.
  *
- * Pass `--no-build` to re-copy an existing `apps/web/dist` (e.g. after a watch build).
+ * Pass `--no-build` to re-copy an existing the development repository's dist (e.g. after a watch build).
  */
 import { cp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { injectBridge } from "./inject-bridge.mjs";

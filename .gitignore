@@ -25,7 +25,14 @@ apps/desktop/dist/
 # Materialised by apps/web/vite.config.ts on every dev/build/preview (see the comment there).
 apps/web/public/fonts/
 
-# Scratch dir of packages/layout/test/determinism.test.ts, written and removed by the run itself.
-# An interrupted run leaves it behind, and an untracked directory makes a stale worktree read as
-# stranded work during triage — ignore the path, do not clean it by hand.
+# Scratch dirs of the layout tests, written and removed by the run itself.
+# An interrupted run leaves them behind, and an untracked directory makes a stale worktree read as
+# stranded work during triage — ignore the paths, do not clean them by hand.
 packages/layout/test/.tmp-determinism/
+packages/layout/test/.tmp-perf/
+
+# Generated release artifacts from a manual `node scripts/generate-sbom.mjs --out …` run beside the
+# checkout. The release lane writes them into the ignored release-msi/ instead; a root copy is never
+# source, and one was tracked from #567 until 2026-12-30.
+open-publisher_*_sbom.cdx.json
+SHA256SUMS.txt

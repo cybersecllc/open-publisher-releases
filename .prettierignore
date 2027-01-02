@@ -17,3 +17,7 @@ graphify-out
 # Written by the release gate into the runner's persistent workspace (the lint step of that lane
 # globs the checkout, so a leftover latest.json here failed the Windows unit job on every branch).
 release-msi
+# Scratch dirs of the layout tests (determinism.test.ts / performance.test.ts): a run that is
+# cancelled mid-test leaves transpiled JS behind, and formatters must not parse generated output.
+packages/layout/test/.tmp-determinism
+packages/layout/test/.tmp-perf

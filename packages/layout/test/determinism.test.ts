@@ -68,6 +68,9 @@ describe("determinism guard", () => {
   let childPath: string;
 
   beforeAll(async () => {
+    // A cancelled earlier run can leave transpiled output in the scratch dir; drop it before
+    // writing so a stale module can never be imported by the child process.
+    await rm(workDir, { recursive: true, force: true });
     registry = await loadTestRegistry();
     doc = parseDocument(newsletter);
     childPath = await emitChildProgram();

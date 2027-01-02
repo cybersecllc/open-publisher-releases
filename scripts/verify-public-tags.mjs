@@ -7,7 +7,7 @@
  * (the tag had been cut before the snapshot commit landed, and never moved afterwards). Every
  * earlier tag was off by the same one release — `v0.4.0` carried 0.3.1, `v0.3.1` carried 0.3.0 —
  * so anyone who clicked "Source code" on a release page got the previous version's tree while the
- * `.msi` and `latest.json` described the new one. `docs/RELEASE-PROTOCOL.md` requires all three to
+ * `.msi` and `latest.json` described the new one. the development repository's RELEASE-PROTOCOL page requires all three to
  * name one build, and nothing checked it.
  *
  * The check reads each tag's `package.json` from the public repo:

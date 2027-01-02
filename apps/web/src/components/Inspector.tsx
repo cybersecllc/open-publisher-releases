@@ -38,6 +38,7 @@ import { AutoFitControl } from "./AutoFitControl.js";
 import { AppearanceInspector } from "./AppearanceInspector.js";
 import { CharacterFormatSection } from "./CharacterFormatSection.js";
 import { GeometryInspector } from "./GeometryInspector.js";
+import { ColorPopover } from "./ui/ColorPopover.js";
 import { InspectorDisclosure } from "./InspectorDisclosure.js";
 import { InspectorRow } from "./InspectorRow.js";
 import { InspectorSection } from "./InspectorSection.js";
@@ -220,6 +221,21 @@ function FillInspector({
   // offers their brand colours here, so applying one to the selected object is a single click that
   // issues the ordinary undoable `SetObjectStyle { fillColor }` below.
   const brandColors = useBrandKitStore((kit) => brandSwatches(kit));
+  const [solidOpen, setSolidOpen] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
+
+  // The popovers' open state must die with the control that owns it. The Mode select (or a None
+  // click inside the solid picker) unmounts a picker leaving its `open` flag true, and undoing the
+  // mode change then remounts the picker already open with its auto-focused hex field — focus is
+  // in an input, so Ctrl+Z stops reaching the document's undo handler.
+  useEffect(() => {
+    if (mode !== "solid") setSolidOpen(false);
+    if (mode !== "gradient") {
+      setStartOpen(false);
+      setEndOpen(false);
+    }
+  }, [mode]);
 
   const apply = (style: Record<string, unknown>) => {
     executeCommand({ type: "SetObjectStyle", pageId, objectId: object.id, style });
@@ -276,17 +292,22 @@ function FillInspector({
       </label>
 
       {mode === "solid" && (
-        <label className="flex items-center justify-between gap-2">
-          <span className="text-neutral-400">Colour</span>
-          <input
-            data-testid="fill-solid"
-            aria-label="Fill colour"
-            type="color"
-            value={opaqueColour(object.fillColor)}
-            onChange={(event) => apply({ fillColor: event.target.value })}
-            className="h-6 w-16 rounded border border-neutral-600 bg-neutral-900"
-          />
-        </label>
+        <ColorPopover
+          id="fill-solid"
+          label="Fill colour"
+          // `null` is a real value here — no fill. Showing the fallback swatch (#94a3b8) let the
+          // picker disagree with the canvas (parsePaint(null) paints nothing) and left the
+          // popover's None toggle never pressed.
+          value={
+            object.fillColor === null || object.fillColor === undefined
+              ? null
+              : opaqueColour(object.fillColor)
+          }
+          onChange={(colour) => apply({ fillColor: colour })}
+          open={solidOpen}
+          onOpenChange={setSolidOpen}
+          testId="fill-solid"
+        />
       )}
 
       {mode === "solid" && brandColors.length > 0 && (
@@ -312,28 +333,28 @@ function FillInspector({
 
       {mode === "gradient" && gradient !== null && (
         <>
-          <label className="flex items-center justify-between gap-2">
-            <span className="text-neutral-400">Start</span>
-            <input
-              data-testid="gradient-start"
-              aria-label="Gradient start colour"
-              type="color"
-              value={gradient.startColor}
-              onChange={(event) => setGradient("startColor", event.target.value)}
-              className="h-6 w-16 rounded border border-neutral-600 bg-neutral-900"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            <span className="text-neutral-400">End</span>
-            <input
-              data-testid="gradient-end"
-              aria-label="Gradient end colour"
-              type="color"
-              value={gradient.endColor}
-              onChange={(event) => setGradient("endColor", event.target.value)}
-              className="h-6 w-16 rounded border border-neutral-600 bg-neutral-900"
-            />
-          </label>
+          <ColorPopover
+            id="gradient-start"
+            label="Gradient start colour"
+            value={gradient.startColor}
+            onChange={(colour) => {
+              if (colour !== null) setGradient("startColor", colour);
+            }}
+            open={startOpen}
+            onOpenChange={setStartOpen}
+            testId="gradient-start"
+          />
+          <ColorPopover
+            id="gradient-end"
+            label="Gradient end colour"
+            value={gradient.endColor}
+            onChange={(colour) => {
+              if (colour !== null) setGradient("endColor", colour);
+            }}
+            open={endOpen}
+            onOpenChange={setEndOpen}
+            testId="gradient-end"
+          />
           <label className="flex items-center justify-between gap-2">
             <span className="text-neutral-400">Angle</span>
             <input

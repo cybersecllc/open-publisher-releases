@@ -1109,6 +1109,7 @@ interface DraftRun {
   italic: boolean;
   underline: boolean;
   fontSizePt?: number;
+  fontFamily?: string;
   color?: string;
 }
 
@@ -1623,22 +1624,6 @@ function readChunkDirectory(stream: Uint8Array): QuillChunk[] | undefined {
   return chunks.length > 0 ? chunks : undefined;
 }
 
-/**
- * Reduces a UTF-16 text payload to the characters an `.opub` story can carry: paragraph marks
- * collapse to `\n`, tabs to spaces, and other control characters (field markers, object anchors)
- * are dropped. Nothing is added, so no character here is invented.
- */
-function cleanChunkText(raw: string): string {
-  let out = "";
-  for (const character of raw) {
-    const code = character.codePointAt(0) ?? 0;
-    if (code === 0x0d || code === 0x0a) out += "\n";
-    else if (code === 0x09) out += " ";
-    else if (code >= 0x20 && code !== 0x7f) out += character;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Page geometry (the `Contents` document chunk)
 // ---------------------------------------------------------------------------------------------
@@ -1816,6 +1801,294 @@ export function decodePubPageGeometry(stream: Uint8Array): PubPageGeometry | und
   if (stream[2] === PUB_CONTENTS_VERSION_CHUNKED) return decodeChunkedPageGeometry(stream);
   if (stream[2] === PUB_CONTENTS_VERSION_BLOCKS) return decodeBlockPageGeometry(stream);
   return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text colour (Contents palettes, Quill PL chunk and FDPC colour tokens; issue #691)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Published colour tokens decoded from the fixtures:
+ *
+ * - 95/97/2000: a `0x2e` `u32` value shaped `0xE0xx00NN`, where `NN` is the palette index.
+ * - 2002+: a `0x44` container whose child (`id 0x00`, type `0x22`) is an index into the Quill
+ *   `PL ` chunk; that entry's `01 22` value carries the palette index in its low byte. The sibling
+ *   `0x48` container is ignored, as libmspub does.
+ */
+const PUB_COLOR_TOKEN_ID = 0x2e;
+const PUB_COLOR_CONTAINER_ID = 0x44;
+const PUB_COLOR_CONTAINER_TYPE = 0x8a;
+const PUB_COLOR_CHILD_ID = 0x00;
+const PUB_COLOR_VALUE_TYPE = 0x22;
+const PUB_COLOR_INDEX_MASK = 0xff;
+const PUB_2K_COLOR_REF_HIGH = 0xe0;
+
+/**
+ * Built-in 95/97/2000 colour table, the subset the fixtures justify: `Sample98.pub`'s Contents
+ * palette stores raw index `0x1e` in slot 5 and the hyperlink runs reference slot 5, and the 2002+
+ * fixture's palette resolves the same slot to `#0066ff`, so `0x1e` is that blue. The rest of the
+ * table is not in the fixtures and is left unresolved rather than guessed.
+ */
+const PUB_2K_BUILTIN_COLORS: Readonly<Record<number, string>> = { 0x1e: "#0066ff" };
+
+/** A palette index resolved to `#rrggbb`; `undefined` marks the default/unknown slot. */
+type PubColorPalette = readonly (string | undefined)[];
+
+/** Bound on palette entries decoded from one file. */
+const MAX_PUB_PALETTE_ENTRIES = 256;
+/** Bound on blocks walked in one 2002+ Contents/Quill block list. */
+const MAX_PUB_BLOCKS = 8_192;
+
+/** 95/97/2000 Contents palette record marker; entries are 8 `u32` values at `+0xA0`. */
+const PUB_CONTENTS_PALETTE_MARKER = 0x47;
+const PUB_CONTENTS_PALETTE_ENTRIES = 8;
+const PUB_CONTENTS_PALETTE_ENTRIES_OFFSET = 0xa0;
+/** 2002+ Contents trailer offset (`Contents+0x1a`), chunk type, and chunk-record child ids. */
+const PUB_CONTENTS_BLOCKS_TRAILER_OFFSET = 0x1a;
+const PUB_CONTENTS_PALETTE_CHUNK_TYPE = 0x5c;
+const PUB_CHUNK_REF_TYPE_ID = 2;
+const PUB_CHUNK_REF_OFFSET_ID = 4;
+const PUB_PALETTE_BLOCK_ID = 2;
+const PUB_PALETTE_ENTRY_VALUE_ID = 1;
+const PUB_PALETTE_VALUE_TYPE = 0x20;
+
+/** `#rrggbb` from a stored `0x00BBGGRR` colour value (Publisher stores colour bytes BGR). */
+function colorFromBgr(value: number): string {
+  return hexColor(value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff);
+}
+
+/** Resolves one 95/97/2000 palette slot: a `0x20`-prefixed literal BGR value or a built-in index. */
+function pub2kPaletteColor(raw: number): string | undefined {
+  if ((raw & 0xff000000) === 0x20000000) return colorFromBgr(raw & 0x00ffffff);
+  return PUB_2K_BUILTIN_COLORS[raw];
+}
+
+/**
+ * Fixed payload widths of the 2002+ `Contents`/Quill property-block types the fixtures use.
+ * Container types (`0x80`..`0xa0`) carry a `u32` length instead; a type outside these two tables
+ * ends that block list rather than misreading the bytes behind it as colours.
+ */
+const PUB_BLOCK_WIDTHS: Readonly<Record<number, number>> = {
+  0x00: 0,
+  0x05: 0,
+  0x07: 2,
+  0x08: 0,
+  0x0a: 0,
+  0x10: 2,
+  0x12: 2,
+  0x18: 2,
+  0x1a: 2,
+  0x20: 4,
+  0x22: 4,
+  0x28: 8,
+  0x38: 16,
+  0x48: 24,
+  0x58: 4,
+  0x68: 4,
+  0x70: 4,
+  0x78: 0,
+  0xb8: 4,
+};
+
+const PUB_BLOCK_CONTAINER_TYPES = new Set([0x80, 0x82, 0x88, 0x8a, 0x90, 0x98, 0xa0]);
+
+interface PubBlock {
+  readonly id: number;
+  readonly type: number;
+  /** Little-endian value of a fixed-width block; `0` for zero-width blocks and containers. */
+  readonly value: number;
+  readonly children?: PubBlock[];
+}
+
+/**
+ * Parses a sequence of `{u8 id, u8 type, payload}` property blocks (the 2002+ `Contents` and Quill
+ * property-list grammar), recursing into containers. Returns the blocks parsed so far when it
+ * meets a type it does not know or a length that would leave the range, so a palette or PL record
+ * followed by an unmodelled block still yields its prefix instead of being discarded.
+ */
+function parsePubBlocks(
+  stream: Uint8Array,
+  start: number,
+  end: number,
+  budget: { count: number },
+  depth = 0,
+): PubBlock[] {
+  const blocks: PubBlock[] = [];
+  if (depth > MAX_QUILL_STYLE_DEPTH) return blocks;
+  let offset = start;
+  while (offset + 2 <= end) {
+    if (budget.count >= MAX_PUB_BLOCKS) break;
+    const id = stream[offset]!;
+    const type = stream[offset + 1]!;
+    offset += 2;
+    if (PUB_BLOCK_CONTAINER_TYPES.has(type)) {
+      const size = readU32At(stream, offset);
+      if (size === undefined || size < 4 || offset + size > end) break;
+      budget.count += 1;
+      const children = parsePubBlocks(stream, offset + 4, offset + size, budget, depth + 1);
+      blocks.push({ id, type, value: size, children });
+      offset += size;
+      continue;
+    }
+    const width = PUB_BLOCK_WIDTHS[type];
+    if (width === undefined || offset + width > end) break;
+    let value = 0;
+    for (let byte = 0; byte < width; byte += 1) {
+      value = (value | (stream[offset + byte]! << (8 * byte))) >>> 0;
+    }
+    budget.count += 1;
+    blocks.push({ id, type, value });
+    offset += width;
+  }
+  return blocks;
+}
+
+interface PubChunkRef {
+  readonly type: number;
+  readonly offset: number;
+}
+
+/**
+ * Collects the `{id 2: chunk type, id 4: chunk offset}` records of a 2002+ Contents block tree.
+ * Bounded by the parse budget in `parsePubBlocks`; nesting is capped at the shared style depth.
+ */
+function collectPubChunkRefs(blocks: readonly PubBlock[], refs: PubChunkRef[], depth = 0): void {
+  if (depth > MAX_QUILL_STYLE_DEPTH) return;
+  for (const block of blocks) {
+    if (block.children === undefined) continue;
+    let type: number | undefined;
+    let offset: number | undefined;
+    for (const child of block.children) {
+      if (child.id === PUB_CHUNK_REF_TYPE_ID) type = child.value;
+      if (child.id === PUB_CHUNK_REF_OFFSET_ID) offset = child.value;
+    }
+    if (type !== undefined && offset !== undefined) refs.push({ type, offset });
+    collectPubChunkRefs(block.children, refs, depth + 1);
+  }
+}
+
+/**
+ * Reads the 95/97/2000 Contents palette: the trailer block whose chunk opens with marker `0x47`
+ * holds 8 `u32` slots at `+0xA0`. `Sample98.pub` stores slot 5 as raw `0x1e`, the blue the
+ * hyperlink runs reference.
+ */
+function decodeChunkedPalette(stream: Uint8Array): PubColorPalette {
+  const trailer = readU32At(stream, PUB_CONTENTS_TRAILER_OFFSET);
+  if (trailer === undefined || trailer < 0x1a) return [];
+  const declared = readU16At(stream, trailer);
+  if (declared === undefined) return [];
+  const roomFor = Math.floor(
+    (stream.length - trailer - PUB_CONTENTS_TRAILER_HEADER_BYTES) / PUB_CONTENTS_BLOCK_BYTES,
+  );
+  if (roomFor <= 0) return [];
+  const count = Math.min(declared, roomFor, MAX_PUB_DOCUMENT_BLOCKS);
+  const entriesBytes = PUB_CONTENTS_PALETTE_ENTRIES * 4;
+  for (let block = 0; block < count; block += 1) {
+    const base = trailer + PUB_CONTENTS_TRAILER_HEADER_BYTES + block * PUB_CONTENTS_BLOCK_BYTES;
+    const chunkOffset = readU32At(stream, base + PUB_CONTENTS_BLOCK_OFFSET_OFFSET);
+    if (
+      chunkOffset === undefined ||
+      chunkOffset + PUB_CONTENTS_PALETTE_ENTRIES_OFFSET + entriesBytes > stream.length
+    ) {
+      continue;
+    }
+    if (readU16At(stream, chunkOffset) !== PUB_CONTENTS_PALETTE_MARKER) continue;
+    const palette: (string | undefined)[] = [];
+    for (let index = 0; index < PUB_CONTENTS_PALETTE_ENTRIES; index += 1) {
+      const raw = readU32At(stream, chunkOffset + PUB_CONTENTS_PALETTE_ENTRIES_OFFSET + index * 4);
+      if (raw === undefined) return [];
+      palette.push(pub2kPaletteColor(raw));
+    }
+    return palette;
+  }
+  return [];
+}
+
+/**
+ * Reads the 2002+ Contents palette: the chunk record of type `0x5c` in the trailer's block tree
+ * holds a `02 a0` container whose children are the entries — a zero-width `00 78` dummy at slot 0
+ * followed by `00 88` containers, each with one `01 20` `u32` stored BGR. `Sample_2010.pub` slot 5
+ * is `0xff6600`, i.e. RGB `#0066ff`.
+ */
+function decodeBlockPalette(stream: Uint8Array): PubColorPalette {
+  const trailerOffset = readU32At(stream, PUB_CONTENTS_BLOCKS_TRAILER_OFFSET);
+  if (trailerOffset === undefined || trailerOffset + 4 > stream.length) return [];
+  const trailerLength = readU32At(stream, trailerOffset);
+  if (trailerLength === undefined || trailerLength < 4) return [];
+  const trailerEnd = Math.min(stream.length, trailerOffset + trailerLength);
+  if (trailerEnd <= trailerOffset + 4) return [];
+  const refs: PubChunkRef[] = [];
+  collectPubChunkRefs(parsePubBlocks(stream, trailerOffset + 4, trailerEnd, { count: 0 }), refs);
+  const chunk = refs.find((ref) => ref.type === PUB_CONTENTS_PALETTE_CHUNK_TYPE);
+  if (chunk === undefined) return [];
+  const chunkLength = readU32At(stream, chunk.offset);
+  if (
+    chunkLength === undefined ||
+    chunkLength < 4 ||
+    chunk.offset + 2 > stream.length ||
+    chunk.offset + chunkLength > stream.length
+  ) {
+    return [];
+  }
+  const paletteBlocks = parsePubBlocks(stream, chunk.offset + 4, chunk.offset + chunkLength, {
+    count: 0,
+  });
+  const container = paletteBlocks.find(
+    (block) => block.id === PUB_PALETTE_BLOCK_ID && block.children !== undefined,
+  );
+  if (container?.children === undefined) return [];
+  const palette: (string | undefined)[] = [];
+  for (const entry of container.children) {
+    if (palette.length >= MAX_PUB_PALETTE_ENTRIES) break;
+    if (entry.children === undefined) {
+      palette.push(undefined);
+      continue;
+    }
+    const value = entry.children.find(
+      (child) => child.id === PUB_PALETTE_ENTRY_VALUE_ID && child.type === PUB_PALETTE_VALUE_TYPE,
+    );
+    palette.push(value === undefined ? undefined : colorFromBgr(value.value & 0x00ffffff));
+  }
+  return palette;
+}
+
+/** Decodes the document colour palette from a `Contents` stream of either dialect. */
+function decodePubPalette(stream: Uint8Array): PubColorPalette {
+  if (stream.length < 4) return [];
+  if (stream[0] !== PUB_CONTENTS_BYTE_0 || stream[1] !== PUB_CONTENTS_BYTE_1) return [];
+  if (stream[3] !== 0x00) return [];
+  if (stream[2] === PUB_CONTENTS_VERSION_CHUNKED) return decodeChunkedPalette(stream);
+  if (stream[2] === PUB_CONTENTS_VERSION_BLOCKS) return decodeBlockPalette(stream);
+  return [];
+}
+
+/** Quill chunk carrying the 2002+ colour-entry list (`PL` padded to four bytes with spaces). */
+const QUILL_CHUNK_PL = "PL  ";
+const MAX_QUILL_PALETTE_LIST_ENTRIES = 256;
+const PUB_COLOR_PL_ENTRY_ID = 0x01;
+
+/**
+ * Parses the Quill `PL  ` chunk: a `u32` count, then a block list. Every `01 22` block is one
+ * entry; its `u32` value's low byte is the document palette index (`Sample_2010.pub` has
+ * `entry[0] = 0x08000000` and `entry[1] = 0x08000005`, so the hyperlink's `0x44` child value 1
+ * resolves to palette slot 5).
+ */
+function decodeQuillPaletteList(
+  chunks: readonly QuillChunk[],
+  stream: Uint8Array,
+): readonly (number | undefined)[] {
+  const chunk = [...chunks]
+    .filter((candidate) => candidate.name === QUILL_CHUNK_PL)
+    .sort((left, right) => left.index - right.index || left.dataOffset - right.dataOffset)[0];
+  if (chunk === undefined) return [];
+  const end = Math.min(stream.length, chunk.dataOffset + chunk.dataLength);
+  const count = readU32At(stream, chunk.dataOffset);
+  if (count === undefined || count === 0 || count > MAX_QUILL_PALETTE_LIST_ENTRIES) return [];
+  const blocks = parsePubBlocks(stream, chunk.dataOffset + 4, end, { count: 0 });
+  return blocks
+    .filter((block) => block.id === PUB_COLOR_PL_ENTRY_ID && block.type === PUB_COLOR_VALUE_TYPE)
+    .slice(0, count)
+    .map((block) => block.value & PUB_COLOR_INDEX_MASK);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2185,10 +2458,394 @@ function decodeQuillStorySpans(
   return totalLength > 0 ? spans : undefined;
 }
 
-/** One recovered story's raw UTF-16 text and the id Publisher gave it. */
+/** One recovered story's raw UTF-16 text, the id Publisher gave it, and its offset in `TEXT`. */
 interface QuillStoryText {
   readonly storyId: number;
   readonly raw: string;
+  /** UTF-16 code-unit offset of this story's first character in the combined TEXT payload. */
+  readonly start: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Character formatting (FONT, STSH defaults and FDPC run spans; issue #688)
+// ---------------------------------------------------------------------------------------------
+
+const QUILL_CHUNK_FONT = "FONT";
+const QUILL_CHUNK_STSH = "STSH";
+const QUILL_CHUNK_FDPC = "FDPC";
+/** `FONT`: `u32`, `u32 numFonts`, 12-byte skip, then `numFonts` × `u32` (header is 20 + 4n bytes). */
+const QUILL_FONT_HEADER_BYTES = 20;
+const MAX_QUILL_FONTS = 4_096;
+const MAX_QUILL_FONT_NAME_CHARS = 1_024;
+/** `STSH`: `u32 len-20`, `u32 numEntries`, 12-byte skip, then `numEntries` × `u32` relative offsets. */
+const QUILL_STSH_HEADER_BYTES = 20;
+const MAX_QUILL_STSH_ENTRIES = 1_024;
+/** A style entry: `u16`, `u32 size = entryLen - 4`, then blocks from +6 to +2+size. */
+const QUILL_STYLE_ENTRY_HEADER_BYTES = 6;
+/** `FDPC`/`FDPP`: `u16 count`, 6-byte skip, `count` × `u32` end offsets, `count` × `u16` block rels. */
+const QUILL_FDPC_HEADER_BYTES = 8;
+/** A style block: `u32 len` including this field, then property blocks. */
+const QUILL_STYLE_BLOCK_HEADER_BYTES = 4;
+const MAX_QUILL_STYLE_SPANS = 65_535;
+const MAX_QUILL_STYLE_DEPTH = 16;
+/** Publisher stores font sizes in EMU: 12700 EMU to the point. */
+const EMU_PER_POINT = 12_700;
+const MIN_FONT_PT = 0.1;
+const MAX_FONT_PT = 2_000;
+
+/** Character property block ids and their type bytes (decoded from the fixtures). */
+const PUB_CHAR_BOLD_ID = 0x02;
+const PUB_CHAR_BOLD_2_ID = 0x37;
+const PUB_CHAR_ITALIC_ID = 0x03;
+const PUB_CHAR_ITALIC_2_ID = 0x38;
+const PUB_CHAR_UNDERLINE_ID = 0x1e;
+const PUB_CHAR_SIZE_ID = 0x0c;
+const PUB_CHAR_SIZE_2_ID = 0x39;
+const PUB_CHAR_FONT_ID = 0x24;
+const PUB_CHAR_PRESENCE_TYPE = 0x0a;
+const PUB_CHAR_SIZE_TYPE = 0x22;
+const PUB_CHAR_UNDERLINE_TYPE = 0x12;
+const PUB_CHAR_FONT_CONTAINER_TYPE = 0x8a;
+const PUB_CHAR_FONT_INDEX_TYPES = new Set([0x18, 0x19]);
+const PUB_CHAR_FONT_INDEX_IDS = new Set([0x00, 0x60]);
+
+/**
+ * Fixed payload sizes for the property block types the fixtures use. Container types (`0x88`,
+ * `0x8a`) carry a `u32` length instead and recurse; a type outside this table ends that block's
+ * parse rather than misreading later bytes as properties.
+ */
+const PUB_STYLE_TOKEN_SIZES: Readonly<Record<number, number>> = {
+  0x00: 0,
+  0x0a: 0,
+  0x02: 2,
+  0x04: 4,
+  0x08: 4,
+  0x0c: 4,
+  0x10: 2,
+  0x12: 2,
+  0x18: 2,
+  0x19: 2,
+  0x20: 4,
+  0x22: 4,
+};
+
+const PUB_STYLE_CONTAINER_TYPES = new Set([0x88, 0x8a]);
+
+interface PubStyleToken {
+  readonly id: number;
+  readonly type: number;
+  readonly value: number;
+  readonly children?: PubStyleToken[];
+}
+
+/** Character formatting of one span, with every field resolved against the STSH defaults. */
+interface DecodedCharStyle {
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly underline: boolean;
+  readonly fontSizePt?: number;
+  readonly fontFamily?: string;
+  /** `#rrggbb` resolved through the Contents palette; absent when the run keeps the default. */
+  readonly color?: string;
+}
+
+interface QuillCharSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly style: DecodedCharStyle;
+}
+
+/**
+ * Parses a sequence of `{u8 id, u8 type, payload}` Publisher property blocks. Returns `undefined`
+ * on any unrecognised type or out-of-range length, so a malformed span is skipped instead of
+ * reading unrelated bytes as formatting.
+ */
+function parsePubStyleTokens(
+  stream: Uint8Array,
+  start: number,
+  end: number,
+  depth = 0,
+): PubStyleToken[] | undefined {
+  if (depth > MAX_QUILL_STYLE_DEPTH) return undefined;
+  const tokens: PubStyleToken[] = [];
+  let offset = start;
+  while (offset < end) {
+    if (offset + 2 > end) return undefined;
+    const id = stream[offset]!;
+    const type = stream[offset + 1]!;
+    offset += 2;
+    if (PUB_STYLE_CONTAINER_TYPES.has(type)) {
+      const size = readU32At(stream, offset);
+      if (size === undefined || size < 4 || offset + size > end) return undefined;
+      const children = parsePubStyleTokens(stream, offset + 4, offset + size, depth + 1);
+      if (children === undefined) return undefined;
+      tokens.push({ id, type, value: size, children });
+      offset += size;
+      continue;
+    }
+    const width = PUB_STYLE_TOKEN_SIZES[type];
+    if (width === undefined || offset + width > end) return undefined;
+    let value = 0;
+    for (let byte = 0; byte < width; byte += 1) {
+      value = (value | (stream[offset + byte]! << (8 * byte))) >>> 0;
+    }
+    tokens.push({ id, type, value });
+    offset += width;
+  }
+  return tokens;
+}
+
+/** Font table index named by the nested properties of a `0x24` font-face container. */
+function fontIndexFromTokens(tokens: readonly PubStyleToken[]): number | undefined {
+  let fallback: number | undefined;
+  let preferred: number | undefined;
+  const visit = (list: readonly PubStyleToken[]): void => {
+    for (const token of list) {
+      if (token.children !== undefined) {
+        visit(token.children);
+        continue;
+      }
+      if (!PUB_CHAR_FONT_INDEX_TYPES.has(token.type)) continue;
+      fallback = token.value;
+      if (PUB_CHAR_FONT_INDEX_IDS.has(token.id)) preferred = token.value;
+    }
+  };
+  visit(tokens);
+  return preferred ?? fallback;
+}
+
+/** Resolves a style block's properties over `base` (the STSH character defaults). */
+function styleFromTokens(
+  tokens: readonly PubStyleToken[],
+  base: DecodedCharStyle,
+  fonts: readonly string[],
+  palette: PubColorPalette,
+  paletteList: readonly (number | undefined)[],
+): DecodedCharStyle {
+  let bold = base.bold;
+  let italic = base.italic;
+  let underline = base.underline;
+  let fontSizePt = base.fontSizePt;
+  let fontFamily = base.fontFamily;
+  let color = base.color;
+  const visit = (list: readonly PubStyleToken[]): void => {
+    for (const token of list) {
+      if (
+        token.type === PUB_CHAR_PRESENCE_TYPE &&
+        (token.id === PUB_CHAR_BOLD_ID || token.id === PUB_CHAR_BOLD_2_ID)
+      ) {
+        bold = true;
+      } else if (
+        token.type === PUB_CHAR_PRESENCE_TYPE &&
+        (token.id === PUB_CHAR_ITALIC_ID || token.id === PUB_CHAR_ITALIC_2_ID)
+      ) {
+        italic = true;
+      } else if (token.type === PUB_CHAR_UNDERLINE_TYPE && token.id === PUB_CHAR_UNDERLINE_ID) {
+        underline = (token.value & 1) !== 0;
+      } else if (
+        token.type === PUB_CHAR_SIZE_TYPE &&
+        (token.id === PUB_CHAR_SIZE_ID || token.id === PUB_CHAR_SIZE_2_ID)
+      ) {
+        const pt = token.value / EMU_PER_POINT;
+        if (Number.isFinite(pt) && pt >= MIN_FONT_PT && pt <= MAX_FONT_PT) {
+          fontSizePt = Math.round(pt * 100) / 100;
+        }
+      } else if (token.type === PUB_CHAR_FONT_CONTAINER_TYPE && token.id === PUB_CHAR_FONT_ID) {
+        if (token.children !== undefined) {
+          const index = fontIndexFromTokens(token.children);
+          if (index !== undefined && index < fonts.length) {
+            const name = fonts[index];
+            if (name !== undefined && name.length > 0) fontFamily = name;
+          }
+        }
+      } else if (token.type === PUB_COLOR_VALUE_TYPE && token.id === PUB_COLOR_TOKEN_ID) {
+        // 95/97/2000 colour reference `0xE0xx00NN`: NN indexes the Contents palette; 0 is default.
+        if (token.value >>> 24 === PUB_2K_COLOR_REF_HIGH && ((token.value >>> 8) & 0xff) === 0) {
+          const index = token.value & PUB_COLOR_INDEX_MASK;
+          color = index === 0 ? undefined : palette[index];
+        }
+      } else if (token.type === PUB_COLOR_CONTAINER_TYPE && token.id === PUB_COLOR_CONTAINER_ID) {
+        // 2002+ colour: the container's `id 0x00 type 0x22` child indexes the Quill PL list, whose
+        // low byte is the Contents palette slot; 0 is the document default.
+        const child = token.children?.find(
+          (candidate) =>
+            candidate.id === PUB_COLOR_CHILD_ID && candidate.type === PUB_COLOR_VALUE_TYPE,
+        );
+        if (child !== undefined) {
+          const entry = child.value & PUB_COLOR_INDEX_MASK;
+          if (entry === 0) color = undefined;
+          else {
+            const index = paletteList[entry];
+            if (index !== undefined) color = index === 0 ? undefined : palette[index];
+          }
+        }
+      }
+      if (token.children !== undefined && token.id !== PUB_CHAR_FONT_ID) visit(token.children);
+    }
+  };
+  visit(tokens);
+  return {
+    bold,
+    italic,
+    underline,
+    ...(fontSizePt === undefined ? {} : { fontSizePt }),
+    ...(fontFamily === undefined ? {} : { fontFamily }),
+    ...(color === undefined ? {} : { color }),
+  };
+}
+
+/** Parses the `FONT` chunk's font-name table, in index order. */
+function decodeQuillFontTable(chunks: readonly QuillChunk[], stream: Uint8Array): string[] {
+  const chunk = [...chunks]
+    .filter((candidate) => candidate.name === QUILL_CHUNK_FONT)
+    .sort((left, right) => left.index - right.index || left.dataOffset - right.dataOffset)[0];
+  if (chunk === undefined) return [];
+  const end = Math.min(stream.length, chunk.dataOffset + chunk.dataLength);
+  const numFonts = readU32At(stream, chunk.dataOffset + 4);
+  if (numFonts === undefined || numFonts === 0 || numFonts > MAX_QUILL_FONTS) return [];
+  let offset = chunk.dataOffset + QUILL_FONT_HEADER_BYTES + numFonts * 4;
+  if (offset > end) return [];
+  const decoder = new TextDecoder("utf-16le");
+  const fonts: string[] = [];
+  for (let index = 0; index < numFonts; index += 1) {
+    const nameLength = readU16At(stream, offset);
+    if (nameLength === undefined || nameLength > MAX_QUILL_FONT_NAME_CHARS) break;
+    offset += 2;
+    const nameBytes = nameLength * 2;
+    if (offset + nameBytes + 4 > end) break;
+    fonts.push(decoder.decode(stream.subarray(offset, offset + nameBytes)));
+    offset += nameBytes + 4;
+  }
+  return fonts;
+}
+
+/**
+ * Parses entry 0 of the `STSH` style-sheet chunk (the character defaults every run inherits):
+ * `0c/22` is the 10 pt default size, the `24` container names font index 0 (Times New Roman).
+ */
+function decodeQuillDefaultCharStyle(
+  chunks: readonly QuillChunk[],
+  stream: Uint8Array,
+  fonts: readonly string[],
+  palette: PubColorPalette,
+  paletteList: readonly (number | undefined)[],
+): DecodedCharStyle {
+  const base: DecodedCharStyle = { bold: false, italic: false, underline: false };
+  const sheets = [...chunks]
+    .filter((candidate) => candidate.name === QUILL_CHUNK_STSH)
+    .sort((left, right) => left.index - right.index || left.dataOffset - right.dataOffset);
+  // The fixtures carry three STSH chunks; the one with index 1 is the character/paragraph default
+  // sheet (entry 0 character defaults, entry 1 paragraph defaults).
+  const chunk = sheets.find((candidate) => candidate.index === 1) ?? sheets[0];
+  if (chunk === undefined) return base;
+  const end = Math.min(stream.length, chunk.dataOffset + chunk.dataLength);
+  const numEntries = readU32At(stream, chunk.dataOffset + 4);
+  if (numEntries === undefined || numEntries === 0 || numEntries > MAX_QUILL_STSH_ENTRIES) {
+    return base;
+  }
+  const stored = readU32At(stream, chunk.dataOffset + QUILL_STSH_HEADER_BYTES);
+  if (stored === undefined) return base;
+  const entry = chunk.dataOffset + QUILL_STSH_HEADER_BYTES + stored;
+  if (entry + QUILL_STYLE_ENTRY_HEADER_BYTES > end) return base;
+  const size = readU32At(stream, entry + 2);
+  if (size === undefined || size < 2 || entry + 2 + size > end) return base;
+  const tokens = parsePubStyleTokens(
+    stream,
+    entry + QUILL_STYLE_ENTRY_HEADER_BYTES,
+    entry + 2 + size,
+  );
+  if (tokens === undefined) return base;
+  return styleFromTokens(tokens, base, fonts, palette, paletteList);
+}
+
+/**
+ * Parses the `FDPC` chunk's character-formatting spans. The header's `u32` end entries are
+ * absolute offsets into the content stream, so character ends are `(endByte - textOffset) / 2`
+ * and span `i` covers `[previousEnd, end)`. Each span's `u16` offset points at a style block
+ * (`u32` length including itself, then property blocks) relative to the chunk start.
+ *
+ * When a file carries more than one `FDPC` chunk, index 0 is the one that describes the visible
+ * story text (the extra chunk in `Sample_2010.pub` carries an unrelated default pass).
+ */
+function decodeQuillCharSpans(
+  chunks: readonly QuillChunk[],
+  stream: Uint8Array,
+  textDataOffset: number,
+  fonts: readonly string[],
+  base: DecodedCharStyle,
+  palette: PubColorPalette,
+  paletteList: readonly (number | undefined)[],
+): QuillCharSpan[] {
+  const chunk = [...chunks]
+    .filter((candidate) => candidate.name === QUILL_CHUNK_FDPC)
+    .sort((left, right) => left.index - right.index || left.dataOffset - right.dataOffset)[0];
+  if (chunk === undefined) return [];
+  const chunkEnd = Math.min(stream.length, chunk.dataOffset + chunk.dataLength);
+  const count = readU16At(stream, chunk.dataOffset);
+  if (count === undefined || count === 0 || count > MAX_QUILL_STYLE_SPANS) return [];
+  const offsetsStart = chunk.dataOffset + QUILL_FDPC_HEADER_BYTES;
+  const relsStart = offsetsStart + count * 4;
+  if (relsStart + count * 2 > chunkEnd) return [];
+
+  const spans: QuillCharSpan[] = [];
+  let previousEnd = 0;
+  for (let index = 0; index < count; index += 1) {
+    const endByte = readU32At(stream, offsetsStart + index * 4);
+    const relative = readU16At(stream, relsStart + index * 2);
+    if (endByte === undefined || relative === undefined) break;
+    const end = Math.floor((endByte - textDataOffset) / 2);
+    if (end <= previousEnd) continue;
+    let style = base;
+    const blockStart = chunk.dataOffset + relative;
+    if (blockStart >= chunk.dataOffset && blockStart + QUILL_STYLE_BLOCK_HEADER_BYTES <= chunkEnd) {
+      const size = readU32At(stream, blockStart);
+      if (
+        size !== undefined &&
+        size >= QUILL_STYLE_BLOCK_HEADER_BYTES &&
+        blockStart + size <= chunkEnd
+      ) {
+        const tokens = parsePubStyleTokens(
+          stream,
+          blockStart + QUILL_STYLE_BLOCK_HEADER_BYTES,
+          blockStart + size,
+        );
+        if (tokens !== undefined)
+          style = styleFromTokens(tokens, base, fonts, palette, paletteList);
+      }
+    }
+    spans.push({ start: previousEnd, end, style });
+    previousEnd = end;
+  }
+  return spans;
+}
+
+/** Style covering one UTF-16 code unit of the combined `TEXT` payload, defaulting to `base`. */
+function charStyleAt(
+  spans: readonly QuillCharSpan[],
+  position: number,
+  base: DecodedCharStyle,
+): DecodedCharStyle {
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const span = spans[middle]!;
+    if (position < span.start) high = middle - 1;
+    else if (position >= span.end) low = middle + 1;
+    else return span.style;
+  }
+  return base;
+}
+
+function sameCharStyle(left: DecodedCharStyle, right: DecodedCharStyle): boolean {
+  return (
+    left.bold === right.bold &&
+    left.italic === right.italic &&
+    left.underline === right.underline &&
+    left.fontSizePt === right.fontSizePt &&
+    left.fontFamily === right.fontFamily &&
+    left.color === right.color
+  );
 }
 
 /**
@@ -2202,14 +2859,45 @@ function splitQuillTextByStory(raw: string, spans: readonly QuillStorySpan[]): Q
   let offset = 0;
   for (const span of spans) {
     const end = Math.min(raw.length, offset + span.length);
-    stories.push({ storyId: span.storyId, raw: raw.slice(offset, end) });
+    stories.push({ storyId: span.storyId, raw: raw.slice(offset, end), start: offset });
     offset = end;
   }
   if (offset < raw.length && stories.length > 0) {
     const last = stories[stories.length - 1]!;
-    stories[stories.length - 1] = { storyId: last.storyId, raw: last.raw + raw.slice(offset) };
+    stories[stories.length - 1] = {
+      storyId: last.storyId,
+      raw: last.raw + raw.slice(offset),
+      start: last.start,
+    };
   }
   return stories;
+}
+
+/**
+ * Reduces a UTF-16 text payload to the characters an `.opub` story can carry (paragraph marks to
+ * `\n`, tabs to spaces, other control characters dropped) while keeping each kept character's
+ * origin index so FDPC span offsets still line up after cleaning.
+ */
+function cleanedTextWithOrigins(
+  raw: string,
+  startOffset: number,
+): { text: string; origins: number[] } {
+  let text = "";
+  const origins: number[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const code = raw.charCodeAt(index);
+    if (code === 0x0d || code === 0x0a) {
+      text += "\n";
+      origins.push(startOffset + index);
+    } else if (code === 0x09) {
+      text += " ";
+      origins.push(startOffset + index);
+    } else if (code >= 0x20 && code !== 0x7f) {
+      text += raw[index]!;
+      origins.push(startOffset + index);
+    }
+  }
+  return { text, origins };
 }
 
 /**
@@ -2248,6 +2936,7 @@ function decodeChunkTextStream(
   warningBudget: { reported: boolean },
   geometry: PubPageGeometry | undefined,
   shapeBounds: readonly ShapeBoundsEmu[],
+  palette: PubColorPalette,
 ): DraftPage[] | undefined {
   const chunks = readChunkDirectory(stream);
   if (chunks === undefined) return undefined;
@@ -2267,15 +2956,15 @@ function decodeChunkTextStream(
   if (otherNames.length > 0) {
     const geometryDetail =
       geometry === undefined
-        ? "Publisher's paragraph and character styles and layout tables (the FDPP/FDPC chunks) were not decoded"
+        ? "Publisher's frame geometry and paragraph layout tables were not decoded"
         : frameRects.length > 0
-          ? "the page size and frame rectangles were recovered, but Publisher's paragraph and character styles and layout tables (the FDPP/FDPC chunks) were not decoded"
-          : "the page size was recovered from the document chunk, but Publisher's frame geometry and styles (the FDPP/FDPC chunks) were not decoded";
+          ? "the page size and frame rectangles were recovered, but paragraph formatting and the remaining layout tables were not decoded"
+          : "the page size was recovered from the document chunk, but frame geometry and paragraph formatting were not decoded";
     pushWarning(
       warnings,
       {
         code: "chunk-payload-unsupported",
-        message: `The Publisher content stream also holds the chunk types ${otherNames}; they carry styles and layout tables instead of words, and are not decoded: ${geometryDetail}, so the imported text is placed without its original formatting.`,
+        message: `The Publisher content stream also holds the chunk types ${otherNames}; run character formatting (bold, italic, underline, size, font face and text colour from STSH, FDPC, FONT, the PL chunk and the Contents palette) was decoded, but paragraph formatting (FDPP) and the remaining layout tables were not: ${geometryDetail}.`,
         pageIndex: 0,
       },
       warningBudget,
@@ -2314,18 +3003,71 @@ function decodeChunkTextStream(
   }
 
   const spans = decodeQuillStorySpans(chunks, stream);
+  const textDataOffset = textChunks[0]?.dataOffset ?? 0;
+  const fonts = decodeQuillFontTable(chunks, stream);
+  const paletteList = decodeQuillPaletteList(chunks, stream);
+  const defaultCharStyle = decodeQuillDefaultCharStyle(chunks, stream, fonts, palette, paletteList);
+  const charSpans = decodeQuillCharSpans(
+    chunks,
+    stream,
+    textDataOffset,
+    fonts,
+    defaultCharStyle,
+    palette,
+    paletteList,
+  );
+
+  /** Splits styled text into DraftRuns whose boundaries follow the FDPC span boundaries. */
+  const styledRuns = (text: string, origins: readonly number[], start: number): DraftRun[] => {
+    const runs: DraftRun[] = [];
+    const makeRun = (sliceStart: number, sliceEnd: number, style: DecodedCharStyle): DraftRun => ({
+      text: text.slice(sliceStart, sliceEnd),
+      bold: style.bold,
+      italic: style.italic,
+      underline: style.underline,
+      ...(style.fontSizePt === undefined ? {} : { fontSizePt: style.fontSizePt }),
+      ...(style.fontFamily === undefined ? {} : { fontFamily: style.fontFamily }),
+      ...(style.color === undefined ? {} : { color: style.color }),
+    });
+    let runStart = 0;
+    let currentStyle = charStyleAt(charSpans, origins[start] ?? start, defaultCharStyle);
+    for (let index = 1; index < text.length; index += 1) {
+      const style = charStyleAt(
+        charSpans,
+        origins[start + index] ?? start + index,
+        defaultCharStyle,
+      );
+      if (!sameCharStyle(style, currentStyle)) {
+        runs.push(makeRun(runStart, index, currentStyle));
+        runStart = index;
+        currentStyle = style;
+      }
+    }
+    runs.push(makeRun(runStart, text.length, currentStyle));
+    return runs;
+  };
 
   /** Turns one story's raw text into trimmed paragraphs under the shared character budget. */
   const addStoryText = (
     table: Map<number, { runs: DraftRun[]; lines: number }>,
     storyId: number,
     raw: string,
+    storyStart: number,
   ): void => {
-    const paragraphs = cleanChunkText(raw)
-      .split("\n")
-      .map((paragraph) => paragraph.trimEnd());
-    while (paragraphs.length > 0 && paragraphs[0] === "") paragraphs.shift();
-    while (paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === "") paragraphs.pop();
+    const { text: cleaned, origins } = cleanedTextWithOrigins(raw, storyStart);
+    const paragraphs: { text: string; start: number }[] = [];
+    let lineStart = 0;
+    for (let index = 0; index <= cleaned.length; index += 1) {
+      if (index === cleaned.length || cleaned[index] === "\n") {
+        const trimmed = cleaned.slice(lineStart, index).trimEnd();
+        paragraphs.push({ text: trimmed, start: lineStart });
+        lineStart = index + 1;
+      }
+    }
+    while (paragraphs.length > 0 && paragraphs[0]!.text === "") paragraphs.shift();
+    while (paragraphs.length > 0 && paragraphs[paragraphs.length - 1]!.text === "") {
+      paragraphs.pop();
+    }
     if (paragraphs.length === 0) return;
     const existing = table.get(storyId);
     const runs: DraftRun[] = existing === undefined ? [] : [...existing.runs];
@@ -2347,12 +3089,14 @@ function decodeChunkTextStream(
         }
         break;
       }
-      const text = paragraph.slice(0, remaining);
+      const text = paragraph.text.slice(0, remaining);
       carried += text.length;
       lines += Math.max(1, Math.ceil(text.length / CHUNK_TEXT_CHARS_PER_LINE));
       // An empty paragraph is a blank line: it advances the layout but carries no run, because a
       // run with no characters would be dropped later anyway.
-      if (text.length > 0) runs.push({ text, bold: false, italic: false, underline: false });
+      if (text.length > 0) {
+        runs.push(...styledRuns(text, origins, paragraph.start));
+      }
     }
     if (runs.length > 0) table.set(storyId, { runs, lines });
   };
@@ -2362,13 +3106,13 @@ function decodeChunkTextStream(
   if (spans !== undefined) {
     for (const story of splitQuillTextByStory(combinedRaw, spans)) {
       if (!storyOrder.includes(story.storyId)) storyOrder.push(story.storyId);
-      addStoryText(storyTexts, story.storyId, story.raw);
+      addStoryText(storyTexts, story.storyId, story.raw, story.start);
     }
   } else if (combinedRaw.length > 0) {
     // No story map: one unnamed story holding the whole payload (id 0 cannot collide with a shape,
     // whose story id is always positive).
     storyOrder.push(0);
-    addStoryText(storyTexts, 0, combinedRaw);
+    addStoryText(storyTexts, 0, combinedRaw, 0);
   }
 
   const hasText = storyTexts.size > 0;
@@ -2544,6 +3288,7 @@ function assembleDocument(
               ...(run.italic ? { italic: true } : {}),
               ...(run.underline ? { underline: true } : {}),
               ...(run.fontSizePt === undefined ? {} : { fontSizePt: run.fontSizePt }),
+              ...(run.fontFamily === undefined ? {} : { fontFamily: run.fontFamily }),
               ...(run.color === undefined ? {} : { color: run.color }),
             },
           ],
@@ -2708,6 +3453,19 @@ export function importPubToDocument(
   // `frame-geometry-approximated`.
   const shapeBounds = decodePubShapeBounds(container, loaded);
 
+  // Text colour indexes live in the Contents palette (95/97/2000 record `0x47`, 2002+ chunk
+  // `0x5c`); decode it once from the first content stream that carries a `Contents` palette so
+  // the FDPC colour tokens can resolve to `#rrggbb`. A file with no palette keeps defaults only.
+  let palette: PubColorPalette = [];
+  for (const stream of loaded) {
+    if (stream.data === undefined) continue;
+    const decoded = decodePubPalette(stream.data);
+    if (decoded.length > 0) {
+      palette = decoded;
+      break;
+    }
+  }
+
   // A `CHNKINK ` stream is the authoritative Publisher 2000+ content. Publisher 98 files such as
   // `Sample98.pub` keep both that stream and a legacy root `Contents` stream whose bytes are a
   // duplicate of the same story; importing both would place the words twice and scan the legacy
@@ -2744,7 +3502,7 @@ export function importPubToDocument(
       continue;
     }
     const chunkPages = isChunkStream(data)
-      ? decodeChunkTextStream(data, warnings, warningBudget, pageGeometry, shapeBounds)
+      ? decodeChunkTextStream(data, warnings, warningBudget, pageGeometry, shapeBounds, palette)
       : undefined;
     if (chunkPages !== undefined) {
       for (const page of chunkPages) {

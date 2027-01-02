@@ -713,7 +713,9 @@ function TextQuickControls({
               key={kind}
               type="button"
               data-testid={`quick-format-list-${kind}`}
-              aria-label={kind === "bullet" ? "Bulleted list" : "Numbered list"}
+              // The visible glyph is part of the accessible name (label-content-name-mismatch, #729):
+              // the button paints "•" / "1." and the name has to contain what it paints.
+              aria-label={kind === "bullet" ? "Bulleted list •" : "Numbered list 1."}
               aria-pressed={pressed}
               data-mixed={listMixed ? "true" : undefined}
               title={

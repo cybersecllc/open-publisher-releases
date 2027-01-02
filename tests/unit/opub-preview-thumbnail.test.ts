@@ -20,7 +20,7 @@
  *      serializations with a fixed clock and fixed preview bytes are byte-identical.
  *   4. **one layout engine** — `io/preview.ts` must not name `layoutDocument` nor import any value
  *      from `@opub/layout`: the layout is handed in, and nothing in the thumbnail path re-measures
- *      or re-wraps text (`docs/LESSONS.md` rule 28).
+ *      or re-wraps text (the development repository's LESSONS page rule 28).
  */
 import { readFile } from "node:fs/promises";
 

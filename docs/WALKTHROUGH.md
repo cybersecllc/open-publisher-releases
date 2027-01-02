@@ -28,7 +28,7 @@ step 3  merge               3 records × 4 pages = 12 pages (3 expanded document
 step 4  booklet             2 sides, page 1 → PNG
 ```
 
-`tests/gate-m6.test.ts` asserts the committed files still match what the code produces (page
+the development repository's gate-m6 test asserts the committed files still match what the code produces (page
 counts, side orientation, PNG pixel dimensions), so a layout change that moves the artifacts is a
 red test, not a stale document.
 

@@ -69,6 +69,15 @@ function codes(warnings: readonly { code: PubImportWarningCode }[]): PubImportWa
   return warnings.map((warning) => warning.code);
 }
 
+/** Every text run in the converted document, in sorted story/paragraph order. */
+function allRuns(document: ReturnType<typeof importPubToDocument>["document"]) {
+  return Object.keys(document.stories)
+    .sort()
+    .flatMap((storyId) =>
+      (document.stories[storyId]?.paragraphs ?? []).flatMap((paragraph) => paragraph.runs),
+    );
+}
+
 /**
  * A version-3 compound file holding one root-level stream.
  *
@@ -221,6 +230,113 @@ describe("real file text content", () => {
     expect(texts).toContain("0123456789");
     expect(texts).toContain("0123456789abcdef");
   });
+});
+
+describe("per-run character formatting from FDPC/STSH/FONT (#688)", () => {
+  it.each(["Sample98.pub", "Sample_2010.pub"] as const)(
+    "%s decodes bold+italic 20 pt Arial runs and inherits 10 pt Times New Roman",
+    (name) => {
+      const result = importPubToDocument(readFixture(name), { title: name });
+      expect(() => assertValidDocument(result.document)).not.toThrow();
+      const runs = allRuns(result.document);
+
+      const boldRun = runs.find((run) => run.text === "This is in bold and italic");
+      expect(boldRun).toBeDefined();
+      expect(boldRun?.fontWeight).toBe(700);
+      expect(boldRun?.italic).toBe(true);
+      expect(boldRun?.fontSizePt).toBe(20);
+      expect(boldRun?.fontFamily).toBe("Arial");
+
+      const ariaRun = runs.find((run) => run.text === "It’s Arial, 20 point font");
+      expect(ariaRun?.fontWeight).toBe(700);
+      expect(ariaRun?.italic).toBe(true);
+      expect(ariaRun?.fontSizePt).toBe(20);
+      expect(ariaRun?.fontFamily).toBe("Arial");
+
+      const plainRun = runs.find((run) => run.text === "This is some text on the first page");
+      expect(plainRun).toBeDefined();
+      expect(plainRun?.fontWeight).toBeUndefined();
+      expect(plainRun?.italic).toBeUndefined();
+      expect(plainRun?.underline).toBeUndefined();
+      expect(plainRun?.fontSizePt).toBe(10);
+      expect(plainRun?.fontFamily).toBe("Times New Roman");
+    },
+  );
+
+  it.each(["Sample98.pub", "Sample_2010.pub"] as const)(
+    "%s decodes the underlined hyperlink run",
+    (name) => {
+      const result = importPubToDocument(readFixture(name), { title: name });
+      const linkRun = allRuns(result.document).find((run) =>
+        run.text.includes("This is a link to Apache POI"),
+      );
+      expect(linkRun).toBeDefined();
+      expect(linkRun?.underline).toBe(true);
+    },
+  );
+
+  it("keeps Simple.pub runs plain 10 pt Times New Roman", () => {
+    const result = importPubToDocument(readFixture("Simple.pub"), { title: "Simple" });
+    const runs = allRuns(result.document).filter((run) => run.text.length > 0);
+    expect(runs.length).toBeGreaterThan(0);
+    expect(runs.some((run) => run.text === "0123456789")).toBe(true);
+    for (const run of runs) {
+      expect(run.fontWeight).toBeUndefined();
+      expect(run.italic).toBeUndefined();
+      expect(run.underline).toBeUndefined();
+      expect(run.fontSizePt).toBe(10);
+      expect(run.fontFamily).toBe("Times New Roman");
+    }
+  });
+});
+
+describe("text colour from the Contents palette and Quill PL chunk (#691)", () => {
+  it.each(["Sample98.pub", "Sample_2010.pub"] as const)(
+    "%s resolves the hyperlink runs to #0066ff",
+    (name) => {
+      const result = importPubToDocument(readFixture(name), { title: name });
+      expect(() => assertValidDocument(result.document)).not.toThrow();
+      const runs = allRuns(result.document);
+      const links = runs.filter((run) => run.text.includes("This is a link to Apache POI"));
+      expect(links.length).toBeGreaterThan(0);
+      for (const link of links) {
+        expect(link.color).toBe("#0066ff");
+        expect(link.underline).toBe(true);
+      }
+      // The value is fixed by the fixtures' own bytes, not by a constant:
+      // - Sample98.pub (95/97/2000): FDPC spans 4/6/9/11 carry `2e 22 05 00 e4 e0`, i.e. a `0x2e`
+      //   reference 0xE0E40005 whose low byte 5 indexes the Contents palette record `0x11d`
+      //   (marker 0x47 at chunk offset 3596); slot 5 at chunk+0xA0+5*4 is raw `0x1e`, the
+      //   built-in blue.
+      // - Sample_2010.pub (2002+): FDPC spans 19/20/22 carry
+      //   `44 8a 0a 00 00 00 00 22 01 00 00 00` (0x44 container, child value 1 = PL entry 1);
+      //   the Quill `PL  ` chunk holds entry[1] = 0x08000005, and the Contents palette chunk
+      //   type 0x5c at offset 7094 stores 0xff6600 (BGR) in slot 5.
+      // Both resolve through slot 5 to RGB (0,102,255) = #0066ff.
+      const plain = runs.find((run) => run.text === "This is some text on the first page");
+      expect(plain).toBeDefined();
+      expect(plain?.color).toBeUndefined();
+    },
+  );
+
+  it("leaves Simple.pub's default runs without a colour", () => {
+    const result = importPubToDocument(readFixture("Simple.pub"), { title: "Simple" });
+    const runs = allRuns(result.document).filter((run) => run.text.length > 0);
+    expect(runs.length).toBeGreaterThan(0);
+    // Simple.pub's FDPC carries no colour token and its STSH `0x44` child is 0, which resolves
+    // through PL entry 0 (0x08000000) to the dummy palette slot 0: no explicit colour.
+    for (const run of runs) expect(run.color).toBeUndefined();
+  });
+
+  it.each(["Sample98.pub", "Sample_2010.pub"] as const)(
+    "%s colour decoding is deterministic and schema-valid",
+    (name) => {
+      const first = importPubToDocument(readFixture(name), { title: name });
+      const second = importPubToDocument(readFixture(name), { title: name });
+      expect(() => assertValidDocument(first.document)).not.toThrow();
+      expect(JSON.stringify(second.document)).toBe(JSON.stringify(first.document));
+    },
+  );
 });
 
 describe("CHNKINK streams that cannot be decoded", () => {

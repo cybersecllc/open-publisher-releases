@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { validateDocument } from "./invariants.js";
 import { DocumentSchema, parseDocument } from "./schema.js";
 
 /**
@@ -244,6 +245,15 @@ describe("DocumentSchema", () => {
     expect(() =>
       DocumentSchema.parse(baseDoc({ pages: [{ id: "p", objects: [degenerateRect] }] })),
     ).not.toThrow();
+
+    // The half the comment above only described: the structural schema accepts it, and the
+    // invariant layer is what rejects a zero-height non-line shape (GUARDS 6).
+    const degenerateDocument = parseDocument(
+      baseDoc({ pages: [{ id: "p", objects: [degenerateRect] }] }),
+    );
+    expect(validateDocument(degenerateDocument)).toContainEqual(
+      expect.objectContaining({ code: "bad-object-dimension" }),
+    );
   });
 
   it("does not enforce table array lengths at the schema layer", () => {

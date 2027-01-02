@@ -1,6 +1,5 @@
 /**
- * The three shared Inspector primitives (#270): `UnitNumberInput`, `ColorPopover` and
- * `InspectorSection`.
+ * The two shared Inspector primitives (#270): `UnitNumberInput` and `ColorPopover`.
  *
  * The suite runs in vitest's `node` environment — there is no jsdom in this repo, and `tests/**`
  * has always tested components by calling them (the tree is plain React elements) or with
@@ -24,7 +23,6 @@ import {
   isPopoverCloseKey,
   normalizeHexColor,
 } from "../../apps/web/src/components/ui/ColorPopover.js";
-import { InspectorSection } from "../../apps/web/src/components/ui/InspectorSection.js";
 import {
   UnitNumberInput,
   formatUnitValue,
@@ -384,7 +382,7 @@ describe("ColorPopover — popover behaviour", () => {
 
   it("commits a valid hex on blur, and reverts a typo", () => {
     const onChange = vi.fn();
-    const open = render({ open: true, onChange });
+    const open = render({ open: true, onChange, value: "#000000" });
 
     const commitField = { value: " #4F46E5 " };
     handler<FakeInput>(
@@ -407,6 +405,22 @@ describe("ColorPopover — popover behaviour", () => {
     expect(typo).not.toHaveBeenCalled();
     // The document's colour is restored rather than the fill being cleared by a typo.
     expect(broken.value).toBe("#4f46e5");
+  });
+
+  it("does not commit on blur when the field still holds the current value", () => {
+    const onChange = vi.fn();
+    const open = render({ open: true, onChange });
+    const unchanged = { value: "#4f46e5" };
+    handler<FakeInput>(
+      findByProp(open, "data-testid", "fill-hex"),
+      "onBlur",
+    )({
+      currentTarget: unchanged,
+    });
+    // Clicking None or a swatch blurs the auto-focused hex field before its own click lands; the
+    // unchanged field must not issue a second command that becomes an extra undo step.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(unchanged.value).toBe("#4f46e5");
   });
 
   it("toggles None and picks a curated swatch", () => {
@@ -464,71 +478,5 @@ describe("ColorPopover — popover behaviour", () => {
   it("does not open while disabled", () => {
     const trigger = findByProp(render({ disabled: true }), "id", "fill");
     expect(propsOf(trigger!)["disabled"]).toBe(true);
-  });
-});
-
-describe("InspectorSection", () => {
-  const render = (open: boolean, onOpenChange: (open: boolean) => void = () => {}) =>
-    InspectorSection({
-      id: "geometry",
-      label: "Geometry",
-      open,
-      onOpenChange,
-      children: "body",
-    });
-
-  it("reports the open state on an aria-expanded header button", () => {
-    const page = renderToStaticMarkup(
-      createElement(InspectorSection, {
-        id: "geometry",
-        label: "Geometry",
-        open: false,
-        onOpenChange: () => {},
-        children: "body",
-      }),
-    );
-    expect(page).toContain('<h2 class="mb-1');
-    expect(page).toContain('aria-expanded="false"');
-    expect(page).toContain('aria-controls="geometry-body"');
-    expect(page).toContain('data-open="false"');
-    // A closed section keeps its header and drops only the body.
-    expect(page).not.toContain('id="geometry-body"');
-    expect(page).toContain("Geometry");
-  });
-
-  it("is a real button: activating it asks for the inverse of the current state", () => {
-    const onOpenChange = vi.fn();
-    const closed = findByProp(
-      render(false, onOpenChange),
-      "data-testid",
-      "inspector-section-toggle-geometry",
-    );
-    (propsOf(closed!)["onClick"] as () => void)();
-    expect(onOpenChange).toHaveBeenCalledWith(true);
-
-    const opener = vi.fn();
-    const opened = findByProp(
-      render(true, opener),
-      "data-testid",
-      "inspector-section-toggle-geometry",
-    );
-    (propsOf(opened!)["onClick"] as () => void)();
-    expect(opener).toHaveBeenCalledWith(false);
-  });
-
-  it("renders its body, and an optional hint, when open", () => {
-    const markup = renderToStaticMarkup(
-      createElement(InspectorSection, {
-        id: "geometry",
-        label: "Geometry",
-        open: true,
-        onOpenChange: () => {},
-        hint: "In document units",
-        children: "body",
-      }),
-    );
-    expect(markup).toContain('id="geometry-body"');
-    expect(markup).toContain("In document units");
-    expect(markup).toContain(">▾<");
   });
 });

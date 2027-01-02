@@ -24,6 +24,7 @@ import {
   type TablePress,
   type TablePoint,
 } from "../editing/tableEdit.js";
+import { tableCellEditSeedFor } from "../editing/tableCellEdit.js";
 import { SelectionOverlay } from "../selection/SelectionOverlay.js";
 import { SmartGuidesOverlay } from "../selection/SmartGuidesOverlay.js";
 import {
@@ -35,6 +36,8 @@ import { findObjectById, frameTextEditSession, useDocumentStore } from "../state
 import { TextFlowOverlay } from "../selection/TextFlowOverlay.js";
 import { shouldRestoreCanvasFocus } from "../a11y/canvasFocus.js";
 import { pageTextBlocks } from "../a11y/pageText.js";
+import { canvasTextMirror, selectedTextStory } from "../a11y/canvasText.js";
+import { selectedCanvasObjectAnnouncement } from "../a11y/canvasObject.js";
 
 /**
  * The instruction `aria-describedby` names for the canvas object list (#40, A8). It is sr-only:
@@ -43,7 +46,10 @@ import { pageTextBlocks } from "../a11y/pageText.js";
  */
 const CANVAS_OBJECT_HINT =
   "Tab selects the next object on this page and Shift+Tab the previous one. " +
-  "Enter or F2 edits the selected text frame, Delete or Backspace deletes the selection.";
+  "Enter or F2 edits the selected text frame, Delete or Backspace deletes the selection. " +
+  "With one object selected, Tab reaches its eight resize handles and its rotate handle: " +
+  "the arrow keys resize by 1 point (Shift+Arrow by 10 points) and the rotate handle turns " +
+  "with Left and Right (Shift+Arrow by 15 degrees).";
 
 /**
  * One page on the pasteboard: the page box (in points, positioned by the stack) plus the #24 SVG
@@ -294,7 +300,9 @@ function PageViewImpl({
    * Keyboard entry into text editing (#40, A8). `Enter` or `F2` on the focused page opens the
    * selected text frame with the caret at the start of its story — the double-click's job, done
    * from the keyboard. The pane is a real tab stop (`tabIndex={0}`), so this is reachable without
-   * a pointer, and the rule for *which* frame may be edited lives in `textEditEntry.ts`.
+   * a pointer, and the rule for *which* frame may be edited lives in `textEditEntry.ts`. The same
+   * keys open a selected table at its first editable cell (`tableCellEditSeedFor` in
+   * `tableCellEdit.ts`), which is the keyboard equivalent of double-clicking the grid.
    */
   const onCanvasKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -318,11 +326,19 @@ function PageViewImpl({
       if (!TEXT_EDIT_KEYS.includes(event.key)) return;
       if (store.textEdit !== null) return;
       const frameId = selectedTextFrameId(store.document, index, store.selectedObjectIds);
-      if (frameId === null) return;
-      const seed = textEditSeedFor(store.document, index, frameId);
-      if (seed === null) return;
+      if (frameId !== null) {
+        const seed = textEditSeedFor(store.document, index, frameId);
+        if (seed === null) return;
+        event.preventDefault();
+        store.beginTextEdit({ kind: "frame", ...seed });
+        return;
+      }
+      // A selected table opens for cell editing on the same keys (#40, A8 remainder), with the
+      // caret in its first editable cell — the keyboard equivalent of double-clicking the grid.
+      const cellSeed = tableCellEditSeedFor(store.document, index, store.selectedObjectIds);
+      if (cellSeed === null) return;
       event.preventDefault();
-      store.beginTextEdit({ kind: "frame", ...seed });
+      store.beginTextEdit(cellSeed);
     },
     [active, index, page],
   );
@@ -403,6 +419,43 @@ function PageViewImpl({
     page.objects.some((object) => object.id === id),
   );
   const canvasHintId = `canvas-objects-hint-${page.id}`;
+  /**
+   * The selected frame's words (#722, A13). Exactly one selected text frame gets an sr-only
+   * mirror of its story, which the pane's `aria-describedby` names after the hints.
+   *
+   * The text is the document model's story content — the same string the editor edits and
+   * `@opub/layout` measures — never the SVG `<text>` runs, and nothing here re-measures or
+   * re-wraps. Both memos depend on the selection's *story id*, never on `layout`, so moving the
+   * selection cannot re-lay-out the page: the layout result is untouched by this feature.
+   */
+  const canvasTextId = `canvas-text-${page.id}`;
+  const selectedStory = useMemo(
+    () => selectedTextStory(page.objects, selectedObjectIds),
+    [page.objects, selectedObjectIds],
+  );
+  const selectedStoryId = selectedStory?.storyId ?? null;
+  const selectedStoryObjectId = selectedStory?.objectId ?? null;
+  const canvasText = useMemo(
+    () =>
+      selectedStoryId === null || selectedStoryObjectId === null
+        ? null
+        : canvasTextMirror(
+            { objectId: selectedStoryObjectId, storyId: selectedStoryId },
+            document.stories[selectedStoryId],
+          ),
+    [selectedStoryId, selectedStoryObjectId, document.stories],
+  );
+  /**
+   * The selected non-text object's own content (#727, A13): an image's alt text, or a table's
+   * column headers and dimensions, taken from the document model — never `layout`, never a
+   * re-measure. A shape, a group or an image without alt text yields `null`, so no region is
+   * mounted for it and its option keeps announcing only its kind.
+   */
+  const canvasObjectId = `canvas-object-${page.id}`;
+  const canvasObject = useMemo(
+    () => selectedCanvasObjectAnnouncement(page.objects, selectedObjectIds),
+    [page.objects, selectedObjectIds],
+  );
   const objectSelection = useMemo(() => ({ selectedObjectIds }), [selectedObjectIds]);
   /**
    * The page's readable text (#40, A13): the words the canvas painted, taken from the same
@@ -426,6 +479,45 @@ function PageViewImpl({
       <p id={canvasHintId} className="sr-only">
         {CANVAS_OBJECT_HINT}
       </p>
+      {/*
+        The selected frame's words (#722, A13): mounted only while exactly one text frame is
+        selected, which is what makes it absent for an empty or multi selection. It is a sibling
+        of the pane for the same reason the page region is — a `listbox` may hold only `option`s —
+        and `aria-describedby` below names it, so a selection step announces the frame's story.
+        Bounded at `CANVAS_TEXT_CAP` (500 code points plus `…`) so a long frame cannot flood a
+        reader; the truncation is in `a11y/canvasText.ts` and `data-truncated` mirrors it here.
+      */}
+      {canvasText !== null && (
+        <div
+          id={canvasTextId}
+          className="sr-only"
+          data-testid="canvas-text"
+          data-object-id={canvasText.objectId}
+          data-story-id={canvasText.storyId}
+          data-truncated={canvasText.truncated ? "true" : "false"}
+        >
+          {canvasText.text}
+        </div>
+      )}
+      {/*
+        The selected non-text object's content (#727, A13): an image's alt text or a table's
+        headers and dimensions, mounted only while exactly one such object is selected, so it is
+        absent for an empty or multi selection and for every kind with nothing to say. It is a
+        sibling of the pane for the same reason the other regions are — a `listbox` may hold only
+        `option`s — and the pane's `aria-describedby` names it alongside them. Bounded by the
+        shared `CANVAS_TEXT_CAP`, with `data-truncated` mirroring whether anything was cut.
+      */}
+      {canvasObject !== null && (
+        <div
+          id={canvasObjectId}
+          className="sr-only"
+          data-testid="canvas-object"
+          data-object-id={canvasObject.objectId}
+          data-truncated={canvasObject.truncated ? "true" : "false"}
+        >
+          {canvasObject.text}
+        </div>
+      )}
       {/*
         The page's text (#40, A13): one `sr-only` region, named by the pane's `aria-describedby`
         alongside the key hint, so reaching the page announces the words on it. It is a sibling of
@@ -452,27 +544,15 @@ function PageViewImpl({
           ),
         )}
       </div>
+      {/*
+        The page's box holds two siblings: the `listbox` pane and the chrome painted over it. They
+        are siblings rather than parent/child because the chrome carries real `button`s — the eight
+        resize handles and the rotate handle (#40, A8) — and a `listbox` may own only `option`s; a
+        focusable button inside it is invalid (axe `aria-required-children`, #729). The keyboard and
+        capture handlers live on the box so both subtrees reach them exactly as before.
+      */}
       <div
-        data-testid="page"
         data-page-index={index}
-        data-page-id={page.id}
-        data-active={active ? "true" : "false"}
-        ref={pageRef}
-        // Keyboard entry (#40, A8): the pane is a tab stop so Enter/F2 can open the selected text
-        // frame, and it regains focus after a commit so Tab does not restart at the skip link.
-        tabIndex={0}
-        // The object list: one `option` per painted object (named and selection-marked by
-        // `PageCanvas`), with `aria-activedescendant` following the selection. A listbox is
-        // multi-select because Shift+click and the Layers list both keep more than one object.
-        role={objectListSemantics ? "listbox" : "group"}
-        aria-label={label}
-        aria-multiselectable={objectListSemantics ? true : undefined}
-        aria-activedescendant={
-          objectListSemantics && active && selectedOnPage !== undefined
-            ? canvasObjectElementId(selectedOnPage)
-            : undefined
-        }
-        aria-describedby={objectListSemantics ? `${canvasHintId} ${pageTextId}` : pageTextId}
         onKeyDown={onCanvasKeyDown}
         onPointerDownCapture={onPointerDownCapture}
         style={{
@@ -481,55 +561,88 @@ function PageViewImpl({
           top: topPt,
           width: widthPt,
           height: heightPt,
-          background: "#ffffff",
-          boxShadow: "0 2px 16px rgba(0,0,0,0.45)",
         }}
       >
-        {layout !== null && registry !== null ? (
-          // The page box is the trim box: `pixelWidth`/`pixelHeight` are the page's own points, so one
-          // point of document is one CSS pixel here and the stack's transform owns the zoom. Bleed is
-          // left out of the viewBox for the same reason — it would offset the trim inside the box.
-          // `active` also opens the scratch area (#258): only the live page paints parked objects
-          // outside the trim. Thumbnails and previews keep the default clip, and export reads the
-          // document rather than this switch.
-          <PageCanvas
-            document={document}
-            layout={layout}
-            registry={registry}
-            pageIndex={index}
-            pixelWidth={widthPt}
-            pixelHeight={heightPt}
-            showBleed={false}
-            overflowVisible={active && !previewMode}
-            showGuides={!previewMode}
-            className="block"
-            aria-label={label}
-            assets={assets}
-            editingObjectId={editingFrameId}
-            editingCell={editingCell}
-            onTextDoubleClick={beginTextEdit}
-            cropObjectId={cropObjectId}
-            onCropOffsets={onCropOffsets}
-            onCropScale={onCropScale}
-            onCropDone={onCropDone}
-            objectSelection={objectSelection}
-          />
-        ) : (
-          <FallbackPage widthPt={widthPt} heightPt={heightPt} margins={margins} label={label} />
-        )}
+        <div
+          data-testid="page"
+          data-page-id={page.id}
+          data-active={active ? "true" : "false"}
+          ref={pageRef}
+          // Keyboard entry (#40, A8): the pane is a tab stop so Enter/F2 can open the selected text
+          // frame, and it regains focus after a commit so Tab does not restart at the skip link.
+          tabIndex={0}
+          // The object list: one `option` per painted object (named and selection-marked by
+          // `PageCanvas`), with `aria-activedescendant` following the selection. A listbox is
+          // multi-select because Shift+click and the Layers list both keep more than one object.
+          role={objectListSemantics ? "listbox" : "group"}
+          aria-label={label}
+          aria-multiselectable={objectListSemantics ? true : undefined}
+          aria-activedescendant={
+            objectListSemantics && active && selectedOnPage !== undefined
+              ? canvasObjectElementId(selectedOnPage)
+              : undefined
+          }
+          aria-describedby={`${objectListSemantics ? `${canvasHintId} ` : ""}${pageTextId}${
+            canvasText !== null ? ` ${canvasTextId}` : ""
+          }${canvasObject !== null ? ` ${canvasObjectId}` : ""}`}
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "#ffffff",
+            boxShadow: "0 2px 16px rgba(0,0,0,0.45)",
+          }}
+        >
+          {layout !== null && registry !== null ? (
+            // The page box is the trim box: `pixelWidth`/`pixelHeight` are the page's own points, so one
+            // point of document is one CSS pixel here and the stack's transform owns the zoom. Bleed is
+            // left out of the viewBox for the same reason — it would offset the trim inside the box.
+            // `active` also opens the scratch area (#258): only the live page paints parked objects
+            // outside the trim. Thumbnails and previews keep the default clip, and export reads the
+            // document rather than this switch.
+            <PageCanvas
+              document={document}
+              layout={layout}
+              registry={registry}
+              pageIndex={index}
+              pixelWidth={widthPt}
+              pixelHeight={heightPt}
+              showBleed={false}
+              overflowVisible={active && !previewMode}
+              showGuides={!previewMode}
+              className="block"
+              aria-label={label}
+              assets={assets}
+              editingObjectId={editingFrameId}
+              editingCell={editingCell}
+              onTextDoubleClick={beginTextEdit}
+              cropObjectId={cropObjectId}
+              onCropOffsets={onCropOffsets}
+              onCropScale={onCropScale}
+              onCropDone={onCropDone}
+              objectSelection={objectSelection}
+            />
+          ) : (
+            <FallbackPage widthPt={widthPt} heightPt={heightPt} margins={margins} label={label} />
+          )}
+        </div>
+        {/*
+          Chrome painted over the pane, kept outside the `listbox` subtree: the selection handles
+          are real tab stops and the editing overlay mounts a live field, and a listbox may own
+          neither (axe `aria-required-children`, #729).
+        */}
         {showGrid && !previewMode && <GridOverlay gridPt={gridPt} />}
         {/* Fold/panel labels (#224): template metadata over the pasteboard, never in the document.
-            Preview Mode drops them with the rest of the editor chrome (#479) — they describe the
-            panel, not the proof, so they are not mounted at all rather than left to the shell's
-            stylesheet, which keeps the DOM honest about what the mode shows. */}
+          Preview Mode drops them with the rest of the editor chrome (#479) — they describe the
+          panel, not the proof, so they are not mounted at all rather than left to the shell's
+          stylesheet, which keeps the DOM honest about what the mode shows. */}
         {!previewMode && (
           <PanelLabelChrome
             placements={panelLabelPlacements(widthPt, page.guides, page.panelLabels)}
           />
         )}
         {/* Overflow `+` badge and text-flow chain arrows (issue #194) — editor chrome, never in a PDF.
-            Every part of this overlay is chrome (badge, arrows, link targets), so Preview Mode
-            unmounts it: a proof has no overflow affordance to click (#479). */}
+          Every part of this overlay is chrome (badge, arrows, link targets), so Preview Mode
+          unmounts it: a proof has no overflow affordance to click (#479). */}
         {layout !== null && !previewMode && (
           <TextFlowOverlay
             document={document}
@@ -541,7 +654,7 @@ function PageViewImpl({
           />
         )}
         {/* Selection chrome lives in the page's own point space, above the painted objects, and is
-            editor chrome: no handles, no smart guides while proofing (#479). */}
+          editor chrome: no handles, no smart guides while proofing (#479). */}
         {active && !previewMode && (
           <SelectionOverlay page={page} widthPt={widthPt} heightPt={heightPt} />
         )}

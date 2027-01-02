@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
  *
  * jsdom cannot answer this: computed style needs a layout engine, and a component test that
  * asserts a class string only proves the class was typed. So the guard is structural — the same
- * shape as `tests/ci-contract.test.ts` — and it fails naming `file:line`, which is where the
+ * shape as the development repository's ci-contract test — and it fails naming `file:line`, which is where the
  * author has to add the class.
  */
 

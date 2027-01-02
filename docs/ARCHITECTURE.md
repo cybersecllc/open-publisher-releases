@@ -57,7 +57,7 @@ open-publisher/
 │   ├── MILESTONES.md       # M0..M10 with hard gates
 │   ├── CONTEXT.md          # one-page orientation: read this before touching the repo
 │   ├── SHORTCUTS.md        # key map, each row marked implemented / not implemented
-│   ├── ACCESSIBILITY.md    # the editor's accessibility audit, open items and contrast ledger
+│   ├── ACCESSIBILITY.md    # the editor's accessibility audit (no open items) and contrast ledger
 │   ├── LESSONS.md          # rules learned, each with the evidence that produced it
 │   ├── GUARDS.md           # which lessons are enforced by a command, which are process
 │   ├── M5-GATE.md          # gate M5 assessed criterion by criterion
@@ -330,7 +330,7 @@ Algorithm:
 
 The desktop build is the same `apps/web` bundle inside a Tauri v2 window. It adds no UI, no layout and no document logic: Rust is **2 852 lines** (`apps/desktop/src-tauri/src/lib.rs` 2 846, `apps/desktop/src-tauri/src/main.rs` 6) and does four things — create the window, forward `.opub` paths, expose native dialogs, trigger print. The hardening of those four (navigation scope, dialog extensions, argv handling) is why the file grew from the ~400 lines that first shipped.
 
-- **One integration point.** `apps/desktop/scripts/sync-web.mjs` builds `apps/web`, copies the output to `apps/desktop/dist` (Tauri's `frontendDist`) and appends exactly one tag before `</body>`:
+- **One integration point.** `apps/desktop/scripts/sync-web.mjs` builds `apps/web`, copies the output to the development repository's dist (Tauri's `frontendDist`) and appends exactly one tag before `</body>`:
   `<script type="module" src="/bridge.js"></script>`. `apps/desktop/frontend/bridge.js` (650 lines) is the only desktop JavaScript: it forwards open requests and invokes commands, and never parses, lays out or writes a document. `apps/web` is not edited.
 - **Open path.** A `.opub` path from `argv` (Windows file association, Linux) or from `RunEvent::Opened` (macOS; the variant is Apple-only and compiles behind `cfg(any(target_os = "macos", target_os = "ios"))`) is queued and emitted as the Tauri event `opub://open-path`, so a cold start cannot drop it. `apps/web/src/io/desktop.ts` subscribes through `installDesktopOpenHandling` and opens the queued document (#142).
 - **Dialogs and print.** `pick_document`, `pick_save_path` (`.opub`), `pick_pdf_save_path` (`.pdf`) and `print_window` are `async` commands that await the dialog callback rather than calling the blocking variants, so an open dialog never parks a runtime worker. `@opub/pdf` produces the PDF bytes in the web layer; the shell only returns the chosen path. The print trigger lives in `apps/web/src/print/printDocument.ts`: on desktop it calls `window.opubDesktop.print()` → `print_window`, which evaluates `window.print()` in the shell's own webview; in a browser it calls `window.print()` directly. Both routes paginate through the `@media print` block in `apps/web/src/styles.css` (#163).
@@ -357,8 +357,9 @@ Because visual layout bugs easily slip past unit tests, the repo enforces **thre
 ### 6.1 Which lane is authoritative
 
 The three layers above run on two lanes, and the split is deliberate rather than a duplicate run on
-two operating systems. Both workflows live in `.github/workflows/`, and every lane runs on self-hosted Linux or
-Windows runners on **one physical host**.
+two operating systems. Both workflows live in the development repository's : `ci.yml` on the Linux runners
+(`the Linux runner`, `the Linux runner`) and `windows-ci.yml` on the Windows runners (`the Windows runner`,
+`the Windows runner`), and all four are containers or VMs on **one physical host**.
 
 - **Linux is the full-suite authority.** `Typecheck, lint, unit tests` runs the whole workspace
   vitest suite on every pull request — every package, both calibrated perf guards, the web build —
@@ -369,16 +370,24 @@ Windows runners on **one physical host**.
   MSI install/launch/uninstall check (`install-verify`), the launch and association smoke tests, and
   the tests whose subject *is* the Windows environment: timezone-sensitive `.opub` determinism,
   path-separator and line-ending handling, and the PowerShell step contracts.
-- **Windows does not re-run the whole suite, on purpose.** Every hour of Windows time is an hour the
-  single MSI-capable lane is unavailable to the next PR, and a second full pass over Linux's
-  coverage buys nothing but latency. The Windows unit step runs a de-duplicated subset — the
-  environment-sensitive tests plus a representative slice that proves the suite still *starts* on
-  Windows — and the full run stays on the cheap lane. Adding a test to both lanes is therefore not a
-  goal to reach for: put environment-specific assertions in a Windows-relevant spec, and let the
-  rest ride the Linux run.
-- **The Windows lane is serialised, not parallelised.** Its `concurrency` group admits one Windows
-  job at a time, and the format/typecheck/font gates run before anything long so a formatting slip
-  fails in about a minute on the scarce runner instead of ten. The consequence is a queue, not a
-  failure: a Windows check can sit `queued` behind another PR's lane. Read the queue before reading
-  a red — see `GUARDS.md` row 54 for the measurements that set this policy and
-  `CONTEXT.md` for what a contributor should expect.
+- **Windows runs the same unit selection as Linux; the PR path gate narrows the lane, not a smaller
+  suite.** The Windows `Unit tests` step runs the identical `pnpm exec vitest run --maxWorkers=4`
+  selection as Linux (same `node_modules`/`dist` excludes, same three perf excludes), and the same
+  three calibrated perf guards follow it in their own isolated `--no-file-parallelism` steps. That
+  is deliberate: Windows proves timezone, path, line-ending and PowerShell behaviour against the
+  real suite, not a hand-picked sample, so there is no Windows-only test list to keep in sync.
+  What keeps the scarce lane free is the Windows path filter (`Windows path filter` /
+  `changes`): a PR whose diff touches no Windows-relevant path skips the job's steps and still
+  reports the required context in seconds, while a push to main and every version tag run the full
+  gate. the development repository's ci-contract test ("Windows unit step matches the Linux selection") pins the two
+  unit commands as identical and the three isolated perf-guard steps after the Windows unit step,
+  so a hand-edited Windows filter or a dropped `--maxWorkers=4` fails there.
+- **The Windows lane is serialised per ref, not host-wide.** Its `concurrency` group is
+  `windows-ci-${{ github.ref }}`: two runs of one branch never stack, while two different branches
+  can still overlap on the two `the Windows runner*` runners, and that overlap is what the Windows path
+  filter and the fast-fail ordering exist to keep rare. The format/typecheck/font gates run before
+  anything long so a formatting slip fails in about a minute on the scarce runner instead of ten.
+  The consequence is a queue, not a failure: a Windows check can sit `queued` behind another job's
+  lane. Read the queue before reading a red — see `GUARDS.md` row 54 for the
+  measurements that set this policy and `CONTEXT.md` for what a contributor should
+  expect.

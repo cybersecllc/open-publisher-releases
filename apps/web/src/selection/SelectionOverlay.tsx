@@ -1,5 +1,7 @@
 import type { Page } from "@opub/core";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
+import { objectLabel } from "../components/objectLabels.js";
 import { useDocumentStore } from "../state/documentStore.js";
 import {
   boxCentre,
@@ -9,6 +11,12 @@ import {
   type ResizeHandle,
   unionBoxes,
 } from "./geometry.js";
+import {
+  handleAccessibleName,
+  handleKeyboardCommand,
+  handleKeyboardOwnsKey,
+  type HandleKeyboardTarget,
+} from "./handleKeyboard.js";
 import { hudPillLayout } from "./hud.js";
 import { objectBounds, objectBox, selectedObjects, transformableObjects } from "./objects.js";
 import { wrapExclusionBox } from "./wrapOutline.js";
@@ -50,6 +58,10 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
   const selectedObjectIds = useDocumentStore((state) => state.selectedObjectIds);
   const zoom = useDocumentStore((state) => state.zoom);
   const transformHud = useDocumentStore((state) => state.transformHud);
+  // Only for the handles' accessible names — the same label the Layers panel and the object list
+  // read, so one object has one name across the editor (#40, A8 handles half).
+  const stories = useDocumentStore((state) => state.document.stories);
+  const assets = useDocumentStore((state) => state.document.assets);
 
   const objects = selectedObjects(page, selectedObjectIds);
   if (objects.length === 0) return null;
@@ -72,6 +84,30 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
   const transform =
     rotationDeg === 0 ? undefined : `rotate(${rotationDeg} ${centre.x} ${centre.y})`;
 
+  // The name every handle of this frame says it transforms. Only a single unlocked selection gets
+  // keyboard handles, so `single` is exactly the object they act on.
+  const objectName = single === null ? "" : objectLabel(single, { stories, assets });
+
+  /**
+   * One key press on a focused handle (#40, A8 handles half). The rule — which command, how far —
+   * is the pure `handleKeyboardCommand`; this only consumes the press and runs the one command, so
+   * undo is one step. `Tab` is stopped but not prevented: focus walks on to the next handle instead
+   * of the pane's own `Tab` run changing the selection behind it. An arrow the handle owns but that
+   * changes nothing is still consumed, so the window-level nudge listener cannot move the object.
+   */
+  const onHandleKeyDown = (event: ReactKeyboardEvent<SVGElement>, target: HandleKeyboardTarget) => {
+    if (event.key === "Tab") {
+      event.stopPropagation();
+      return;
+    }
+    if (!handleKeyboardOwnsKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (single === null) return;
+    const command = handleKeyboardCommand(page, single.id, target, event);
+    if (command !== null) useDocumentStore.getState().executeCommand(command);
+  };
+
   return (
     <svg
       data-testid="selection-overlay"
@@ -79,9 +115,14 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
       width={widthPt}
       height={heightPt}
       viewBox={`0 0 ${widthPt} ${heightPt}`}
-      aria-hidden="true"
       style={{ overflow: "visible" }}
     >
+      {/*
+        The chrome is decorative, but the handles are not: a single unlocked selection's eight
+        resize handles and its rotate handle are real tab stops with names (#40, A8 handles half).
+        Each drawn element that is not a handle therefore carries `aria-hidden` itself rather than
+        the SVG hiding the whole subtree.
+      */}
       <g transform={transform}>
         {objects.length > 1 &&
           objects.map((object) => {
@@ -89,6 +130,7 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
             return (
               <rect
                 key={object.id}
+                aria-hidden="true"
                 x={bounds.x}
                 y={bounds.y}
                 width={bounds.width}
@@ -102,6 +144,7 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
           })}
 
         <rect
+          aria-hidden="true"
           data-testid="selection-box"
           data-object-id={single?.id}
           data-locked={lockedOnly ? "true" : "false"}
@@ -119,11 +162,19 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
           RESIZE_HANDLES.map((handle) => {
             // Local coordinates: the group's rotate() below places them in page space.
             const point = handlePoint(box, handle);
+            // Keyboard handles exist only for a single unlocked object: the frame is that object's
+            // own box, so "Resize <object> from the top-left corner" names exactly what it does.
+            const keyboard = single !== null;
             return (
               <rect
                 key={handle}
                 data-testid={`selection-handle-${handle}`}
                 data-selection-handle={handle}
+                aria-hidden={keyboard ? undefined : "true"}
+                role={keyboard ? "button" : undefined}
+                tabIndex={keyboard ? 0 : undefined}
+                aria-label={keyboard ? handleAccessibleName(handle, objectName) : undefined}
+                onKeyDown={keyboard ? (event) => onHandleKeyDown(event, handle) : undefined}
                 x={point.x - handleSize / 2}
                 y={point.y - handleSize / 2}
                 width={handleSize}
@@ -139,6 +190,7 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
         {single !== null && (
           <g>
             <line
+              aria-hidden="true"
               x1={centre.x}
               y1={box.y}
               x2={centre.x}
@@ -149,6 +201,10 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
             <circle
               data-testid="selection-rotate"
               data-selection-rotate="true"
+              role="button"
+              tabIndex={0}
+              aria-label={handleAccessibleName("rotate", objectName)}
+              onKeyDown={(event) => onHandleKeyDown(event, "rotate")}
               cx={centre.x}
               cy={box.y - rotateOffset}
               r={Math.max(4, handleSize * 0.6)}
@@ -172,6 +228,7 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
         return (
           <rect
             key={`wrap-exclusion:${object.id}`}
+            aria-hidden="true"
             data-testid="wrap-exclusion-box"
             data-object-id={object.id}
             data-wrap-mode={object.wrap.mode}
@@ -204,6 +261,7 @@ export function SelectionOverlay({ page, widthPt, heightPt }: SelectionOverlayPr
           );
           return (
             <g
+              aria-hidden="true"
               data-testid={transformHud.kind === "resize" ? "size-hud" : "angle-hud"}
               data-hud-kind={transformHud.kind}
               data-hud-label={transformHud.label}

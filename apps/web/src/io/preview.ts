@@ -11,7 +11,7 @@
  *     canvas drew (the editor's one layout, from `useDocumentLayout`); the renderer only *slices*
  *     page 1 out of it (`selectPages`, a pure re-index) and paints. Nothing here measures, breaks or
  *     re-wraps text, so a thumbnail can never disagree with the page on screen — see
- *     [`docs/LESSONS.md`](../../../../docs/LESSONS.md) rule 28.
+ *     [the development repository's LESSONS page](../../../../docs/LESSONS.md) rule 28.
  *   - **One raster path.** The PDF bytes come from the same `exportToPdf` the PDF button uses, and
  *     the PNG from the shared raster contract (`RasteriseOptions` / `RasterPage`, the same option
  *     validation and `round(pt · dpi/72)` geometry as `rasterisePdf`). There is no second

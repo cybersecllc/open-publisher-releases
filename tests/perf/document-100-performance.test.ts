@@ -21,7 +21,7 @@
  *
  * Every measurement asserts **thread CPU time** (`process.threadCpuUsage()`), the fastest of
  * several warm runs, normalised for host speed with the same calibration model as the existing
- * guards (`docs/shared-host-perf-guards.md`): layout and parse divide by the shaping-corpus
+ * guards (the development repository's shared-host-perf-guards page): layout and parse divide by the shaping-corpus
  * factor (`clamp(reference / 57.8, 1, 3)`), PDF export divides by the representative export
  * factor (`clamp(reference / 74.7, 1, 5)`). The budgets were derived on 2026-12-27 on the
  * reference host (Intel Core Processor (Haswell, no TSX) · 8 cores · Node 22.22.1, load ~1.5) from

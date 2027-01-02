@@ -1,7 +1,7 @@
 /**
  * The file-association half of the desktop shell: a `.opub` the OS hands the app must open.
  *
- * `docs/M6-GATE.md` row 6 recorded the gap this closes: `tauri.conf.json` associates `.opub`,
+ * the development repository's M6-GATE page row 6 recorded the gap this closes: `tauri.conf.json` associates `.opub`,
  * `lib.rs` parses the argv/`RunEvent::Opened` path into `take_pending_document`, and `bridge.js`
  * announces it on `opub://open-path` — but nothing in `apps/web` subscribed, so a double-click in
  * Explorer would launch a window showing the blank document. These tests pin both directions:

@@ -111,6 +111,14 @@ export function ColorPopover({
       input.value = value ?? "";
       return;
     }
+    // Unchanged field: the popover auto-focuses the hex input, so clicking None or a swatch blurs
+    // it with the current value still typed. Committing that would issue a second, identical
+    // SetObjectStyle command before the click's own command — an extra undo step the user never
+    // took (and a stale undo stack under the click).
+    if (hex === value) {
+      input.value = hex;
+      return;
+    }
     input.value = hex;
     onChange(hex);
   }

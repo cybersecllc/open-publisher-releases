@@ -23,7 +23,7 @@
  * actually spent — do not run here, so a regression in them raises `fastestCpu` without raising the
  * reference, and `fastestCpu / factor` still fails. The one thing the factor *can* absorb is a
  * regression confined to glyph shaping itself, and only up to FACTOR_MAX. See
- * `docs/shared-host-perf-guards.md`.
+ * the development repository's shared-host-perf-guards page.
  *
  * This module lives in `test/`, so vitest does not collect it as a suite, and it is transcribed
  * into the layout guard's child program alongside the layout sources.
@@ -76,7 +76,7 @@ export const FACTOR_MIN = 1.0;
  * factor 10 and let a 10x engine regression through. The clamp is shared by both guards; it was set
  * at 3.0 when the export guard still used this shaping corpus (the runner was ~3.2x on the export
  * then). The export guard's representative reference now measures the runner at ~4.3x, so 3.0 binds
- * there — see the clamp question in `docs/shared-host-perf-guards.md`; raising it is a policy call
+ * there — see the clamp question in the development repository's shared-host-perf-guards page; raising it is a policy call
  * recorded, not a change made silently here.
  *
  * A regression in the timed code scales `fastestCpu` but not this reference, so it is unaffected by

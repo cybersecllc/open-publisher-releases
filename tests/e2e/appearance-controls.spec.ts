@@ -102,11 +102,24 @@ test("fill, stroke, opacity and corner radius each edit in one undo step", async
 
   // --- Fill colour: undo puts back the exact previous fill. ---
   const fillBefore = await rect.getAttribute("fill");
-  await page.getByTestId("fill-solid").fill("#00aa00");
-  await page.getByTestId("fill-solid").blur();
+  await page.getByTestId("fill-solid-trigger").click();
+  await page.getByTestId("fill-solid-hex").fill("#00aa00");
+  await page.getByTestId("fill-solid-hex").press("Enter");
+  await page.keyboard.press("Escape");
   await expect(rect).toHaveAttribute("fill", "#00aa00");
   await undo(page);
   await expect(rect).toHaveAttribute("fill", fillBefore ?? "");
+
+  // --- None: the popover's None toggle is the same edit as the Mode select's None — fillColor
+  // null, the Mode becomes "none" (so the solid picker is gone) and undo restores both. ---
+  await page.getByTestId("fill-solid-trigger").click();
+  await page.getByTestId("fill-solid-none").click();
+  await expect(rect).toHaveAttribute("fill", "none");
+  await expect(page.getByTestId("fill-mode")).toHaveValue("none");
+  await expect(page.getByTestId("fill-solid-trigger")).toHaveCount(0);
+  await undo(page);
+  await expect(rect).toHaveAttribute("fill", fillBefore ?? "");
+  await expect(page.getByTestId("fill-mode")).toHaveValue("solid");
 
   // --- Opacity: the painter folds it into fill-opacity. ---
   await setRange(page, "object-opacity", 40);

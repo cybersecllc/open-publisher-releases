@@ -36,7 +36,7 @@
  *     consumer, so these come from the font program, not from the exporter.
  *
  * A failure writes a diff PNG (stray ink in red, expected boxes in blue) to
- * `packages/pdf/test/__artifacts__/` and puts the path in the assertion message. The directory is
+ * the development repository's  and puts the path in the assertion message. The directory is
  * gitignored: artifacts are evidence, not source.
  *
  * Rasterising needs a canvas implementation. `@napi-rs/canvas` is a devDependency of this package

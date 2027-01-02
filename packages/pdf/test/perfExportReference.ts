@@ -30,7 +30,7 @@
  *
  * Note the trade-off: because this reference calls `exportToPdf`, a change that slows the exporter
  * also slows the reference, and the factor can absorb such a regression up to `EXPORT_FACTOR_MAX`.
- * That is bounded and documented in `docs/shared-host-perf-guards.md`; a pdf-lib-only reference
+ * That is bounded and documented in the development repository's shared-host-perf-guards page; a pdf-lib-only reference
  * (no `@opub/pdf` code) would avoid the absorption while still tracking pdf-lib's cost.
  */
 import { parseDocument, type Document } from "@opub/core";

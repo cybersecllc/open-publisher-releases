@@ -2,7 +2,7 @@
 /**
  * Regenerates the M6 walkthrough artifacts under `docs/walkthrough/`.
  *
- * The gate test (`tests/gate-m6.test.ts`) already runs the walkthrough in the pieces v1 composes;
+ * The gate test (the development repository's gate-m6 test) already runs the walkthrough in the pieces v1 composes;
  * this script is the same composition, written to disk so a human can open the PDFs without
  * building the app. It re-implements no layout, merge or imposition logic — it calls the entry
  * points the editor calls (`createTemplate`, `runMergeExport`, `runExport` +

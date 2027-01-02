@@ -5,7 +5,7 @@
  * and `lineSegments` decides which spans a line may occupy. Nothing here re-wraps, measures text or
  * predicts where a line lands — the canvas derives exactly one rectangle from the same two inputs
  * the engine reads (`PageObject` plus `wrap.marginPt`) so the dashed outline can sit over the area
- * the engine already reserved. `tests/unit/wrap-outline.test.ts` asserts it agrees with
+ * the engine already reserved. the development repository's wrap-outline test asserts it agrees with
  * `exclusionRects()` from `@opub/layout` for the same objects, so the two cannot drift.
  *
  * Geometry rules are the engine's, not a second copy of them:

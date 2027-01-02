@@ -50,3 +50,44 @@ test("Enter opens the selected text frame for typing and Escape returns focus to
   await expect(page.locator('[data-editing="true"]')).toHaveCount(0);
   await expect(pane).toBeFocused();
 });
+
+test("Enter opens the selected table at its first editable cell for typing", async ({ page }) => {
+  await openEditor(page);
+  await expect(page.getByTestId("font-status")).toHaveText("Fonts ready: 28 faces");
+
+  // Insert a table; the one-click insert selects it, which is what the keyboard entry acts on. The
+  // move clears the centre guides, which are pointer-opaque chrome above the page (#168 slice 3).
+  await page.getByTestId("insert-menu").click();
+  await page.getByTestId("insert-table").click();
+  const selection = page.getByTestId("selection-box");
+  await expect(selection).toBeVisible();
+  const tableId = await selection.getAttribute("data-object-id");
+  expect(tableId).not.toBeNull();
+  for (const [testId, value] of [
+    ["inspector-selection-x", "1.5"],
+    ["inspector-selection-y", "2"],
+  ] as const) {
+    const field = page.getByTestId(testId);
+    await field.fill(value);
+    await field.press("Enter");
+  }
+
+  // Tab onto the pane and press Enter: the table's first editable cell opens, no pointer involved.
+  const pane = page.getByTestId("page").first();
+  await pane.focus();
+  await page.keyboard.press("Enter");
+
+  const input = page.getByTestId("table-cell-edit-input");
+  await expect(input).toBeVisible({ timeout: 30_000 });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("Hi");
+  await expect(input).toHaveValue("Hi");
+
+  // Escape commits through `SetTableCellText` and the canvas repaints the cell's own run.
+  await page.keyboard.press("Escape");
+  await expect(input).toBeHidden();
+  const painted = page
+    .locator('[data-testid="page-canvas"]')
+    .locator(`g[data-object-id="${String(tableId)}"]`);
+  await expect(painted).toContainText("Hi");
+});

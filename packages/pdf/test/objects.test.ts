@@ -858,10 +858,11 @@ describe("page objects", () => {
     expect(lines).not.toContainEqual({ x1: 40, y1: 668, x2: 220, y2: 668 });
   });
 
-  it("paints nothing for an unfilled polygon or star with a zero-width stroke", async () => {
+  it("paints nothing for an unfilled rect, ellipse, polygon or star with a zero-width stroke", async () => {
     // pdf-lib defaults to a black stroke when neither fill nor stroke is set, so an unfilled
-    // polygon with strokeWidthPt: 0 must be skipped exactly like a rect or ellipse.
-    for (const shapeKind of ["polygon", "star"] as const) {
+    // shape with strokeWidthPt: 0 must be skipped for every shape kind. `fillColor: null` is the
+    // value the Inspector's None toggle writes, so it must mean "no fill", never black.
+    for (const shapeKind of ["rect", "ellipse", "polygon", "star"] as const) {
       const doc = makeDoc({
         pages: [
           [

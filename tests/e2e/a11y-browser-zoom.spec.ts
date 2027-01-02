@@ -5,7 +5,7 @@ import { collectConsoleErrors, FONT_READY_CEILING_MS, openEditor, pageCanvas } f
 /**
  * Browser zoom and the live accessibility tree (#40, WCAG 1.4.4 / A13), asserted in a real browser.
  *
- * `docs/M6-GATE.md` row 9 and `docs/ACCESSIBILITY.md` §8 both recorded the same gap: no
+ * the development repository's M6-GATE page row 9 and `docs/ACCESSIBILITY.md` §8 both recorded the same gap: no
  * browser-zoom run existed, so nothing showed that the shell survives a user resizing text to 200 %
  * or that the `sr-only` page text actually reaches a browser accessibility tree rather than just
  * the DOM. Two claims hold the editor up here:

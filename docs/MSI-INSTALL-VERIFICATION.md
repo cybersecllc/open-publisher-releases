@@ -10,14 +10,14 @@
 > a deliberately repeated human check, because the installer is rebuilt on every tag. Same verdict:
 > installs, launches, opens a document, works.
 >
-> **v0.5.0 (2026-12-27) has not had the operator pass yet.** It is the release that ships the
-> M8/M9/M10 features (53 commits on top of v0.4.0), so the latest human evidence is the v0.4.0 run
-> above — CI's `install-verify` job still cannot install the perMachine MSI on the unelevated
-> `NetworkService` runner.
+> **v0.5.0 (2026-12-27) and v0.6.0 (2026-12-28, the current release) have not had the operator pass
+> yet.** v0.5.0 ships the M8/M9/M10 features (53 commits on top of v0.4.0) and v0.6.0 the M11 hardening,
+> so the latest human evidence is the v0.4.0 run above — CI's `install-verify` job still cannot install
+> the perMachine MSI on the unelevated `NetworkService` runner.
 
 Windows CI built, inspected and smoke-tested the `.msi` but could not **install** it. Nothing proved
 that `msiexec` lays the product down, that the Start Menu entry works, that Windows writes the
-`.opub` association keys, or that an uninstall leaves nothing behind — `docs/RELEASE.md` carried all
+`.opub` association keys, or that an uninstall leaves nothing behind — the development repository's RELEASE page carried all
 three as human checks.
 
 `apps/desktop/scripts/verify-msi-install.ps1` answers those questions, and `windows-ci.yml` runs it
@@ -128,7 +128,7 @@ Same three exit codes; `-KeepInstalled` and `-LogDir` behave as in the MSI scrip
   step.
 - **That this VPS ran it.** PowerShell 5.1, `msiexec` and the registry are Windows-only; the
   Linux host that reviews and merges this change can only pin the contract statically
-  (`tests/windows-install-verify.test.ts`). The Windows runner lane is the gate of record.
+  (the development repository's windows-install-verify test). The Windows runner lane is the gate of record.
 - **The MSI itself, on the per-user path.** The NSIS install passing says nothing about the WiX
   package: the two installers share a binary and a `.opub` association but not an install mechanism.
   The MSI stays an exit-3 warning on this runner until it is installed on an elevated machine.

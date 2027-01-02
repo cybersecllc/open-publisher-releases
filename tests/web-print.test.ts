@@ -1,7 +1,7 @@
 /**
  * The editor's print path (issue #38): the trigger and the stylesheet.
  *
- * `docs/M6-GATE.md` row 7 recorded the gap this closes: the shell registered `print_window`, the
+ * the development repository's M6-GATE page row 7 recorded the gap this closes: the shell registered `print_window`, the
  * bridge forwarded it as `window.opubDesktop.print()`, and *nothing in `apps/web` called either* —
  * no menu item, no chord, no print CSS. These tests pin the two halves that close it:
  *

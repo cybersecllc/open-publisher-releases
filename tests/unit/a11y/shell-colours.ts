@@ -7,7 +7,7 @@
  *
  * Where the colours come from, in precedence order:
  *
- *   1. `apps/web/node_modules/tailwindcss/theme.css` — the Tailwind v4 default palette, in the
+ *   1. the development repository's theme.css — the Tailwind v4 default palette, in the
  *      `oklch()` values the browser receives. Resolved through Tailwind's own `exports` map so a
  *      palette bump is picked up without editing this file.
  *   2. `apps/web/src/styles.css` `@theme` — the shell's own tokens (`--color-brand-*`).

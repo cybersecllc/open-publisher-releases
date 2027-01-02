@@ -110,9 +110,7 @@ export async function dismissRestorePrompt(page: Page): Promise<void> {
 
 /** The SVG canvas for one page, scoped so page thumbnails or overlays never match. */
 export function pageCanvas(page: Page, pageIndex = 0) {
-  return page.locator(
-    `[data-testid="page"][data-page-index="${pageIndex}"] [data-testid="page-canvas"]`,
-  );
+  return page.locator(`[data-page-index="${pageIndex}"] [data-testid="page-canvas"]`);
 }
 
 /** One rendered page object on a page's canvas. */

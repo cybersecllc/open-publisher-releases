@@ -110,7 +110,9 @@ export default function App() {
       <OpubIo />
       <EditingLayer />
 
-      <div className="flex min-h-0 flex-1">
+      {/* The workspace row reflows to a column at narrow widths (#732, WCAG 1.4.10): the side
+          panels stack under the canvas instead of squeezing the page pane to zero width. */}
+      <div data-testid="workspace" className="flex min-h-0 flex-1">
         <LeftStudioRail />
 
         <main

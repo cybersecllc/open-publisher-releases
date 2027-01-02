@@ -1,7 +1,7 @@
 /**
  * Desktop bridge: the only desktop-specific front-end code that exists.
  *
- * `scripts/sync-web.mjs` mirrors `apps/web/dist` into `apps/desktop/dist` and appends a
+ * the development repository's sync-web mirrors the development repository's dist into the development repository's dist and appends a
  * `<script src="/bridge.js">` tag to the copied `index.html`, so this file runs inside the
  * real application document. Rust knows nothing about documents beyond their path, and
  * everything crossing the boundary is either a path or a command name:

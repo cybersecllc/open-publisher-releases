@@ -1,7 +1,7 @@
 /**
  * Native open/save through `window.opubDesktop`, with the browser path as the fallback.
  *
- * `docs/M6-GATE.md` row 5 recorded the gap this closes: the shell exposed `pick_document`,
+ * the development repository's M6-GATE page row 5 recorded the gap this closes: the shell exposed `pick_document`,
  * `pick_save_path` and `pick_pdf_save_path` and `bridge.js` forwarded them, but nothing in
  * `apps/web` ever called `window.opubDesktop`, so the editor's File menu stayed on the hidden
  * `<input type="file">` and the browser download. These tests pin the branch in both directions:

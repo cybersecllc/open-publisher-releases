@@ -1,6 +1,6 @@
 {
   "name": "open-publisher",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -23,6 +23,7 @@
     "dev": "pnpm --filter @opub/web dev"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
@@ -31,6 +32,7 @@
     "@vitejs/plugin-react": "6.3.1",
     "eslint": "10.17.0",
     "fflate": "0.8.4",
+    "github-slugger": "^2.0.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "prettier": "3.10.3",

@@ -11,8 +11,12 @@ side of keyboard access lives in [`SHORTCUTS.md`](./SHORTCUTS.md).
 `StatusBar`, `ExportDialog`, `ErrorDialog`, `MailMergePanel`, plus `index.html` and `styles.css`.
 Contrast ratios were computed with the WCAG 2.1 relative-luminance formula on the Tailwind v4 palette
 hexes, because every colour in the shell comes from those utility classes. The arithmetic and the
-claims that can be mechanised are guarded by the tests named in §7; no screen reader, browser zoom or
-automated rule engine was run — §8 records what that leaves unproven.
+claims that can be mechanised are guarded by the tests named in §7 — browser zoom at 200 %
+(`tests/e2e/a11y-browser-zoom.spec.ts`) and at 400 % (`tests/e2e/a11y-reflow-400.spec.ts`), and an
+axe-core rule pass over three shell snapshots (`tests/e2e/a11y-axe.spec.ts`). One screen-reader pass
+exists too: NVDA over the installed v0.3.0 build on 2026-12-25, recorded in §8. What none of that
+establishes — widths beyond the two mechanised geometries, states outside those three snapshots, and
+real assistive-technology order on anything but that one run — is listed in §8.
 
 ## Result at a glance
 
@@ -24,7 +28,7 @@ automated rule engine was run — §8 records what that leaves unproven.
 | Skip link | Pass — first tab stop, jumps to the focusable `<main>` |
 | Toolbar, Pages rail, Layers, Inspector keyboard reachability | Pass — all native buttons/selects with names |
 | Page reorder by keyboard | Pass — per-row move buttons and `ArrowUp`/`ArrowDown`, both on the page-reorder command |
-| Canvas gestures, rulers and guides by keyboard | Partial — objects are selectable and movable from the keyboard (canvas `listbox` + `Tab`/`Shift+Tab` run, A8 closed), a focused ruler creates guides and a focused guide handle nudges and deletes them (A9 closed); the marquee and the resize/rotate handles stay pointer-only (A8, handles half) |
+| Canvas gestures, rulers and guides by keyboard | Partial — objects are selectable, movable, resizeable and rotatable from the keyboard (canvas `listbox` + `Tab`/`Shift+Tab` run, A8 closed; focused handles resize and rotate, A8 handles half closed in #720), a focused ruler creates guides and a focused guide handle nudges and deletes them (A9 closed); the marquee stays pointer-only |
 | Text editing: type, caret, selection, commit | Pass — transparent `<textarea aria-label="Edit text">` over the frame, painted caret/selection hidden from AT |
 | Focus after a text edit is committed | Pass — the pane regains focus after a commit, so `Tab` continues from the canvas (A15) |
 | Selection state on the Layers list | Pass — `aria-pressed` on each row's select button |
@@ -62,8 +66,8 @@ pointer?
 | Layers list: toggle visibility | Yes | Yes | Native `<button>` (`LayersPanel.tsx:176-195`) named `<object>: visible` / `<object>: hidden` with `aria-pressed={object.visible}` (`:178-179`) — label and pressed state name the same thing |
 | Inspector: image fit/scale/crop/replace | Yes | Yes | `<select>` `Inspector.tsx:128-140`, number `<input>`s `:147-161`, `:168-199`, crop toggle `<button>` with `aria-pressed` (`:201-221`), replace `<button>` (`:229-237`) driving a `display:none` `<input type="file">` (`:238-248`) |
 | Inspector: geometry and document values | n/a | n/a | Read-only `<dl>`/`<dt>`/`<dd>` text (`Inspector.tsx:17-26`, `:305-331`, `:347-370`) — there is no editable field to reach |
-| Canvas: select, move, delete | Yes | Yes | The page pane is a `role="listbox"` (`PageView.tsx`, `aria-multiselectable`, `aria-activedescendant` naming the selected object, `aria-describedby` → an sr-only hint), and `Tab`/`Shift+Tab` step the selection through the page's visible objects in paint order (`selection/canvasKeyboard.ts:52-73`, wired in `PageView.tsx`'s `onCanvasKeyDown`; `null` at either end returns without `preventDefault` so the pane is not a trap). `Enter`/`F2` opens the selected text frame's editor and `Delete`/`Backspace` deletes the selection, both through the existing commands. A8 closed — see `tests/a11y-canvas-keyboard.test.ts` |
-| Canvas: marquee, resize, rotate | No | No | The handles are `<rect>`s inside an `aria-hidden="true"` SVG (`SelectionOverlay.tsx:66-73`), with `data-selection-handle` but no `tabindex`/`role` (`:105-123`); the rotate handle is a `<circle>` (`:135-145`). They are absent from the accessibility tree by construction, and resize/rotate stay pointer-only by design — **open (A8, handles half)** |
+| Canvas: select, move, delete | Yes | Yes | The page pane is a `role="listbox"` (`PageView.tsx`, `aria-multiselectable`, `aria-activedescendant` naming the selected object, `aria-describedby` → an sr-only hint, plus the selected text frame's bounded story mirror, and the selected image's alt text or table's headers, when there is one, A13), and `Tab`/`Shift+Tab` step the selection through the page's visible objects in paint order (`selection/canvasKeyboard.ts:52-73`, wired in `PageView.tsx`'s `onCanvasKeyDown`; `null` at either end returns without `preventDefault` so the pane is not a trap). `Enter`/`F2` opens the selected text frame's editor and `Delete`/`Backspace` deletes the selection, both through the existing commands. A8 closed — see `tests/a11y-canvas-keyboard.test.ts` |
+| Canvas: resize, rotate | Yes | Yes | With one unlocked object selected, the eight resize `<rect>`s and the rotate `<circle>` in `apps/web/src/selection/SelectionOverlay.tsx` are real tab stops: `role="button"`, `tabIndex={0}`, and a name from `handleAccessibleName` (`Resize <object> from the bottom-right corner`, `Rotate <object>`); every other drawn element in the overlay carries `aria-hidden` now that the SVG root no longer hides the subtree. A focused handle consumes the plain arrows (`handleKeyboardOwnsKey`) and runs one `SetObjectGeometry` per press from the pure rule in `apps/web/src/selection/handleKeyboard.ts` — `Arrow` 1 pt / `Shift+Arrow` 10 pt, rotate 1° / 15°, anchored opposite edge through the same `resizeBox` the pointer drag uses; locked objects and locked-group children are refused by `assertUnlocked`. Guarded by `tests/unit/a11y-handle-keyboard.test.ts`. A8 handles half closed in #720 |
 | Rulers and guides | Yes | Yes | `apps/web/src/components/Ruler.tsx` is a `Tab` stop (`role="group"` with an `aria-label` naming its page-centre drop) and creates a guide at the page centre on `Enter`/`Space`, focusing the new handle; each guide handle in `apps/web/src/components/Pasteboard.tsx` is a focusable `role="separator"` with `aria-orientation`, `aria-valuemin`/`max`/`now` in the document's unit, a `guideLabel` name and an `onKeyDown` that runs `apps/web/src/selection/guideKeyboard.ts` — `Arrow` moves 1 pt (`Shift+Arrow` 10 pt, clamped to the page), `Delete`/`Backspace` removes, and the press is consumed so the window-level nudge listener leaves the selected object alone. Pass (A9 closed), guarded by `tests/unit/a11y-guide-keyboard.test.ts` |
 | Dialogs (open/cancel) | Yes | Yes | `Escape` closes the export dialog (`ExportDialog.tsx:181-190`), the alert dialogs (`ErrorDialog.tsx:29-38`) and the mail-merge panel (`MailMergePanel.tsx:127-134`). Focus *management* — move in, trap, restore — is the `useModalFocus` contract in §3 (A10) |
 
@@ -71,12 +75,19 @@ Text editing exists now (#28/#75): `TextEditingOverlay` places a transparent
 `<textarea aria-label="Edit text">` exactly over the frame (`TextEditingOverlay.tsx:353-368`), so the
 browser supplies typing, IME, `Mod+A`/`C`/`X`/`V` and the caret's screen-reader semantics, while the
 painted caret and selection live in an `aria-hidden="true"` SVG (`:299-300`) — correct, they are
-visual duplicates of the field's own state. `Escape` commits (`:370-375`). One gap remains, and it is a
-pointer/keyboard issue rather than a text-entry one: the overlay is only reachable by double-clicking
-the frame (A8). Committing no longer drops focus — it returns to the page pane through the pure rule
+visual duplicates of the field's own state. `Escape` commits (`:370-375`). Committing no longer drops
+focus — it returns to the page pane through the pure rule
 in `apps/web/src/a11y/canvasFocus.ts`, applied by the post-commit effect in
 `apps/web/src/components/PageView.tsx` (A15 closed). `apps/web/src/editing/shortcuts.ts:114` is the
 rule that yields the text-editing keys to the field.
+
+Entry into that overlay is keyboard-reachable, not pointer-only. `Enter`/`F2` on the focused page
+opens the selected text frame (`apps/web/src/editing/textEditEntry.ts`), and the selected table at
+its first editable cell (`tableCellEditSeedFor` in `apps/web/src/editing/tableCellEdit.ts`), with
+both decisions pinned by unit tests (`tests/a11y-canvas-keyboard.test.ts`,
+`tests/unit/table-cell-keyboard.test.ts`). The pane is a single tab stop, so the whole path — `Tab`
+onto the canvas, `Tab`/`Shift+Tab` through the page's objects, `Enter`/`F2` to edit — needs no
+pointer.
 
 ## 3. Focus
 
@@ -93,9 +104,9 @@ rule that yields the text-editing keys to the field.
 
 | Element | Attributes | Assessment |
 | --- | --- | --- |
-| Page surface, SVG | `role="img"`, `aria-label` (`PageCanvas.tsx:456-465`; fallback sheet `PageView.tsx:66-73`) | Correct as an image where the canvas is not interactive (thumbnail, preview, export). The interactive pane passes `objectSelection` and the SVG becomes `role="group"` of one labelled `option` per object, named by the pane's `aria-activedescendant` (A8). The `<text>` runs themselves stay presentational — document text is still not exposed to AT — open (A13) |
+| Page surface, SVG | `role="img"`, `aria-label` (`PageCanvas.tsx:456-465`; fallback sheet `PageView.tsx:66-73`) | Correct as an image where the canvas is not interactive (thumbnail, preview, export). The interactive pane passes `objectSelection` and the SVG becomes `role="group"` of one labelled `option` per object, named by the pane's `aria-activedescendant` (A8). The `<text>` runs stay presentational, but document content reaches AT three ways: the page-level read of the painted layout (`data-testid="page-text"`, A13); when exactly one text frame is selected, an sr-only mirror of that frame's *story* named by the pane's `aria-describedby` (A13, #722); and when exactly one image or table is selected, a bounded sr-only region (`data-testid="canvas-object"`, A13, #727) announcing the image's `altText` or the table's leading `headerRows` and dimensions, both read from the document model. Shapes, groups and lines still describe only their kind — they have no content of their own |
 | Grid overlay | `aria-hidden="true"` (`PageView.tsx:89-105`, rendered at `:168`) | Pass — decorative |
-| Selection chrome | `aria-hidden="true"` on the overlay SVG (`SelectionOverlay.tsx:66-73`) | Consistent with the handles being pointer-only (§2); the hiding is correct, the missing keyboard path is the defect |
+| Selection chrome | `aria-hidden="true"` moved from the overlay SVG root onto each decorative child (`activation box`, marquee rects, rotate stem, wrap outlines, transform HUD — `apps/web/src/selection/SelectionOverlay.tsx`) | Pass — the chrome stays out of the tree while the resize and rotate handles are `role="button"` tab stops with names (§2, A8 handles half) |
 | Smart guides | `aria-hidden="true"` (`SmartGuidesOverlay.tsx:50`) | Pass — decorative |
 | Marquee, guide draft | No role, `pointerEvents: "none"` (`Pasteboard.tsx:709-742`) | Pass — transient drag chrome, not announced |
 | Guide lines | `tabIndex={0}`, `role="separator"`, `aria-orientation`, `aria-valuemin`/`aria-valuemax`/`aria-valuenow` (document unit), `aria-valuetext`, `aria-label` from `guideLabel` (`Pasteboard.tsx`, guide render) | Pass — a focused separator is a value-bearing widget, so its orientation and position are announced and `Arrow`/`Delete` operate it (A9) |
@@ -105,7 +116,7 @@ rule that yields the text-editing keys to the field.
 | Pages rail | `role="group" aria-label="Page actions"` (`PagesRail.tsx:179`); `aria-current="page"` (`:228`); `aria-label="Page N"` (`:229`) | Pass |
 | File menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:175-178`); `role="menu"`, `role="menuitem"` (`:187-189`); roving `tabIndex` (`MenuItemButton`, `:73-102`) | Pass (A14). The menu button pattern is implemented: `Enter`/`Space`/`ArrowDown` open on the first enabled item and `ArrowUp` on the last, the arrows wrap through enabled items (a disabled one is skipped), `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger, `Tab` closes from the trigger, and exactly one item holds `tabIndex={0}`. The decisions live in `fileMenuKeyboard.ts` and the wiring in `useMenuButton.ts` (PR #448, shared with the Insert menu); guarded by `tests/unit/file-menu-keyboard.test.ts` |
 | View/zoom groups | `role="group"` + `aria-label` (`Toolbar.tsx` History `:978`, Object tools `:1013`, the View ▾ popover `:580-582`; page navigation `StatusBar.tsx:95` and the zoom cluster `:130-133`) | Pass |
-| Tools menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:705-706`); `role="menu" aria-label="Tools"`, four `role="menuitem"` buttons (`:717-719`, items Find `:726`, Check spelling `:734`, Keyboard shortcuts `:742`, Brand Kit `:751`) | Pass — a real menu of actions, so it binds `useMenuButton` like File and Insert (A14): arrows wrap over every item, `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger. Guarded for File and Insert by `tests/unit/file-menu-keyboard.test.ts` and `tests/unit/insert-menu-keyboard.test.ts`; the Tools menu has no dedicated keyboard test yet |
+| Tools menu | `aria-haspopup="menu"`, `aria-expanded` (`Toolbar.tsx:705-706`); `role="menu" aria-label="Tools"`, four `role="menuitem"` buttons (`:717-719`, items Find `:726`, Check spelling `:734`, Keyboard shortcuts `:742`, Brand Kit `:751`) | Pass — a real menu of actions, so it binds `useMenuButton` like File and Insert (A14): arrows wrap over every item, `Home`/`End` jump to the ends, `Escape` closes and returns focus to the trigger. Guarded for File, Insert and Tools by `tests/unit/file-menu-keyboard.test.ts`, `tests/unit/insert-menu-keyboard.test.ts` and `tests/unit/tools-menu-keyboard.test.ts` — each pins the open targets, arrow wrap over enabled items, `Home`/`End`, and the close-time focus return, so a dropped binding fails the suite |
 | Toggles | `aria-pressed` on Spreads/Grid/Snap/Flow/Preview inside the View ▾ popover (`Toolbar.tsx:587`, `:597`, `:607`, `:617`, `:630`) and crop (`Inspector.tsx:530`) | Pass — state and label agree here. The popover is a labelled `role="group"`, so the flag a reader is on is announced with its pressed state |
 | Inspector fields | Implicit `<label>` around the control **and** an `aria-label` on it (`Inspector.tsx:126-141`, `:166-181`) | Redundant but consistent; the accessible name is stable either way |
 | Dialogs | `role="dialog"`/`role="alertdialog"`, `aria-modal`, `aria-labelledby` (`ExportDialog.tsx:405-410`, `ErrorDialog.tsx:55-60`, `MailMergePanel.tsx:289-291`) | Roles and names are correct, and `aria-modal="true"` is now enforced rather than declared: the export dialog and all three alert dialogs share `useModalFocus` (§3), which traps `Tab` and restores focus |
@@ -210,11 +221,28 @@ records as out of scope.
 | Every pair the shell actually paints, in both themes | `tests/unit/a11y-contrast-scan.test.ts` | derives fg/bg pairs from the JSX and the palette (no hand-kept table), holds them to 4.5:1 / 3:1 large, and requires each sub-floor pair to name an entry in `tests/unit/a11y-contrast-scan.ledger.json` with a ratio, reason, WCAG criterion and issue; a ledger entry whose pair is fixed or gone fails too |
 | Guide keyboard rule (A9) | `tests/unit/a11y-guide-keyboard.test.ts` | the axis each arrow moves, the 1 pt / 10 pt steps, no intent for `Ctrl`/`Meta`/`Alt` or a cross-axis arrow, `Delete`/`Backspace` removal, the clamp at both page edges, and that `guideCreatePosition` is the page centre |
 | Menu button pattern (A14, both menus) | `tests/unit/file-menu-keyboard.test.ts`, `tests/unit/insert-menu-keyboard.test.ts` | every decision in `fileMenuKeyboard.ts`: the open target for `Enter`/`Space`/`ArrowDown` (first enabled) and `ArrowUp` (last), the wrap in both directions over enabled items only, the disabled skip including the ends `Home`/`End` land on, no action at all when a busy document disables every item, and whether each close returns focus to the trigger. It also holds the source contract on `FileMenu` (both `onKeyDown` wirings, the roving `tabIndex`, the focus-on-open effect, the unchanged `data-testid`s), so removing the wiring fails the suite. No DOM key event is driven — the repo has no jsdom |
+| Reflow at 320 CSS px / 400 % zoom (WCAG 1.4.10) and the A13 page text under it | `tests/e2e/a11y-reflow-400.spec.ts` | 320x180 CSS px at `deviceScaleFactor: 4`: no horizontal scroll on `documentElement` (the same +1 px border-rounding tolerance as the 200 % spec), toolbar/status bar/zoom cluster reachable, zoom-in moving the readout, the page canvas painted, the page count equal to the same file's 100 % run, and the `sr-only` page text present with the starter document's own words. Mutation-proved: reverting the `styles.css`/`App.tsx` reflow fails `Expected: <= 321 Received: 417`, restoring passes |
+| Automated rule pass over the rendered shell (axe-core) | `tests/e2e/a11y-axe.spec.ts` | three Chromium snapshots — the starter document, a selected text frame, the open Export dialog — hold to zero `serious` and zero `critical` violations, and a failure prints the rule id, impact, help and target. Three `label-content-name-mismatch` nodes are excepted by **exact `(rule, target)` pair** (below), so the same rule on another target still fails. Mutation-proved: removing the Export dialog's `aria-labelledby` fails naming `aria-dialog-name`; reverting it passes |
 | Docs links resolve and the README's commands exist | `tests/docs.test.ts` | every relative link in `README.md` and `docs/`, and every `pnpm` script named in any code span |
 
 The contrast test reads the table above instead of a second copy of the palette, so a colour change
 and its row have to move in the same change; the ledger is parsed the same way, so an exception
 cannot be invented in prose.
+
+### axe rule exceptions
+
+`tests/e2e/a11y-axe.spec.ts` is the record — its `EXCEPTIONS` array is the machine-readable list and
+this table is the reason beside it, so the two are edited in the same change. Each entry names one
+exact `(rule, target)` pair; the spec never disables a rule, so the same rule on a new target fails.
+
+| Rule | Target | Why the accessible name cannot contain the visible text |
+| --- | --- | --- |
+| `label-content-name-mismatch` | `.text-left` — a page thumbnail in the Pages rail | the button is named by its position ("Page 1") and paints the page's own content inside it; renaming it would drop the position the rail exists to announce |
+| `label-content-name-mismatch` | `#canvas-object-master-footer`, `#canvas-object-body-frame` — the starter document's two text frames (`role="option"`) | the option's name is an intentionally truncated excerpt (`Text: “…”`, capped in `objectLabels.ts`) so the announcement stays short; the painted frame holds more text than any name should |
+
+The fourth `label-content-name-mismatch` the first run found was **fixed, not excepted**: the
+numbered- and bulleted-list buttons painted `1.` and `•` while announcing "Numbered list" /
+"Bulleted list", so the glyph joined the name.
 
 ## 8. Not checked
 
@@ -224,7 +252,15 @@ These are outside what a static source audit can establish; recording them keeps
   2026-12-25** on the installed v0.3.0 build: the page text and the editor controls are announced in
   a usable order. VoiceOver and TalkBack remain unrun, and this was one operator pass, not a
   screen-reader certification.
-- Browser zoom to 400 %, and reflow at arbitrary narrow widths beyond the one width below — not run.
+- Reflow at arbitrary narrow widths beyond the two mechanised geometries below — not run.
+  Browser zoom to 400 % (WCAG 1.4.10) **is** mechanised: `tests/e2e/a11y-reflow-400.spec.ts` runs the
+  shell in a 320x180 CSS-pixel viewport at `deviceScaleFactor: 4` — the CSS pixel geometry of a
+  1280x720 window at 400 % zoom, the 320 CSS px the criterion names — and asserts that
+  `documentElement` gains no horizontal scroll (the 200 % case's +1 px border-rounding tolerance),
+  that the toolbar, status bar and zoom cluster stay reachable with the zoom-in click moving the
+  readout, that the page canvas paints and the page count equals the one the same file measures at
+  100 %, and that the A13 `sr-only` page text still carries the starter document's own words. See
+  §7.
   Browser zoom to 200 % **is** mechanised: `tests/e2e/a11y-browser-zoom.spec.ts` runs the shell in a
   640x360 CSS-pixel viewport at `deviceScaleFactor: 2` — the CSS pixel geometry of a 1280x720 window
   at 200 % zoom — and asserts that `documentElement` gains no horizontal scroll, that the toolbar,
@@ -233,8 +269,11 @@ These are outside what a static source audit can establish; recording them keeps
   same spec also asserts A13 in the live accessibility tree: the `sr-only` page text is present with
   the starter document's own words (`toMatchAriaSnapshot` on the region, plus the page pane's
   accessible description).
-- An automated rule engine (axe, Lighthouse) — not run, so no claim is made about rules this page
-  does not name.
+- An automated rule engine covers the shell only. axe-core's default rule set runs in Chromium over
+  three snapshots — the starter document, a selected text frame, the open Export dialog — and holds
+  each to zero `serious`/`critical` violations (`tests/e2e/a11y-axe.spec.ts`, §7). It says nothing
+  about rules it does not implement, about states those three snapshots do not reach, or about the
+  real assistive-technology order; Lighthouse does not run here, so no claim is made from it.
 - Contrast of the **document** content painted on the page (`PageCanvas`), which is user content with
   its own colours, not UI chrome.
 - Keyboard behaviour of the desktop (Tauri) shell wrapper, which is outside `apps/web`.
@@ -258,15 +297,21 @@ These were fixed in the shell after the audit, and their rows above changed in t
 | A16 | The shell has **one** primary accent: the `brand-600`/`brand-700` theme colour in `styles.css`, painted by the export submit, the template create/save buttons and the toolbar's Export button — previously sky-700 in one place and indigo-600 in the others | `styles.css` `@theme`; §6 rows for `brand-600`/`brand-700` |
 | A9 | Rulers and guides are keyboard-operable: a focused ruler creates a guide at the page centre on `Enter`/`Space` and focuses the new handle; each handle is a focusable `role="separator"` (orientation plus position in the document's unit) whose `Arrow` moves 1 pt (`Shift+Arrow` 10 pt, clamped to the page) and whose `Delete`/`Backspace` removes it, returning focus to that axis's ruler. The window-level nudge listener ignores a press a guide already handled, so one arrow never moves the guide and the selected object | `apps/web/src/selection/guideKeyboard.ts`, `apps/web/src/components/Ruler.tsx`, `apps/web/src/components/Pasteboard.tsx`; guarded by `tests/unit/a11y-guide-keyboard.test.ts` |
 | A15 | Committing a text edit (Escape, click-away or page change) unmounts the overlay field; a body focus, no focus, or a focus still inside the pane now hands focus back to the page pane, while a click-away commit leaves the control the user clicked focused. The decision is the pure `shouldRestoreCanvasFocus`, applied by the post-commit effect in `PageView` | `apps/web/src/a11y/canvasFocus.ts`; `apps/web/src/components/PageView.tsx` (`shouldRestoreCanvasFocus` effect); guarded by `tests/unit/table-cell-edit.test.ts` |
-| A8 | The canvas is keyboard-operable: the page pane is a `role="listbox"` whose `Tab`/`Shift+Tab` steps a selection through the page's visible objects in paint order, with `aria-activedescendant` naming the selected object and an sr-only `aria-describedby` hint; `Enter`/`F2` edits the selected text frame and `Delete`/`Backspace` deletes the selection through the existing commands. Resize, rotate and marquee stay pointer-only by design | `apps/web/src/selection/canvasKeyboard.ts:52-73`, `apps/web/src/components/PageView.tsx`, `apps/web/src/canvas/PageCanvas.tsx`; guarded by `tests/a11y-canvas-keyboard.test.ts` |
+| A8 | The canvas is keyboard-operable: the page pane is a `role="listbox"` whose `Tab`/`Shift+Tab` steps a selection through the page's visible objects in paint order, with `aria-activedescendant` naming the selected object and an sr-only `aria-describedby` hint; `Enter`/`F2` edits the selected text frame and `Delete`/`Backspace` deletes the selection through the existing commands. The handles half closed in #720: with one unlocked object selected the eight resize handles and the rotate handle are named tab stops that resize (1 pt, 10 pt with `Shift`) and rotate (1°, 15° with `Shift`) through one command per press. The marquee stays pointer-only | `apps/web/src/selection/canvasKeyboard.ts:52-73`, `apps/web/src/selection/handleKeyboard.ts`, `apps/web/src/selection/SelectionOverlay.tsx`, `apps/web/src/components/PageView.tsx`, `apps/web/src/canvas/PageCanvas.tsx`; guarded by `tests/a11y-canvas-keyboard.test.ts` and `tests/unit/a11y-handle-keyboard.test.ts` |
 | A17 | The **Light theme** mirrors both ends of every accent hue (ink 100-400 → 700-950, wash 900/950 → 100/50) with literal `oklch()` values, so hue text stops being light-on-light; the residual sub-floor pairs are disabled controls (ledger E1-E5) and the muted-text sites that used the border token were moved to `neutral-400` | `styles.css` `[data-theme="light"]`; §6 note; guarded by `tests/unit/a11y-contrast-scan.test.ts` |
 | A14 | The File menu implements the WAI-ARIA menu button pattern its `aria-haspopup="menu"` declared: `Enter`/`Space`/`ArrowDown` open on the first enabled item and `ArrowUp` on the last; `ArrowDown`/`ArrowUp` wrap through enabled items (disabled ones are skipped), `Home`/`End` jump to the ends; `Escape` closes and returns focus to the trigger, `Tab` closes from there, and activating an item returns focus to the trigger before its action runs, so a close never drops focus on `<body>`. Exactly one item holds roving `tabIndex={0}`. The decisions are the pure `resolveMenuKey`/`menuCloseRefocusesTrigger` rules in `apps/web/src/components/fileMenuKeyboard.ts`, applied by the shared `useMenuButton` hook that `FileMenu` and `InsertMenu` both call in `Toolbar.tsx`; guarded by `tests/unit/file-menu-keyboard.test.ts` and `tests/unit/insert-menu-keyboard.test.ts` | `apps/web/src/components/fileMenuKeyboard.ts`; `apps/web/src/components/Toolbar.tsx` (`FileMenu`, `FileMenuItem`); §2 toolbar row, §4 File menu row, §7 |
 | A18 | Focus-ring **coverage** is mechanised: `tests/unit/a11y-focus-ring.test.ts` walks every interactive element the shell renders and fails when one ships without an authored `:focus-visible` style, with an explicit allowlist (`tests/unit/a11y-focus-ring.allowlist.json`) for the few surfaces whose ring comes from a shared class. Landed in PR #428 | `tests/unit/a11y/focus-ring.ts`; `tests/unit/a11y-focus-ring.test.ts` |
-| A13 | The page's **text is readable**: `PageView` carries the words the canvas painted in one `sr-only` region (`data-testid="page-text"`) named by the pane's `aria-describedby`, derived from the same `LayoutResult` (`apps/web/src/a11y/pageText.ts`); a linked chain reads head → tail through `prevFrameId`/`nextFrameId`, a continuation frame merges into the block its predecessor's non-null `endCursor` left open, and a hidden frame is not announced; a table's cell text is announced from `LayoutResult.tables` in the engine's own row-major order, every non-empty cell included (a cell the text also spells reads twice rather than being dropped, because an omission is the defect this region exists to prevent); and **paragraph boundaries are read from `LayoutLine.paragraphIndex`** (PR #447), the layout's own paragraph identity rather than something re-derived from spacing, indents or `endCursor` — a paragraph split across linked frames is one block, and a continuation frame that moves on to a later paragraph opens a block of its own. Documented in `docs/LAYOUT_CONTRACT.md` §4 | `apps/web/src/components/PageView.tsx`, `apps/web/src/a11y/pageText.ts`; guarded by `tests/unit/page-text-a11y.test.ts` and `packages/layout/test/paragraph-index.test.ts` |
+| A13 | The page's **text is readable**: `PageView` carries the words the canvas painted in one `sr-only` region (`data-testid="page-text"`) named by the pane's `aria-describedby`, derived from the same `LayoutResult` (`apps/web/src/a11y/pageText.ts`); a linked chain reads head → tail through `prevFrameId`/`nextFrameId`, a continuation frame merges into the block its predecessor's non-null `endCursor` left open, and a hidden frame is not announced; a table's cell text is announced from `LayoutResult.tables` in the engine's own row-major order, every non-empty cell included (a cell the text also spells reads twice rather than being dropped, because an omission is the defect this region exists to prevent); and **paragraph boundaries are read from `LayoutLine.paragraphIndex`** (PR #447), the layout's own paragraph identity rather than something re-derived from spacing, indents or `endCursor` — a paragraph split across linked frames is one block, and a continuation frame that moves on to a later paragraph opens a block of its own. Documented in `docs/LAYOUT_CONTRACT.md` §4. **The selected frame is announced too (#722):** when exactly one object is selected and it is a text frame, `PageView` mounts a second `sr-only` region (`data-testid="canvas-text"`, id `canvas-text-<page>`) whose text is the frame's *story content* from the document model (`apps/web/src/a11y/canvasText.ts` → `storyText`), never the SVG `<text>` runs and never a re-measure; the pane's `aria-describedby` names it alongside the hint and page region, the region is absent for an empty, multi or non-text selection, and the memoisation is keyed on the selected story id, not `LayoutResult`, so a selection change re-lays-out nothing. **The announcement is capped at `CANVAS_TEXT_CAP` = the first 500 Unicode code points plus `…`** (code-point aware, so an emoji is never split); the full text stays reachable through `Enter`/`F2`, which opens a real `<textarea>`. **The selected image or table is announced from its own content (#727):** exactly one selected non-text object mounts a third `sr-only` region (`data-testid="canvas-object"`, id `canvas-object-<page>`), also named by the pane's `aria-describedby`; an `ImageFrame` announces its `altText` verbatim when non-empty (`Image: …`) and mounts nothing without one, while a `TableObject` announces `Table, N columns by M rows.` plus `Headers: <column labels>` taken from the leading `headerRows` cells in column order (`cell.text`, joined per column; nothing when `headerRows` is 0). It is derived from the document model only (`apps/web/src/a11y/canvasObject.ts`), reuses `CANVAS_TEXT_CAP` via `capCanvasText` rather than duplicating it, carries `data-truncated`, and mounts nothing for a shape, a group, a line, an empty or a multi selection | `apps/web/src/components/PageView.tsx`, `apps/web/src/a11y/pageText.ts`, `apps/web/src/a11y/canvasText.ts`, `apps/web/src/a11y/canvasObject.ts`; guarded by `tests/unit/page-text-a11y.test.ts`, `tests/unit/a11y-canvas-text.test.ts`, `tests/unit/a11y-canvas-object.test.ts` and `packages/layout/test/paragraph-index.test.ts` |
 
 ## Open items
 
-**None.** A13 was the last item open in this table and it closed with PR #447 — see the *Fixes landed* table above. `tests/unit/page-text-a11y.test.ts` and `packages/layout/test/paragraph-index.test.ts` are the guards, so a regression lands as a red test rather than a row somebody has to remember to reopen.
+None. A13 closed in three slices: the whole page read from `LayoutResult` (PR #447, guarded by
+`tests/unit/page-text-a11y.test.ts`), the selected text frame's story (#722, guarded by
+`tests/unit/a11y-canvas-text.test.ts`), and the selected image's alt text and table's headers
+(#727, `apps/web/src/a11y/canvasObject.ts`, guarded by `tests/unit/a11y-canvas-object.test.ts`).
+Shapes, groups and lines announce only their kind by design — they have no content of their own,
+so there is nothing to announce and nothing invented. Extend `canvasObject.ts` when an object type
+grows a content-bearing label.
 
 ## Keeping this page true
 

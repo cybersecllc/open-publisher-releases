@@ -351,6 +351,11 @@ describe("import — choosing the browser path", () => {
     expect(result.cancelled).toBe(false);
     expect(result.record).toBeUndefined();
     expect(result.error?.message).toBeTruthy();
+    // The copy must be describeOpubError's framing, not the raw reader message: the claim is
+    // that the failure is mapped before it leaves the module (GUARDS row 71).
+    expect(result.error?.message).toContain(
+      "Open Publisher hit an unexpected problem while reading",
+    );
     expect(await getCustomTemplateStore().list()).toHaveLength(0);
     expect(toastMessages()).toEqual([]);
   });

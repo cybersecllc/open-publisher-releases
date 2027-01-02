@@ -33,7 +33,7 @@
  * `factor = clamp(reference / EXPORT_REFERENCE_CPU_MS, 1, 3)`. The budget stays 4000 ms: the factor
  * only normalises *host speed*. A real exporter regression raises the timed run; it also raises the
  * reference export, which caps what the factor can explain about it (bounded by `FACTOR_MAX` — see
- * the limits in `docs/shared-host-perf-guards.md`). A regression in code the reference does not
+ * the limits in the development repository's shared-host-perf-guards page). A regression in code the reference does not
  * touch lands entirely on `fastestCpu / factor`.
  *
  * Why not the shaping corpus the layout guard uses: it measures fontkit/harfbuzz throughput, and that
@@ -41,7 +41,7 @@
  * dev host while this export was 4.3x slower (7715.3 / 1810 ms) — the reference did not exercise the
  * subsystem being guarded, so the factor was far too small and the guard failed on an unchanged
  * exporter. The layout guard keeps the shaping corpus: layout *is* shaping, and that reference
- * scales correctly there (52.56 ms here vs 59.567 ms on CI). See `docs/shared-host-perf-guards.md`.
+ * scales correctly there (52.56 ms here vs 59.567 ms on CI). See the development repository's shared-host-perf-guards page.
  */
 import { parseDocument, type Document } from "@opub/core";
 import { layoutDocument } from "@opub/layout";

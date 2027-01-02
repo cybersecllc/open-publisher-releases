@@ -215,8 +215,10 @@ directory. PRs #619, #621 and #623 fix all three: real files now import their ow
 the file declares (the A4 fixtures import at A4, not Letter). Frame placement followed in #640 and #643: `decodeEscherShapes` reads the OfficeArt `ClientAnchor`
 EMU bounds and `decodeContentsShapeBlocks` the 95/97 `Contents` text-box blocks, while the Quill
 `SYID`/`STRS` chunks split the recovered text so each story sits at the rectangle whose shape declares
-it (#636, closed) — per-run formatting is the one part still undeclared, named in the
-`chunk-payload-unsupported` warning. Since then #615 added a `.pub` → layout → PDF round-trip test and
+it (#636, closed) — run character formatting (bold, italic, underline, size, font face from
+`STSH`/`FDPC`/`FONT`) followed in #688 and text colour in #691 (through the `PL ` chunk and the Contents
+palette), while paragraph formatting (`FDPP`) remains undeclared — the fixtures carry only empty
+FDPP blocks — and is named in the `chunk-payload-unsupported` warning. Since then #615 added a `.pub` → layout → PDF round-trip test and
 #616 tagged tables in the exported structure tree; [`docs/M10-GATE.md`](M10-GATE.md) assesses the gate
 criterion by criterion against `main`.
 
@@ -230,7 +232,7 @@ criterion by criterion against `main`.
 - Full CI gate chain (`pnpm fonts:verify`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`, `pnpm test:e2e`) and Windows CI pass green.
 - Gate [#498](https://github.com/cybersecllc/open-publisher/issues/498) closed.
 
-## M11 — Hardening (no new features)
+## M11: Hardening (no new features)
 
 Status (2026-12-27): **closed.** All four deliverables landed and the gate issue
 [#655](https://github.com/cybersecllc/open-publisher/issues/655) is closed: #651 in
@@ -238,7 +240,8 @@ Status (2026-12-27): **closed.** All four deliverables landed and the gate issue
 [#657](https://github.com/cybersecllc/open-publisher/pull/657), #653 in
 [#658](https://github.com/cybersecllc/open-publisher/pull/658), #654 in
 [#659](https://github.com/cybersecllc/open-publisher/pull/659). The roadmap ends at M10 and v0.5.0
-shipped it, so M11 is not a feature milestone: it is the pass that makes the existing surface
+shipped it; M11 merged after that tag and ships in `v0.6.0` (2026-12-28). It is not a feature
+milestone: it is the pass that makes the existing surface
 survivable — large documents, hostile inputs, a killed process, and displays that are not at 100%
 scaling. Every item is one of those four, and each is proven the same way the rest of this repo
 proves things: a guard that fails when the protection is removed.

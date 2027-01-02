@@ -69,6 +69,66 @@ export function isEditableCell(table: TableObject, address: TableCellAddress): b
 }
 
 /**
+ * The top-left editable cell of a grid in reading order, or `null` when every cell is merged over.
+ *
+ * The keyboard entry below starts here, so the caret never lands on a covered cell — one has no
+ * glyphs and no editable text of its own.
+ */
+export function firstEditableCell(table: TableObject): TableCellAddress | null {
+  for (let row = 0; row < table.rows; row += 1) {
+    for (let column = 0; column < table.cols; column += 1) {
+      const address = { row, column };
+      if (isEditableCell(table, address)) return address;
+    }
+  }
+  return null;
+}
+
+/**
+ * The session a canvas key press should start for the selected table (#40, A8 remainder).
+ *
+ * Until this existed, a table cell was reachable only by double-clicking it: the frame half of the
+ * overlay answered `Enter`/`F2` since #254, but a keyboard-only user had no way into a table's
+ * cells at all. The rule mirrors `textEditSeedFor`: the selection must be exactly one table on the
+ * active page, the table must be unlocked, and the caret starts at its first editable cell.
+ *
+ * A multi-selection has no obvious cell, and a locked table is not editable from any input, so both
+ * answer `null` rather than picking one.
+ */
+export interface TableCellEditSeed {
+  readonly kind: "tableCell";
+  readonly pageId: string;
+  readonly objectId: string;
+  readonly row: number;
+  readonly column: number;
+  readonly pageIndex: number;
+  readonly caret: number;
+}
+
+export function tableCellEditSeedFor(
+  document: Document,
+  pageIndex: number,
+  selectedObjectIds: readonly string[],
+): TableCellEditSeed | null {
+  if (selectedObjectIds.length !== 1) return null;
+  const page = document.pages[pageIndex];
+  if (page === undefined) return null;
+  const table = findTableById(page.objects, selectedObjectIds[0]!);
+  if (table === null || table.locked) return null;
+  const address = firstEditableCell(table);
+  if (address === null) return null;
+  return {
+    kind: "tableCell",
+    pageId: page.id,
+    objectId: table.id,
+    row: address.row,
+    column: address.column,
+    pageIndex,
+    caret: 0,
+  };
+}
+
+/**
  * The next editable cell in `move`'s direction, or `null` at the edge of the table.
  *
  * `next`/`previous` walk the grid in reading order (row-major, wrapping to the next row), which is

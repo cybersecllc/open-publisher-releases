@@ -56,12 +56,12 @@ or an allowlist rather than being "obviously safe because we control it".
 | CSP with no `unsafe-eval`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'none'` | Script injection, plugin content, framing, form exfiltration | `tests/desktop-hardening.test.ts` ("locks down the CSP directives…"); `style-src 'unsafe-inline'` remains because React sets inline styles |
 | Print through `WebviewWindow::print()`, never `window.eval` | Handing a string of code to the page's own context | `tests/desktop-hardening.test.ts` ("prints through the webview, not by evaluating script") |
 | Icon bodies pass a fail-closed geometry allowlist before becoming markup | Script, event handlers or attribute break-outs smuggled through icon geometry | `sanitizeIconBody` in `apps/web/src/lib/icons.ts`, pinned by `tests/icon-library.test.ts` for every bundled icon |
-| Update manifests verified with a pinned minisign public key; the download URL and signature never leave Rust | Endpoint substitution, a page redirecting the updater, an unsigned payload | `plugins.updater.pubkey` in `tauri.conf.json`; `tests/updater-capability.test.ts`; `UpdateInfo` exposes only version/notes |
-| The shipped update endpoint is fetched anonymously in the release gate | Shipping an endpoint that 404s for users (a silent, permanent "no updates") | `windows-ci.yml` step "the shipped update endpoint answers an anonymous client"; verified 200 + `"version": "0.5.0"` on 2026-12-27 |
+| Update manifests verified with a pinned minisign public key; the download URL and signature never leave Rust | Endpoint substitution, a page redirecting the updater, an unsigned payload | `plugins.updater.pubkey` in `tauri.conf.json`; the development repository's updater-capability test; `UpdateInfo` exposes only version/notes |
+| The shipped update endpoint is fetched anonymously in the release gate | Shipping an endpoint that 404s for users (a silent, permanent "no updates") | `windows-ci.yml` step "the shipped update endpoint answers an anonymous client"; verified 200 + `"version": "0.6.0"` on 2026-12-29 |
 | Secrets scan over full history, plus a tree scan | Committed credentials | `gitleaks git` → 461 commits, no leaks (2026-12-28); the SAST job runs the same on every push |
-| Dependency audits: `pnpm audit --audit-level high`, `cargo audit` with a bounded ignore list | Known-vulnerable dependencies | `pnpm audit` → no known vulnerabilities (2026-12-28); `cargo audit` → exit 0 with one argued, dated ignore (#650, `.cargo/audit.toml`, guarded by `tests/cargo-audit-ignores.test.ts`) |
-| Every workflow action pinned to a 40-hex SHA with a version comment | A mutable tag pointing at new code | `tests/ci-contract.test.ts` |
-| Public snapshot export runs a leak gate over the tree before anything is pushed | Internal hostnames, runner names, tailnet ranges reaching the public repo | `scripts/publish-snapshot.sh` (fail-closed), re-scanned on the pushed clone |
+| Dependency audits: `pnpm audit --audit-level high`, `cargo audit` with a bounded ignore list | Known-vulnerable dependencies | `pnpm audit` → no known vulnerabilities (2026-12-28); `cargo audit` → exit 0 with four allowed warnings (three unmaintained crates, a yanked `field-offset`) on the zbus 5.19.3 lock (2027-01-01); the #650 ignore was removed and `.cargo/audit.toml` now holds an empty list, guarded by `tests/cargo-audit-ignores.test.ts` — see residual risk 3 |
+| Every workflow action pinned to a 40-hex SHA with a version comment | A mutable tag pointing at new code | the development repository's ci-contract test |
+| Public snapshot export runs a leak gate over the tree before anything is pushed | Internal hostnames, runner names, tailnet ranges reaching the public repo | the development repository's publish-snapshot script (fail-closed), re-scanned on the pushed clone |
 
 ## Residual risks we accept, with the reason
 
@@ -74,9 +74,16 @@ or an allowlist rather than being "obviously safe because we control it".
    surface (text and SVG, both sanitized at the boundary).
 3. **Linux-only dependency advisory (`RUSTSEC-2026-0724`, zbus).** Reachable only through
    `tauri-plugin-single-instance` on `cfg(target_os = "linux")`; the product ships MSI/NSIS. Scoped
-   in `.cargo/audit.toml` with a review date and a test that fails if the list grows.
-4. **Three unmaintained crates** (`zbus_names`, `zvariant`, `zvariant_derive`) ride the same Linux
-   dependency; the audit reports them as warnings, not vulnerabilities.
+   in `.cargo/audit.toml` with a review date and a test that fails if the list grows. Since #695
+   (2026-12-29) the lock resolves zbus 5.19.2 — the 5.x fix for the later `RUSTSEC-2026-0740` — and
+   `cargo audit --file apps/desktop/src-tauri/Cargo.lock` no longer reports `RUSTSEC-2026-0724` at
+   all, and the ignore entry was removed with its pinned list — the list in `.cargo/audit.toml` is
+   empty, so the audit gate blocks every reported vulnerability again. The later
+   `RUSTSEC-2026-0752` (zbus, 2027-01-01) was fixed the same way and without an entry: the lock now
+   resolves zbus 5.19.3, its first patched 5.x release.
+4. **Three unmaintained crates** (`zbus_names`, `zvariant`, `zvariant_derive`) and a yanked
+   `field-offset` ride the same Linux dependency; the audit reports them as warnings, not
+   vulnerabilities (four allowed warnings, 2026-12-30).
 5. **A user who opens a hostile document in the browser build** (no Rust shell) is bounded by the same
    readers but not by the path allowlist, because there is no filesystem access to bound. Downloads go
    through the browser's own sandbox.

@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  * then never exercised, so its path handling, its errors and its dialog filters are neither tested
  * by the product nor seen by a user.
  *
- * `tests/gate-m6.test.ts` proves a list of named commands is bound to the handler, and
+ * the development repository's gate-m6 test proves a list of named commands is bound to the handler, and
  * `tests/desktop-bridge.test.ts` drives the bridge's own behaviour. Neither notices a *newly
  * registered* command that no JavaScript ever invokes — the way a command ships with no feature
  * behind it.
@@ -46,7 +46,7 @@ const WEB_SRC = "apps/web/src";
  *
  * `[\s\S]*?` stops at the first `]` and the block contains no other, so a command named in a later
  * `mod tests` — or in the doc comment above the builder — cannot satisfy the quote test. This is
- * the same constraint `tests/gate-m6.test.ts` relies on.
+ * the same constraint the development repository's gate-m6 test relies on.
  */
 const HANDLER_BLOCK_RE = /tauri::generate_handler!\[([\s\S]*?)\]/;
 

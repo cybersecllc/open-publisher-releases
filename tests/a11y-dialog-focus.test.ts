@@ -9,7 +9,7 @@
  *
  * The wrap arithmetic is pure and is tested directly. The wiring — that each modal renders the
  * shared hook and carries `aria-modal="true"` — is a source read, because Vitest runs in a Node
- * environment with no DOM; the Playwright journey (`tests/e2e/keyboard-journey.spec.ts`) is what
+ * environment with no DOM; the Playwright journey (the development repository's keyboard-journey.spec) is what
  * proves the rendered behaviour, on CI.
  */
 import { readFileSync } from "node:fs";

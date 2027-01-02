@@ -40,6 +40,22 @@ body,
 }
 
 /*
+ * Selection handles (#40, A8 handles half) are SVG shapes, where a CSS `outline` paints
+ * inconsistently across engines. The ring is drawn the way the handle itself is drawn — by
+ * thickening its stroke to the same authored indigo — so a focused handle is visibly the target
+ * before an arrow key is pressed. The global rule above still paints the outset ring where the
+ * engine supports it. `stroke`/`stroke-width` are presentational attributes on the shape, so this
+ * rule wins without `!important`.
+ */
+[data-selection-handle]:focus-visible,
+[data-selection-rotate]:focus-visible {
+  stroke: #818cf8;
+  stroke-width: 2.5px;
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
+/*
  * Workspace theme tokens (issue #205).
  *
  * The shell paints its chrome with Tailwind's `neutral` scale. Rather than restate every utility
@@ -264,22 +280,36 @@ body,
     will-change: auto !important;
   }
 
-  /* 3. One sheet per document page, at its physical size in points. */
+  /* 3. One sheet per document page, at its physical size in points. Two elements carry the page on
+     screen (#729): `[data-page-index]` is the box positioned at its pasteboard coordinate, and
+     `[data-testid="page"]` is the sheet inside it (the `listbox` pane that owns only the canvas).
+     Print has to reset BOTH — a wrapper left `position: absolute` prints each sheet at its
+     pan/zoom coordinate instead of flowing it down the document. */
+  [data-page-index],
   [data-testid="page"] {
     position: relative !important;
     left: auto !important;
     top: auto !important;
+    right: auto !important;
+    bottom: auto !important;
     width: var(--opub-page-width, 8.5in) !important;
     height: var(--opub-page-height, 11in) !important;
     margin: 0 auto !important;
     box-shadow: none !important;
     break-inside: avoid;
+  }
+
+  /* The break belongs to the outermost box only: two nested elements that each break after
+     themselves print a blank sheet between pages, which is the defect the trailing rule below
+     exists to prevent. */
+  [data-page-index] {
     break-after: page;
     page-break-after: always;
   }
 
-  /* No trailing blank sheet after the last page. */
-  [data-testid="page"]:last-of-type {
+  /* No trailing blank sheet after the last page. The wrapper is the page-stack's last box, so the
+     rule targets it; the sheet inside never ends the flow on its own. */
+  [data-page-index]:last-of-type {
     break-after: auto;
     page-break-after: auto;
   }
@@ -289,6 +319,68 @@ body,
     display: block !important;
     width: 100% !important;
     height: 100% !important;
+  }
+}
+
+/*
+ * Narrow-viewport reflow (#732, WCAG 2.1 SC 1.4.10).
+ *
+ * At 400% browser zoom the shell sees 320 CSS pixels — the width SC 1.4.10 names — and the desktop
+ * layout does not fit: the toolbar, quick-format bar and status bar are single `whitespace-nowrap`
+ * rows whose controls sum to more than 320px, and the workspace row is rail + page pane + a fixed
+ * `w-64` inspector, which squeezes the page pane to zero width. The fix is layout, not clipping:
+ * every chrome row wraps onto as many lines as it needs, and the workspace becomes a column so the
+ * inspector stacks *under* the page pane at full width instead of stealing its width. The shell is
+ * allowed to scroll vertically (one-dimensional scrolling is what the success criterion permits);
+ * nothing is hidden, and `html`/`body` are untouched — the horizontal assertion passes because the
+ * content fits, not because it was clipped away.
+ *
+ * The breakpoint is the 480px where the chrome first stops fitting; 320px is comfortably inside it.
+ */
+@media (max-width: 480px) {
+  [data-testid="app-shell"] {
+    overflow-y: auto;
+  }
+
+  [data-testid="toolbar"],
+  [data-testid="quick-format-bar"],
+  [data-testid="status-bar"] {
+    height: auto;
+    min-height: 3rem;
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+    padding-block: 0.25rem;
+    white-space: normal;
+  }
+
+  /* The bar's own groups are rows too: the first line holds as many controls as fit and the rest
+     flow below, so a 505px button group is never a single unwrappable child. */
+  [data-testid="quick-format-bar"] > div,
+  [data-testid="status-bar"] > div,
+  [data-testid="toolbar"] > div {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  /* Stacked panels: canvas first (it keeps a usable height), inspector beneath at full width. */
+  [data-testid="workspace"] {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  [data-testid="workspace"] > main {
+    flex: 0 0 auto;
+    min-height: 14rem;
+    width: 100%;
+  }
+
+  [data-testid="inspector"] {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    border-top: 1px solid var(--color-neutral-700);
+    border-left: none;
   }
 }
 

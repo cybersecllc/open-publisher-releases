@@ -1,4 +1,5 @@
 import { readFile, readdir, stat } from "node:fs/promises";
+import GithubSlugger from "github-slugger";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -13,7 +14,7 @@ import { describe, expect, it } from "vitest";
  * for all four, and it fails naming the file and the offending token.
  *
  * Scope is **every markdown file in the tree**, not just `README.md` and `docs/`:
- * `CONTRIBUTING.md`, `apps/desktop/README.md`, `ci/rig-runner/README.md` and
+ * `CONTRIBUTING.md`, `apps/desktop/README.md`, the development repository's README page and
  * `packages/templates/fonts/README.md` are followed by contributors too, and until this test covered
  * them their links were unverified. There is no docs-site build in this repo, so "docs build/links
  * verified" means exactly this: the target file exists, the anchor names a real heading, and the
@@ -30,7 +31,7 @@ const FENCE_RE = /^\s*```/;
  * Directories that hold installed or generated markdown, not documentation.
  *
  * `public` is here for one concrete false red: `apps/web/vite.config.ts` COPIES
- * `packages/templates/fonts` (including its `README.md`) into `apps/web/public/fonts`, which is
+ * `packages/templates/fonts` (including its `README.md`) into the development repository's fonts, which is
  * git-ignored. Any tree that has run the dev server or a build then carries a second copy of a
  * markdown file that is not documentation at that path, and the README-reachability rule failed on
  * it for the environment rather than for a broken link. Generated copies are never the authority -
@@ -43,7 +44,7 @@ const SKIP_DIRS = new Set([
   "graphify-out",
   "dist",
   "public",
-  // Rust build output (`apps/desktop/src-tauri/target`). cargo/tauri write generated `.md` files
+  // Rust build output (the development repository's target). cargo/tauri write generated `.md` files
   // into `target/*/build/*/out/tauri-codegen-assets` on any runner that has built the desktop
   // shell — the Windows lane does — so scanning them made this test report three orphan docs that
   // exist only on that machine and never in the checkout (`#394` Windows unit job, 2026-12-24).
@@ -147,21 +148,19 @@ async function relativeLinks(source: string): Promise<RelativeLink[]> {
 }
 
 /**
- * GitHub's heading anchor: lowercase, drop everything that is not a word character, a hyphen or a
- * space, then turn runs of spaces into one hyphen. `## Open items` → `open-items`, and
- * ``## 5.5 Thin Desktop Shell (`apps/desktop`)`` → `55-thin-desktop-shell-appsdesktop`.
+ * The anchor ids GitHub generates for a page's headings, in document order.
+ *
+ * This used to be a hand-rolled approximation that collapsed runs of whitespace into one hyphen,
+ * and that was wrong in the direction that hides bugs: GitHub's slugger replaces *each* space with a
+ * hyphen and then de-duplicates repeats with `-1`. A heading written `## M11 — Hardening` therefore
+ * anchors at `m11--hardening` (the em dash is punctuation and is dropped, leaving two spaces), so
+ * the approximation blessed a `#m11-hardening` link that is dead on the rendered page. Use the same
+ * library GitHub's markdown pipeline uses (`github-slugger`, a test-only devDependency) instead of a
+ * second implementation of the rule.
  */
-function slugify(heading: string): string {
-  return heading
-    .trim()
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-");
-}
-
-/** The anchor slugs a markdown file defines, from its headings outside fenced code blocks. */
 function headingSlugs(text: string): Set<string> {
   const slugs = new Set<string>();
+  const slugger = new GithubSlugger();
   let fenced = false;
   for (const line of text.split("\n")) {
     if (FENCE_RE.test(line)) {
@@ -170,7 +169,7 @@ function headingSlugs(text: string): Set<string> {
     }
     if (fenced) continue;
     const match = HEADING_RE.exec(line);
-    if (match !== null) slugs.add(slugify(match[2] ?? ""));
+    if (match !== null) slugs.add(slugger.slug(match[2] ?? ""));
   }
   return slugs;
 }
@@ -331,12 +330,30 @@ describe("documentation contract", () => {
         } catch {
           continue; // a missing target is reported by the resolution test above
         }
-        if (!headingSlugs(text).has(slugify(fragment))) {
+        // The fragment is compared EXACTLY, not re-slugified: GitHub matches it against the
+        // heading id byte for byte, so re-normalising it here (lowercasing, collapsing hyphens)
+        // would bless a `#M11-Hardening` or `#m11-hardening` link that lands nowhere.
+        let anchor: string;
+        try {
+          anchor = decodeURIComponent(fragment);
+        } catch {
+          anchor = fragment;
+        }
+        if (!headingSlugs(text).has(anchor)) {
           broken.push(`${source} -> ${target} (no heading anchored "${fragment}" in ${resolved})`);
         }
       }
     }
     expect(broken).toEqual([]);
+  });
+
+  it("anchors a heading the way GitHub does, punctuation separators included", () => {
+    // `## M11 — Hardening` is the shape that exposed the old hand-rolled slugger: the em dash is
+    // punctuation and is dropped, and GitHub turns *each* space into a hyphen, so the real anchor is
+    // `m11--hardening` — not the `m11-hardening` a whitespace-collapsing approximation produces.
+    // Duplicated headings get GitHub's `-1` suffix, which is why the set is built with a Slugger.
+    const slugs = headingSlugs("# Title\n\n## M11 — Hardening\n\n## Repeat\n\n## Repeat\n");
+    expect([...slugs]).toEqual(["title", "m11--hardening", "repeat", "repeat-1"]);
   });
 
   it("every markdown file is reachable from the README", async () => {
@@ -378,7 +395,7 @@ describe("documentation contract", () => {
 
   it("every backticked repo path in the docs resolves from the repo root", async () => {
     // The documentation set matches the reference audit: top-level pages plus `docs/**`. Nested
-    // component READMEs (`apps/desktop/README.md`, `ci/rig-runner/README.md`) write paths relative
+    // component READMEs (`apps/desktop/README.md`, the development repository's README page) write paths relative
     // to their own directory because they are read from there, so they are not listed here.
     const files = (await markdownFiles()).filter(
       (file) => !file.includes("/") || file.startsWith("docs/"),

@@ -60,13 +60,13 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
 
   // Select the starter accent rule (a filled shape) and apply the brand colour to it.
   await selectObject(page, STARTER_RULE);
-  await expect(page.getByTestId("fill-solid")).toHaveValue("#6366f1");
+  await expect(page.getByTestId("fill-solid-trigger").locator(".sr-only")).toHaveText("#6366f1");
   await openToolsMenu(page);
   await page.getByTestId("brand-kit-open").click();
   await expect(panel).toBeVisible();
   await page.getByTestId("brand-color-apply-1f6feb").click();
   await expect(page.getByTestId("brand-color-message")).toContainText("Applied #1F6FEB");
-  await expect(page.getByTestId("fill-solid")).toHaveValue("#1f6feb");
+  await expect(page.getByTestId("fill-solid-trigger").locator(".sr-only")).toHaveText("#1f6feb");
 
   // The change is one typed SetObjectStyle: a single undo restores the original fill. Escape closed
   // the panel and, because the canvas also binds Escape to "clear selection", left nothing selected;
@@ -74,7 +74,7 @@ test("adds a brand swatch, applies it to the selection, undoes it, and keeps it 
   await page.keyboard.press("Escape");
   await undo(page);
   await selectObject(page, STARTER_RULE);
-  await expect(page.getByTestId("fill-solid")).toHaveValue("#6366f1");
+  await expect(page.getByTestId("fill-solid-trigger").locator(".sr-only")).toHaveText("#6366f1");
 
   // The swatch lives on this machine: it must still be there after a reload.
   await reloadEditor(page);

@@ -8,7 +8,7 @@
  * What it reads:
  *
  *   - `apps/web/src/styles.css` — the semantic `--opub-*` roles and the per-theme neutral mapping;
- *   - `apps/web/node_modules/tailwindcss/theme.css` — the default palette, in the `oklch()` values
+ *   - the development repository's theme.css — the default palette, in the `oklch()` values
  *     the browser actually receives;
  *   - every `apps/web/src/components/**\/*.tsx` — the text/background utilities its JSX paints,
  *     paired with the nearest painted background, alpha-composited where the fill is translucent.

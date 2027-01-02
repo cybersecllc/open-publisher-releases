@@ -68,3 +68,36 @@ test("print media renders sheets, not the editor", async ({ page }) => {
 
   expect(errors).toEqual([]);
 });
+
+/**
+ * The page is two elements since #729: `[data-page-index]` is the box parked at its pasteboard
+ * coordinate and `[data-testid="page"]` is the sheet inside it. A print reset that only reaches the
+ * inner sheet leaves the box absolute, so every page prints at its pan/zoom position — measured on
+ * this spec's own tree: the flow check above only looks at the second sheet, and the starter
+ * document is one page, so the wrapper case was silent. Assert the box itself is in flow, whatever
+ * the page count.
+ */
+test("print media puts the page box in flow, not only the sheet inside it", async ({ page }) => {
+  await openEditor(page);
+  await page.emulateMedia({ media: "print" });
+
+  // Scoped to the page stack: the Pages rail's thumbnails carry `data-page-index` too and are not
+  // sheets at all.
+  const boxes = await page
+    .locator('[data-testid="page-stack"] [data-page-index]')
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const style = getComputedStyle(element);
+        return { position: style.position, boxShadow: style.boxShadow };
+      }),
+    );
+
+  expect(boxes.length).toBeGreaterThan(0);
+  for (const box of boxes) {
+    // `relative` is the whole point: `absolute` means the box still sits at its pasteboard
+    // coordinate, so its sheet prints wherever the user left the viewport. `left`/`top` are not
+    // asserted because `auto` computes to `0px` once the box is in flow.
+    expect(box.position).toBe("relative");
+    expect(box.boxShadow).toBe("none");
+  }
+});

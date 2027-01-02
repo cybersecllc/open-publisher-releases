@@ -356,6 +356,10 @@ describe("SVG sanitiser", () => {
     expect(
       rejectionCode('<svg viewBox="0 0 10 10" fill="u\\&#x0a;rl(https://evil.example/a.svg)"/>'),
     ).toBe("svg-external-reference");
+    // CR is the third continuation character; it must collapse the same way LF does (GUARDS 22).
+    expect(
+      rejectionCode('<svg viewBox="0 0 10 10" fill="u\\&#x0d;rl(https://evil.example/a.svg)"/>'),
+    ).toBe("svg-external-reference");
   });
 
   it("rejects raw XML-illegal bytes and &#x00; in character data", () => {

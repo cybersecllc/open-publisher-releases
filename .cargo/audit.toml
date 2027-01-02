@@ -5,28 +5,13 @@
 # checked against a manifest, a review date, and a test that fails if the list grows.
 #
 # Read by `tests/cargo-audit-ignores.test.ts`.
+#
+# The list is currently empty. `RUSTSEC-2026-0724` (zbus 5.19.0, Linux-only via
+# `tauri-plugin-single-instance`) was ignored here from #650 until the lock moved to zbus 5.19.2
+# (#695, 2026-12-29); on that lock `cargo audit` no longer reports it at all, so the entry was
+# removed. An empty list means every reported vulnerability blocks the job again — see
+# `docs/GUARDS.md` row 77.
 
 [advisories]
 ignore = [
-  # RUSTSEC-2026-0724 - zbus 5.19.0: "a message with an unknown header field can cut a program off
-  # from D-Bus" (CVSS 5.5, local low-privilege denial of service on the session bus).
-  #
-  # Why it is not actionable here, verified rather than assumed:
-  #   - zbus is reachable only as `tauri-plugin-single-instance 2.5.5 -> zbus ^5.9`, and that
-  #     dependency is declared `target = cfg(target_os = "linux")` in the plugin's own manifest
-  #     (crates.io API, 2026-12-27). It is not compiled into a Windows build at all.
-  #   - This product ships Windows only: `bundle.targets = ["msi", "nsis"]`. No released artifact
-  #     contains the vulnerable crate, so the advisory cannot describe the code we distribute.
-  #   - The patched line is zbus >= 6.9.0. No published `tauri-plugin-single-instance` accepts it
-  #     (2.5.5 and 3.0.0-alpha.3 both pin `^5.9`), so `cargo update` cannot clear it and a
-  #     `[patch.crates-io]` fork would be an unreviewed port of an alpha plugin.
-  #
-  # Review: re-check on 2027-01-31, or the moment `tauri-plugin-single-instance` moves to zbus 6 -
-  # whichever comes first. Remove this entry then; if the plugin still pins zbus 5 and this product
-  # ever ships a Linux bundle, the advisory becomes blocking and the Linux target should leave scope
-  # instead of the entry staying.
-  #
-  # Honest residual risk: nothing for Windows bundles; if a developer runs the desktop app on Linux
-  # from source, a crafted D-Bus message can disconnect it. No data is exposed.
-  "RUSTSEC-2026-0724",
 ]

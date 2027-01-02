@@ -8,7 +8,7 @@
  * round-trips while a corrupt one degrades to the defaults instead of breaking the dialog.
  *
  * Nothing here renders pixels — the PNG signature / JPEG SOI and `round(pt × dpi/72)` geometry are
- * asserted against the real rasteriser in `packages/pdf/test/raster.test.ts` and `tests/gate-m6.test.ts`.
+ * asserted against the real rasteriser in `packages/pdf/test/raster.test.ts` and the development repository's gate-m6 test.
  */
 import { describe, expect, it } from "vitest";
 

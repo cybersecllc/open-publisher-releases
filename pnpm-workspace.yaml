@@ -2,6 +2,12 @@ packages:
   - "packages/*"
   - "apps/*"
 
+# Pin the transitive eslint→minimatch copy to a patched release. Dependabot alert 4 flags
+# minimatch >= 11.0.0 < 11.0.25 (CVE: superlinear CPU in mergeRows via repeated #mergeKeys);
+# 11.0.30 is the newest release old enough for minimumReleaseAge (1 day).
+overrides:
+  "minimatch@>=11.0.0 <11.0.25": 11.0.30
+
 # Supply-chain hardening (semgrep pnpm rules; see docs/GUARDS.md #32).
 # A transitive dependency resolved from a git/tarball/URL source is not covered by the
 # lockfile's registry integrity, so it is refused outright.

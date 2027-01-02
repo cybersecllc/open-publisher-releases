@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { parseDocument, type Document } from "@opub/core";
@@ -318,6 +319,67 @@ describe("canvas text-measurement guard", () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it("allows measureText only inside a font-loading probe, not merely in a font-loading file", () => {
+    // The test above exempts a whole file that mentions the font loader, so a body-text
+    // `measureText` added next to the loader passed it. The claim is positional: every
+    // `measureText` call must sit inside a function that loads fonts (named for them, or calling
+    // the loader), because anything else is the canvas measuring text layout owns.
+    const offenders: string[] = [];
+    for (const file of files(WEB_SRC)) {
+      if (!/\.(ts|tsx)$/.test(file)) continue;
+      const source = readFileSync(file, "utf8");
+      if (!/measureText\s*\(/.test(source)) continue;
+      const sourceFile = ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+
+      const insideProbe = (node: ts.Node): boolean => {
+        let parent: ts.Node | undefined = node.parent;
+        while (parent !== undefined) {
+          if (ts.isFunctionLike(parent)) {
+            const name =
+              (parent as ts.FunctionLikeDeclaration & { readonly name?: ts.Node }).name?.getText(
+                sourceFile,
+              ) ?? "";
+            if (
+              /font/i.test(name) ||
+              /createFetchFontLoader|loadFontRegistry/.test(parent.getText(sourceFile))
+            ) {
+              return true;
+            }
+          }
+          parent = parent.parent;
+        }
+        return false;
+      };
+
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) &&
+          /(^|\.)measureText$/.test(node.expression.getText(sourceFile)) &&
+          !insideProbe(node)
+        ) {
+          const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+          offenders.push(`${path.relative(WEB_SRC, file)}:${line}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+    }
+    expect(
+      offenders,
+      "these measureText calls are body-text measurement outside a font-loading probe — " +
+        "layout is the single source of text geometry: " +
+        offenders.join(", "),
+    ).toEqual([]);
+    // Headroom, not a relaxed comparison: this case parses every file under apps/web/src with the
+    // TypeScript compiler, which crosses vitest's 5 s default in the 4-worker CI lane (GUARDS 86).
+  }, 60_000);
 
   it("never renders body text through a foreignObject", () => {
     const offenders: string[] = [];

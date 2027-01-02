@@ -30,7 +30,7 @@ drifting or corrupted TTF is a hard failure, not a warning. If you need to resto
 fonts, run `pnpm fonts:fetch` and commit the regenerated files and manifest together.
 
 Start the editor with `pnpm dev` (Vite, `http://127.0.0.1:5178`). It copies the bundled fonts into
-`apps/web/public/fonts` on every dev/build start, so there is nothing to symlink by hand.
+the development repository's fonts on every dev/build start, so there is nothing to symlink by hand.
 
 ## The gate chain
 
